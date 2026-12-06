@@ -1,0 +1,20 @@
+{
+  "extends": "$app/tsconfig",
+  "include": [
+    "src",
+    "tests",
+    "vite.config.ts",
+    "playwright.config.ts"
+  ],
+  "exclude": [
+    "src/service-worker.ts"
+  ],
+  "compilerOptions": {
+    "strict": true,
+    "types": [
+      "node",
+      "$app/types"
+    ],
+    "checkJs": false
+  }
+}
