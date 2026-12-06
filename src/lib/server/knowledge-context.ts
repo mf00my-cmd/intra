@@ -3,7 +3,7 @@ import { db } from './db';
 import { objectState, KnowledgeError, type ObjectState } from './knowledge-objects';
 import { readEvents } from './knowledge-events';
 
-export const CONTEXT_MAX_BYTES = 64 * 1024;
+import { contextLimits } from './knowledge-limits';
 const neighborLimit = 24;
 const itemLimit = 6;
 const excerptLength = 1400;
@@ -12,8 +12,8 @@ type Edge = { from: ObjectRef; to: ObjectRef; relation: 'parent' | 'semantic' | 
 type Options = { depth: number; limit: number; includeArchive: boolean };
 const keyOf = ({ kind, id }: ObjectRef) => kind + ':' + id;
 
-function neighbors(object: ObjectRef, includeArchive: boolean) {
-  const limit = neighborLimit + 1;
+function neighbors(object: ObjectRef, includeArchive: boolean, batch = neighborLimit, offset = 0) {
+  const limit = batch + 1;
   const { id, kind } = object;
   const result: Edge[] = [];
   let truncated = false;
@@ -23,25 +23,25 @@ function neighbors(object: ObjectRef, includeArchive: boolean) {
     incoming = false
   ) {
     if (rows.length === limit) truncated = true;
-    for (const neighbor of rows.slice(0, neighborLimit)) {
+    for (const neighbor of rows.slice(0, batch)) {
       result.push({ from: incoming ? neighbor : object, to: incoming ? object : neighbor, relation });
     }
   }
   const database = db();
   const entryVisibility = includeArchive ? "state!='trash'" : "state='active'";
   if (kind === 'section') {
-    collect(database.prepare("SELECT parent_id id,'section' kind FROM section WHERE id=? AND parent_id IS NOT NULL")
+    if (!offset) collect(database.prepare("SELECT parent_id id,'section' kind FROM section WHERE id=? AND parent_id IS NOT NULL")
       .all(id) as { id: string; kind: 'section' }[], 'parent', true);
-    collect(database.prepare("SELECT id,'section' kind FROM section WHERE parent_id=? ORDER BY position,id LIMIT ?")
-      .all(id, limit) as { id: string; kind: 'section' }[], 'parent');
+    collect(database.prepare("SELECT id,'section' kind FROM section WHERE parent_id=? ORDER BY position,id LIMIT ? OFFSET ?")
+      .all(id, limit, offset) as { id: string; kind: 'section' }[], 'parent');
     collect(database.prepare(`SELECT id,'entry' kind FROM entry WHERE section_id=? AND ${entryVisibility}
-      ORDER BY position,id LIMIT ?`).all(id, limit) as { id: string; kind: 'entry' }[], 'parent');
+      ORDER BY position,id LIMIT ? OFFSET ?`).all(id, limit, offset) as { id: string; kind: 'entry' }[], 'parent');
   } else {
-    collect(database.prepare("SELECT section_id id,'section' kind FROM entry WHERE id=?").all(id) as { id: string; kind: 'section' }[], 'parent', true);
+    if (!offset) collect(database.prepare("SELECT section_id id,'section' kind FROM entry WHERE id=?").all(id) as { id: string; kind: 'section' }[], 'parent', true);
     for (const [own, other, incoming] of [['source','target',false],['target','source',true]] as const) {
       collect(database.prepare(`SELECT e.id,'entry' kind FROM entry_link l JOIN entry e ON e.id=l.${other}
-        WHERE l.${own}=? AND e.${entryVisibility} ORDER BY e.id LIMIT ?`)
-        .all(id, limit) as { id: string; kind: 'entry' }[], 'text', incoming);
+        WHERE l.${own}=? AND e.${entryVisibility} ORDER BY e.id LIMIT ? OFFSET ?`)
+        .all(id, limit, offset) as { id: string; kind: 'entry' }[], 'text', incoming);
     }
   }
 
@@ -51,10 +51,10 @@ function neighbors(object: ObjectRef, includeArchive: boolean) {
       WHERE c.${own}_kind=? AND c.${own}_id=?
       AND (c.${other}_kind='section' OR (c.${other}_kind='entry' AND EXISTS(
         SELECT 1 FROM entry WHERE id=c.${other}_id AND ${entryVisibility}
-      ))) ORDER BY c.${other}_kind,c.${other}_id,c.relation LIMIT ?`)
-      .all(kind, id, limit) as { id: string; kind: ObjectRef['kind']; relation: 'semantic' | 'inclusion' }[];
+      ))) ORDER BY c.${other}_kind,c.${other}_id,c.relation LIMIT ? OFFSET ?`)
+      .all(kind, id, limit, offset) as { id: string; kind: ObjectRef['kind']; relation: 'semantic' | 'inclusion' }[];
     if (rows.length === limit) truncated = true;
-    for (const { relation, ...neighbor } of rows.slice(0, neighborLimit)) {
+    for (const { relation, ...neighbor } of rows.slice(0, batch)) {
       result.push({ from: incoming ? neighbor : object, to: incoming ? object : neighbor, relation });
     }
   }
@@ -81,10 +81,14 @@ function objectDetails(object: ObjectRef, state: ObjectState, depth: number, inc
   return { ...object, state, depth, ...(section ?? entry),
     versions: versions.slice(0, itemLimit), sources: sources.slice(0, itemLimit),
     events: chronology.items, attachments: attachments.slice(0, itemLimit),
-    truncated: chronology.next !== null || [versions, sources, attachments].some((list) => list.length > itemLimit) };
+    truncated: Boolean(entry?.excerpt) || versions.some((version) => Boolean(version.excerpt)) || chronology.next !== null || [versions, sources, attachments].some((list) => list.length > itemLimit) };
 }
 
 export function extractContext(root: ObjectRef, options: Options) {
+  if (!Number.isInteger(options.depth) || options.depth < 0 || options.depth > contextLimits.depth ||
+      !Number.isInteger(options.limit) || options.limit < 1 || options.limit > contextLimits.objects) {
+    throw new KnowledgeError(422, 'Превышен допустимый предел контекста.');
+  }
   const database = db();
   database.exec('BEGIN');
   try {
@@ -98,10 +102,7 @@ export function extractContext(root: ObjectRef, options: Options) {
 }
 
 function readContext(root: ObjectRef, { depth, limit, includeArchive }: Options) {
-  const rootState = objectState(root);
-  if (!rootState || rootState === 'trash' || (rootState === 'archive' && !includeArchive)) {
-    throw new KnowledgeError(404, 'Объект не найден.');
-  }
+  requireReadable(root, includeArchive);
   const result = { root, objects: [] as ReturnType<typeof objectDetails>[], edges: [] as Edge[], truncated: false };
   const pending = [{ object: root, distance: 0 }];
   const seen = new Set([keyOf(root)]);
@@ -112,7 +113,7 @@ function readContext(root: ObjectRef, { depth, limit, includeArchive }: Options)
   // Object and edge payloads use the same byte budget. The envelope gets a fixed allowance.
   const fits = (value: object) => {
     const size = Buffer.byteLength(JSON.stringify(value)) + 1;
-    if (bytes + size > CONTEXT_MAX_BYTES - 256) { result.truncated = true; return false; }
+    if (bytes + size > contextLimits.bytes - 256) { result.truncated = true; return false; }
     bytes += size;
     return true;
   };
@@ -156,4 +157,42 @@ function readContext(root: ObjectRef, { depth, limit, includeArchive }: Options)
     }
   }
   return result;
+}
+
+export function readNeighborPage(root: ObjectRef, includeArchive: boolean, page: number) {
+  requireReadable(root, includeArchive);
+  const batch = 8;
+  const result = neighbors(root, includeArchive, batch, (page - 1) * batch);
+  return { root, ...result, truncated: page > 1 || result.truncated, nextPage: result.truncated && page < 10_000 ? page + 1 : null };
+}
+
+export function readContentPage(root: ObjectRef, includeArchive: boolean, page: number, version?: number) {
+  requireReadable(root, includeArchive);
+  if (root.kind !== 'entry') throw new KnowledgeError(404, 'Запись не найдена.');
+  const database = db();
+  const offset = (page - 1) * excerptLength;
+  const query = version === undefined
+    ? database.prepare('SELECT revision,substr(plain,?,?) content,length(plain)>? more FROM entry WHERE id=?')
+      .get(offset + 1, excerptLength, offset + excerptLength, root.id)
+    : database.prepare('SELECT id version,substr(plain,?,?) content,length(plain)>? more FROM entry_version WHERE entry_id=? AND id=?')
+      .get(offset + 1, excerptLength, offset + excerptLength, root.id, version);
+  if (!query) throw new KnowledgeError(404, 'Версия не найдена.');
+  const { more, ...details } = query;
+  return { root, ...details, truncated: page > 1 || Boolean(more), nextPage: more && page < 10_000 ? page + 1 : null };
+}
+
+export function readVersionPage(root: ObjectRef, includeArchive: boolean, before = Number.MAX_SAFE_INTEGER) {
+  requireReadable(root, includeArchive);
+  if (root.kind !== 'entry') throw new KnowledgeError(404, 'Запись не найдена.');
+  const rows = db().prepare(`SELECT id,title,saved_at FROM entry_version
+    WHERE entry_id=? AND id<? ORDER BY id DESC LIMIT 21`).all(root.id, before);
+  const items = rows.slice(0, 20);
+  return { items, next: rows.length > 20 ? items.at(-1)?.id ?? null : null };
+}
+
+function requireReadable(root: ObjectRef, includeArchive: boolean) {
+  const state = objectState(root);
+  if (!state || state === 'trash' || (state === 'archive' && !includeArchive)) {
+    throw new KnowledgeError(404, 'Объект не найден.');
+  }
 }

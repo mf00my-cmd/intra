@@ -53,6 +53,9 @@ test('серверный контекст, хронология и источн�
   expect(original.versions[0].content).toBe('Исходные данные');
   expect(original.events.filter((event: { action: string }) => event.action === 'edited')).toHaveLength(1);
   expect(original.events.filter((event: { action: string }) => event.action === 'linked')).toHaveLength(2);
+  await call({ action: 'save', id: entry.id, revision: final.revision, title: 'История', document: document('Текущая правка') });
+  const unchanged = await (await request.get(contextPath(entry, '&view=events'))).json();
+  expect(unchanged.items.slice(0, original.events.length)).toEqual(original.events);
   const version = original.versions[0].id;
 
   async function source(data: Record<string, unknown>, status = 201, originOverride = origin) {
@@ -94,7 +97,11 @@ test('серверный контекст, хронология и источн�
   expect(remaining.items.map((item: { title: string }) => item.title)).toEqual(['Общий источник']);
   await call({ action: 'state', ids: [entry.id], state: 'trash' });
   await call({ action: 'erase', id: entry.id, confirm: true });
-  expect((await request.get(contextPath(entry, '&archive=1&view=sources'))).status()).toBe(404);
+  for (const view of ['context', 'sources', 'events', 'neighbors', 'content', 'versions']) {
+    const deleted = await request.get(contextPath(entry, '&archive=1&view=' + view));
+    expect(deleted.status()).toBe(404);
+    expect(await deleted.text()).not.toContain('Источник');
+  }
   const after = await (await request.get(contextPath(main))).json();
   expect(after.objects.some((object: Ref) => object.id === entry.id)).toBe(false);
   const timeline = await (await request.get(contextPath(main, '&view=events'))).json();
@@ -134,6 +141,25 @@ test('контекст ограничивает глубину, число об�
   expect(next.items[0].id).toBeLessThan(first.next);
   expect(next.next).toBeNull();
   expect(data.truncated).toBe(true);
+  const neighborIds = new Set<string>();
+  for (let page = 1; page <= 4; page++) {
+    const portion = await (await request.get(contextPath(root, '&view=neighbors&page=' + page))).json();
+    for (const edge of portion.edges.filter((edge: { to: Ref; relation: string }) =>
+      edge.relation === 'parent' && edge.to.kind === 'entry')) {
+      expect(neighborIds.has(edge.to.id)).toBe(false);
+      neighborIds.add(edge.to.id);
+    }
+    expect(portion.nextPage).toBe(page < 4 ? page + 1 : null);
+  }
+  expect(neighborIds.size).toBe(27);
+  const note: Ref = { kind: 'entry', id: [...neighborIds][0] };
+  const excerpt = await (await request.get(contextPath(note, '&depth=0'))).json();
+  expect(excerpt.truncated).toBe(true);
+  const part = await (await request.get(contextPath(note, '&view=content'))).json();
+  const last = await (await request.get(contextPath(note, '&view=content&page=' + part.nextPage))).json();
+  expect(part.content + last.content).toBe('漢'.repeat(1750));
+  expect(last.nextPage).toBeNull();
+
 });
 
 test('копия 03.2.1 мигрирует без изменения оригиналов, версий, связей и вложений и восстанавливается', () => {
@@ -208,4 +234,14 @@ test('копия 03.2.1 мигрирует без изменения ориги�
     else process.env.INTRA_MIGRATIONS = original.migrations;
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('серверные пределы имеют безопасные границы и значения по умолчанию', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e',
+    "import { contextLimits } from './src/lib/server/knowledge-limits.ts'; console.log(JSON.stringify(contextLimits));"], {
+    encoding: 'utf8', env: { ...process.env, INTRA_CONTEXT_MAX_DEPTH: '90', INTRA_CONTEXT_MAX_OBJECTS: 'bad',
+      INTRA_CONTEXT_MAX_BYTES: '1' }
+  });
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ depth: 6, objects: 24, bytes: 16_384 });
 });

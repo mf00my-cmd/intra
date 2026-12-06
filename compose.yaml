@@ -8,6 +8,9 @@ services:
       INTRA_DB: /data/intra.sqlite
       INTRA_MEDIA_DIR: /media
       BODY_SIZE_LIMIT: "200M"
+      INTRA_CONTEXT_MAX_DEPTH: ${INTRA_CONTEXT_MAX_DEPTH:-4}
+      INTRA_CONTEXT_MAX_OBJECTS: ${INTRA_CONTEXT_MAX_OBJECTS:-24}
+      INTRA_CONTEXT_MAX_BYTES: ${INTRA_CONTEXT_MAX_BYTES:-65536}
     volumes:
       - intra-data:/data
       - intra-media:/media

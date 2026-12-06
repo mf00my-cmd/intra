@@ -1,17 +1,19 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { objectRef } from '../../../lib/server/library';
-import { extractContext } from '../../../lib/server/knowledge-context';
+import { contextLimits } from '../../../lib/server/knowledge-limits';
+import { extractContext, readNeighborPage, readContentPage, readVersionPage } from '../../../lib/server/knowledge-context';
 import { readEvents } from '../../../lib/server/knowledge-events';
 import { KnowledgeError } from '../../../lib/server/knowledge-objects';
 import { changeSource, listSources } from '../../../lib/server/knowledge-sources';
 import type { RequestHandler } from './$types';
 
 const optionsSchema = z.object({
-  depth: z.coerce.number().int().min(0).max(4).default(2),
-  limit: z.coerce.number().int().min(1).max(24).default(12),
+  depth: z.coerce.number().int().min(0).max(contextLimits.depth).default(Math.min(2, contextLimits.depth)),
+  limit: z.coerce.number().int().min(1).max(contextLimits.objects).default(Math.min(12, contextLimits.objects)),
   archive: z.enum(['0','1']).default('0'),
-  view: z.enum(['context','sources','events']).default('context'),
+  view: z.enum(['context','sources','events','neighbors','content','versions']).default('context'),
+  version: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   page: z.coerce.number().int().min(1).max(10000).default(1)
 });
@@ -37,6 +39,9 @@ export const GET: RequestHandler = ({ url }) => {
   try {
     if (options.data.view === 'sources') return json(listSources(root.data, options.data.page, options.data.archive === '1'));
     if (options.data.view === 'events') return json(readEvents(root.data, options.data.archive === '1', 20, options.data.before));
+    if (options.data.view === 'neighbors') return json(readNeighborPage(root.data, options.data.archive === '1', options.data.page));
+    if (options.data.view === 'content') return json(readContentPage(root.data, options.data.archive === '1', options.data.page, options.data.version));
+    if (options.data.view === 'versions') return json(readVersionPage(root.data, options.data.archive === '1', options.data.before));
     return json(extractContext(root.data, { ...options.data, includeArchive: options.data.archive === '1' }));
   } catch (error) { return responseError(error); }
 };
