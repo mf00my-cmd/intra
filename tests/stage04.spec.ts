@@ -145,6 +145,34 @@ test('очистка ветки оставляет общий оригинал �
   expect((await request.get('/'+root)).status()).toBe(404);
 });
 
+test('пустая тема удаляется, восстанавливается и очищается из корзины', async ({request}) => {
+  const call = await api(request);
+  const {id} = await call({action:'section',name:'Пустая тема',parent:'notes',icon:'other'});
+  await call({action:'sectionVisibility',id,visibility:'trash'});
+  expect((await request.get('/'+id)).status()).toBe(404);
+  await call({action:'sectionVisibility',id,visibility:'visible'});
+  expect((await request.get('/'+id)).status()).toBe(200);
+  await call({action:'sectionVisibility',id,visibility:'trash'});
+  await call({action:'emptyTrash',confirm:true});
+  expect(await (await request.get('/trash')).text()).not.toContain('Пустая тема');
+});
+
+test('недельный повтор сохраняет местное время при переходе на летнее время', async ({page}) => {
+  const request = page.request;
+  const call = await api(request);
+  const title = 'Часовой пояс при повторении';
+  const {id} = await call({action:'taskSave',title,description:'',day:'2026-03-22',
+    time:'09:15',timezone:'Europe/Berlin',priority:0,recurrence:'weekly'});
+  const original = await (await request.get('/api/knowledge?kind=task&id='+id)).json();
+  expect(original.objects[0].due_at).toBe(Date.parse('2026-03-22T08:15:00Z'));
+  await call({action:'taskStatus',id,status:'done'});
+  await page.goto('/tasks?mode=day&date=2026-03-29&tz=Europe%2FBerlin');
+  const href = await page.getByRole('link',{name:new RegExp(title)}).getAttribute('href');
+  expect(href).toMatch(/^\/tasks\//);
+  const repeated = await (await request.get('/api/knowledge?kind=task&id='+href!.split('/').at(-1))).json();
+  expect(repeated.objects[0].due_at).toBe(Date.parse('2026-03-29T07:15:00Z'));
+});
+
 test('задача связана с реестром, поиском и журналом, повтор создаётся один раз', async ({request}) => {
   const call = await api(request);
   const {id} = await call({action:'taskSave',title:'Проверка повторения',description:'Редкое слово ультрафиолет',day:'2026-12-06',
@@ -169,7 +197,7 @@ test('задача связана с реестром, поиском и жур�
   expect((await (await request.get('/api/knowledge?kind=task&id='+id+'&archive=1')).json()).objects[0].state).toBe('archive');
 });
 
-test('миграция 008 сохраняет рабочую копию, историю и вложения', () => {
+test('миграции 007 и 008 с базы 03.2.1 сохраняют данные и допускают откат', () => {
   const dir=mkdtempSync(join(tmpdir(),'intra-stage04-restore-'));
   const priorDb=process.env.INTRA_DB;
   const priorMigrations=process.env.INTRA_MIGRATIONS;
@@ -178,22 +206,34 @@ test('миграция 008 сохраняет рабочую копию, ист�
     mkdirSync(path);
     process.env.INTRA_MIGRATIONS=path;
     process.env.INTRA_DB=join(dir,'live.sqlite');
-    for (const file of readdirSync('migrations').filter((file) => file < '008')) copyFileSync(join('migrations',file),join(path,file));
+    for (const file of readdirSync('migrations').filter((file) => file < '007')) copyFileSync(join('migrations',file),join(path,file));
     const before=openDatabase();
     before.exec(`INSERT INTO owner VALUES(1,'old-hash');
       INSERT INTO entry(id,section_id,title,position,created_at,updated_at) VALUES('original','notes','Старая запись',1,12,12);
       INSERT INTO entry_version(entry_id,title,document,plain,saved_at) SELECT id,title,document,plain,13 FROM entry WHERE id='original';
+      INSERT INTO entry(id,section_id,title,position,created_at,updated_at) VALUES('linked','notes','Связанная запись',2,14,14);
+      INSERT INTO entry_link VALUES('linked','original');
+      INSERT INTO knowledge_connection VALUES('entry','linked','entry','original','semantic');
       INSERT INTO attachment VALUES('file','original.jpg','image/jpeg','image',42,NULL);
       INSERT INTO entry_attachment VALUES('original','file');
       INSERT INTO version_attachment VALUES(1,'file');`);
+    const tables = ['owner','section','entry','entry_version','entry_link','knowledge_object',
+      'knowledge_connection','attachment','entry_attachment','version_attachment'];
+    const columns = tables.map((table) => before.prepare('SELECT * FROM '+table).columns().map(({name}) => name).join(','));
+    const snapshot = (db: ReturnType<typeof openDatabase>) => tables.map((table,i) =>
+      db.prepare('SELECT '+columns[i]+' FROM '+table+' ORDER BY 1, 2').all());
+    const expected = snapshot(before);
     before.close();
     const backup=spawnSync(process.execPath,['deploy/sqlite.mjs','backup']);
     expect(backup.status).toBe(0);
     process.env.INTRA_DB=join(dir,'restored.sqlite');
     expect(spawnSync(process.execPath,['deploy/sqlite.mjs','restore'],{input:backup.stdout}).status).toBe(0);
-    const migration='008-stage04.sql';
-    copyFileSync(join('migrations',migration),join(path,migration));
+    const migrations = ['007-knowledge-foundation.sql','008-stage04.sql'];
+    for (const migration of migrations) copyFileSync(join('migrations',migration),join(path,migration));
     const migrated=openDatabase();
+    expect(snapshot(migrated)).toEqual(expected);
+    expect(migrated.prepare("SELECT name FROM migration WHERE name >= '007' ORDER BY rowid").all())
+      .toEqual(migrations.map((name) => ({name})));
     expect(migrated.prepare("SELECT id,title FROM entry WHERE id='original'").get()).toEqual({id:'original',title:'Старая запись'});
     expect(migrated.prepare('SELECT * FROM version_attachment').all()).toEqual([{version_id:1,attachment_id:'file'}]);
     expect(migrated.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
@@ -209,7 +249,16 @@ test('миграция 008 сохраняет рабочую копию, ист�
     expect(restored.prepare("SELECT visibility FROM section WHERE id='other'").get()?.visibility).toBe('hidden');
     expect(restored.prepare("SELECT object_id FROM knowledge_object WHERE kind='task'").get()?.object_id).toBe('survivor');
     expect(restored.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(snapshot(restored)).toEqual(expected);
     restored.close();
+    process.env.INTRA_DB=join(dir,'restored.sqlite');
+    expect(spawnSync(process.execPath,['deploy/sqlite.mjs','restore'],{input:backup.stdout}).status).toBe(0);
+    for (const migration of migrations) rmSync(join(path,migration));
+    const rolledBack=openDatabase();
+    expect(snapshot(rolledBack)).toEqual(expected);
+    expect(rolledBack.prepare("SELECT name FROM migration WHERE name >= '007'").all()).toEqual([]);
+    expect(rolledBack.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    rolledBack.close();
   } finally {
     if (priorDb === undefined) delete process.env.INTRA_DB; else process.env.INTRA_DB=priorDb;
     if (priorMigrations === undefined) delete process.env.INTRA_MIGRATIONS; else process.env.INTRA_MIGRATIONS=priorMigrations;
