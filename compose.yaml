@@ -6,10 +6,14 @@ services:
         org.opencontainers.image.revision: ${INTRA_BUILD_SHA:-unknown}
     image: intra-local:current
     restart: unless-stopped
+    env_file:
+      - path: .env.vector
+        required: false
     environment:
       ORIGIN: https://${INTRA_DOMAIN:?Укажите INTRA_DOMAIN}
       INTRA_DB: /data/intra.sqlite
       INTRA_MEDIA_DIR: /media
+      INTRA_VECTOR_KEY_FILE: /data/vector-provider.key
       BODY_SIZE_LIMIT: "200M"
       INTRA_CONTEXT_MAX_DEPTH: ${INTRA_CONTEXT_MAX_DEPTH:-4}
       INTRA_CONTEXT_MAX_OBJECTS: ${INTRA_CONTEXT_MAX_OBJECTS:-24}

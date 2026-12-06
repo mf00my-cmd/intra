@@ -230,10 +230,11 @@ function nextEntry(section: string) {
   return Number(db().prepare('SELECT coalesce(max(position),0)+1 pos FROM entry WHERE section_id=?').get(section)?.pos);
 }
 
-function writeVersion(entry: Entry, now: number) {
+export function writeVersion(entry: Entry, now: number) {
   const version = db().prepare('INSERT INTO entry_version(entry_id,title,document,plain,saved_at) VALUES(?,?,?,?,?)')
     .run(entry.id, entry.title, entry.document, entry.plain, now);
   copyAttachmentLinks(entry.id, version.lastInsertRowid);
+  return Number(version.lastInsertRowid);
 }
 
 function applyDocument(entry: Entry, title: string, raw: unknown, restore = false, finish = false) {
@@ -295,7 +296,15 @@ export const commandSchema = z.discriminatedUnion('action', [
 ]);
 
 export function mutate(command: z.infer<typeof commandSchema>) {
-  return transaction(db(), () => {
+  return transaction(db(), () => applyLibraryCommand(command));
+}
+
+export function applyLibraryCommand(command: z.infer<typeof commandSchema>) {
+  return libraryOperation(command)();
+}
+
+function libraryOperation(command: z.infer<typeof commandSchema>) {
+  return () => {
     switch (command.action) {
       case 'sectionVisibility': setVisibility(command.id, command.visibility); break;
       case 'emptyTrash': emptyTrash(); emptyMaterialTrash(); break;
@@ -449,5 +458,5 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         break;
     }
     return {};
-  });
+  };
 }

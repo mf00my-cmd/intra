@@ -473,3 +473,23 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: none; bor
 @media (max-width:640px) {
   .context-sheet.task-editor-sheet { margin-bottom:max(8px,env(safe-area-inset-bottom),var(--task-keyboard-gap,0px)); }
 }
+
+.home-tile[href='/vector'] > svg { transform:scale(1.25); }
+.vector-header { margin:1.15rem 0 .85rem; gap:.75rem; align-items:center; }
+.vector-header h1 { font-size:clamp(1.65rem,6vw,2.4rem); overflow-wrap:anywhere; }
+.vector-nav,.vector-run { margin:.75rem 0; }
+.vector-tabs { display:flex; flex-wrap:wrap; gap:.25rem .75rem; }
+.vector-card { margin:.75rem 0; padding:12px 14px; border:1px solid #292929; border-radius:12px; background:#0d0d0d; overflow-wrap:anywhere; }
+.vector-card h3 { margin:.2rem 0; }
+.vector-card small { color:#aaa; display:block; }
+.vector-card p,.vector-card blockquote { margin:.55rem 0; }
+.vector-summary { white-space:pre-wrap; overflow-wrap:anywhere; }
+.vector-diagnostics { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:.45rem .7rem; margin:.75rem 0; }
+.vector-diagnostics dt { color:#aaa; }
+.vector-diagnostics dd { margin:0; overflow-wrap:anywhere; }
+.vector-sources { display:flex; flex-wrap:wrap; gap:5px; margin:.65rem 0; max-height:15rem; overflow:auto; }
+.vector-sources button { text-align:left; overflow-wrap:anywhere; }
+.vector-sources [aria-pressed=true],.vector-nav [aria-current=page] { border-color:#ddd; }
+.vector-disclosure { margin:.75rem 0; border-top:1px solid #292929; padding:.65rem 0; }
+.vector-disclosure form,.vector-disclosure > div { margin-top:.75rem; }
+.vector-consent { display:block; margin:.75rem 0; }

@@ -1,0 +1,171 @@
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { db } from '../db';
+import { transaction } from '../../../../scripts/database.mjs';
+
+export const roles = ['extract','analyse','critique'] as const;
+export type Role = typeof roles[number] | 'probe';
+export type Usage = { input:number; output:number };
+export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal };
+export interface AiProvider { complete(request:ProviderRequest):Promise<{content:unknown;usage?:Usage}> }
+export class VectorFault extends Error {
+  constructor(public code:string,public retryable=false,public delay=0) { super(code); }
+}
+export const faultText:Record<string,string> = {
+  budget:'Месячный лимит достигнут. Задание осталось в очереди.',
+  configuration:'Проверьте параметры провайдера и тарифы.',
+  network:'Провайдер недоступен.',
+  timeout:'Провайдер не ответил вовремя.',
+  rate:'Провайдер ограничил частоту запросов.',
+  provider:'Провайдер отклонил запрос.',
+  response:'Провайдер вернул некорректный результат.',
+  context:'Контекст или разрешения изменились. Подтвердите новый запуск.',
+  cancelled:'Задание отменено.', expired:'Задание прервано слишком много раз.'
+};
+function numberEnv(name:string,fallback:number,min:number,max:number,integer=true) {
+  const submitted = process.env[name];
+  if (!submitted?.trim()) return fallback;
+  const value = Number(submitted);
+  if (!Number.isFinite(value) || (integer && !Number.isInteger(value)) || value < min || value > max) return fallback;
+  return value;
+}
+const permittedModel = (value:string|undefined) => Boolean(value && /^[a-zA-Z0-9._:/-]{1,120}$/.test(value));
+export function providerSettings() {
+  const endpoint = process.env.INTRA_VECTOR_ENDPOINT?.trim();
+  let key = process.env.INTRA_VECTOR_KEY?.trim();
+  if (!key && process.env.INTRA_VECTOR_KEY_FILE) {
+    try { key = readFileSync(process.env.INTRA_VECTOR_KEY_FILE,'utf8').trim(); }
+    catch { /* Missing key leaves the provider disabled. */ }
+  }
+  const base = process.env.INTRA_VECTOR_MODEL?.trim() ?? '';
+  const models:Record<Role,string> = {
+    extract:process.env.INTRA_VECTOR_MODEL_EXTRACT?.trim() || base,analyse:process.env.INTRA_VECTOR_MODEL_ANALYSE?.trim() || base,
+    critique:process.env.INTRA_VECTOR_MODEL_CRITIQUE?.trim() || base,probe:base
+  };
+  let target:URL|undefined;
+  try {
+    const url = new URL(endpoint ?? '');
+    if (url.protocol==='https:' && !url.username && !url.password && !url.hash && !url.search)
+      target = url;
+  } catch { /* Missing configuration is shown in diagnostics. */ }
+  const inputPrice = numberEnv('INTRA_VECTOR_INPUT_RUB_PER_MILLION',-1,0,1000000,false);
+  const outputPrice = numberEnv('INTRA_VECTOR_OUTPUT_RUB_PER_MILLION',-1,0,1000000,false);
+  const budget = numberEnv('INTRA_VECTOR_MONTHLY_RUB',0,0,2000,false);
+  const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100,1,10000);
+  const priced = inputPrice>=0 && outputPrice>=0;
+  const configured = Boolean(target && key && Object.values(models).every(permittedModel) && priced &&
+    (budget>0 || inputPrice===0 && outputPrice===0));
+  return {configured,target,key,models,priced,budget,requests,inputPrice,outputPrice,
+    inputBytes:numberEnv('INTRA_VECTOR_INPUT_BYTES',12000,4096,24000),
+    output:numberEnv('INTRA_VECTOR_OUTPUT_TOKENS',1600,256,3000),
+    timeout:numberEnv('INTRA_VECTOR_TIMEOUT_MS',20000,1000,45000)};
+}
+type Configuration = ReturnType<typeof providerSettings>;
+
+const response = z.object({
+  choices:z.array(z.object({message:z.object({content:z.string().max(80000)})})).min(1),
+  usage:z.object({prompt_tokens:z.number().int().nonnegative().max(10000000),completion_tokens:z.number().int().nonnegative().max(10000000)}).optional()
+});
+async function readBounded(response:Response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new VectorFault('response');
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let body = '';
+  try {
+    for (;;) {
+      const result = await reader.read();
+      if (result.done) break;
+      bytes += result.value.byteLength;
+      if (bytes>180000) throw new VectorFault('response');
+      body += decoder.decode(result.value,{stream:true});
+    }
+    return JSON.parse(body+decoder.decode());
+  } catch (reason) {
+    await reader.cancel().catch(() => undefined);
+    throw reason;
+  }
+}
+export function compatibleProvider(config:Configuration):AiProvider {
+  return {async complete(request) {
+    if (!config.configured || !config.target) throw new VectorFault('configuration');
+    const timeout = AbortSignal.timeout(config.timeout);
+    const signal = request.signal ? AbortSignal.any([request.signal,timeout]) : timeout;
+    try {
+      const result = await fetch(config.target,{method:'POST',redirect:'error',signal,headers:{
+        Authorization:'Bearer ' + config.key,'Content-Type':'application/json'
+      },body:JSON.stringify({model:request.model,temperature:0,max_tokens:request.maxOutput,
+        response_format:{type:'json_object'},messages:[
+          {role:'system',content:request.system},{role:'user',content:JSON.stringify(request.data)}
+        ]})});
+      if (!result.ok) {
+        const numeric = Number(result.headers.get('retry-after'));
+        const retryAfter = Number.isFinite(numeric) ? numeric : 0;
+        await result.body?.cancel();
+        if (result.status===429) throw new VectorFault('rate',true,Math.max(500,retryAfter*1000));
+        if (result.status>=500) throw new VectorFault('provider',true,500);
+        throw new VectorFault('provider');
+      }
+      const parsed = response.safeParse(await readBounded(result).catch((reason) => {
+        if (signal.aborted) throw reason;
+        throw new VectorFault('response');
+      }));
+      if (!parsed.success) throw new VectorFault('response');
+      let content:unknown;
+      try { content = JSON.parse(parsed.data.choices[0].message.content); }
+      catch { content = undefined; }
+      const usage = parsed.data.usage;
+      return {content,usage:usage && {input:usage.prompt_tokens,output:usage.completion_tokens}};
+    } catch (reason) {
+      if (request.signal?.aborted) throw new VectorFault('cancelled');
+      if (timeout.aborted) throw new VectorFault('timeout',true,500);
+      if (reason instanceof VectorFault) throw reason;
+      throw new VectorFault('network',true,500);
+    }
+  }};
+}
+
+export function usageTotals(now=Date.now()) {
+  const date = new Date(now);
+  const since = Date.UTC(date.getUTCFullYear(),date.getUTCMonth());
+  return db().prepare(`SELECT count(*) requests,coalesce(sum(input_tokens),0) input_tokens,coalesce(sum(output_tokens),0) output_tokens,
+    coalesce(sum(charged_micro),0) charged_micro
+    FROM vector_usage WHERE at>=?`).get(since) as {requests:number;input_tokens:number;output_tokens:number;charged_micro:number};
+}
+const charge = (config:Configuration,input:number,output:number) => Math.ceil(input*config.inputPrice+output*config.outputPrice);
+function reserve(config:Configuration,request:ProviderRequest,job:string|null) {
+  const bytes = Buffer.byteLength(request.system)+Buffer.byteLength(JSON.stringify(request.data));
+  if (bytes>config.inputBytes) throw new VectorFault('context');
+  // UTF-8 bytes plus framing headroom bound normal input tokenisation without a provider tokenizer.
+  const maximum = charge(config,bytes+1024,request.maxOutput);
+  return transaction(db(),() => {
+    const usage = usageTotals();
+    if (usage.requests>=config.requests || usage.charged_micro+maximum>Math.floor(config.budget*1000000)) throw new VectorFault('budget');
+    return db().prepare(`INSERT INTO vector_usage(at,job_id,role,model,status,charged_micro) VALUES(?,?,?,?,'reserved',?)`)
+      .run(Date.now(),job,request.role,request.model,maximum).lastInsertRowid;
+  });
+}
+export async function meteredCall(config:Configuration,provider:AiProvider,request:ProviderRequest,job:string|null,check:()=>void) {
+  if (!config.configured) throw new VectorFault('configuration');
+  for (let attempt=0;;attempt++) {
+    check();
+    const id = reserve(config,request,job);
+    let response:Awaited<ReturnType<AiProvider['complete']>>;
+    try {
+      response = await provider.complete(request);
+    } catch (reason) {
+      const error = reason instanceof VectorFault ? reason : new VectorFault('network');
+      db().prepare('UPDATE vector_usage SET status=? WHERE id=?').run(error.code,id);
+      // A transport failure may still be billed. Keep the reservation.
+      if (attempt || !error.retryable || error.delay>5000) throw error;
+      await new Promise((resolve) => setTimeout(resolve,Math.max(200,error.delay)));
+      continue;
+    }
+    const usage = response.usage;
+    if (usage) db().prepare("UPDATE vector_usage SET input_tokens=?,output_tokens=?,charged_micro=?,status='accepted' WHERE id=?")
+      .run(usage.input,usage.output,charge(config,usage.input,usage.output),id);
+    else db().prepare("UPDATE vector_usage SET status='unmetered' WHERE id=?").run(id);
+    check();
+    return response.content;
+  }
+}

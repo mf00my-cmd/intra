@@ -13,7 +13,26 @@ if [[ -e "$state/pending" ]]; then
   printf '%s\n' 'Обнаружено незавершённое обновление. Сверьте состояние и точку отката перед повторным запуском.' >&2
   exit 1
 fi
-trap 'printf "Сбой. Этап: %s. Проверьте локальный журнал контейнеров и точку отката в /var/lib/intra-ops.\n" "$phase" >&2' ERR
+restore_previous=false
+finish() {
+  local result=$?
+  trap - EXIT INT TERM
+  if (( result != 0 )); then
+    printf 'Сбой. Этап: %s. Проверьте локальный журнал контейнеров и точку отката.\n' "$phase" >&2
+    if [[ "$restore_previous" == true ]]; then
+      if "${compose[@]}" start app && "${compose[@]}" up -d --wait --wait-timeout 120 --no-build --no-recreate app; then
+        printf '%s\n' 'Прежний контейнер снова работает. Миграции не запускались.' >&2
+        rm -f -- "$state/pending"
+      else
+        printf '%s\n' 'Прежний контейнер не вышел в рабочее состояние. Требуется проверка на сервере.' >&2
+      fi
+    fi
+  fi
+  exit "$result"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 unset INTRA_DOMAIN
 compose=(docker compose --file compose.yaml --project-name intra --env-file .env.production)
@@ -46,6 +65,7 @@ if [[ ! -f deploy/preflight ]]; then
   exit 1
 fi
 bash deploy/preflight release "$state"
+restore_previous=true
 "${compose[@]}" stop app
 bash deploy/intra backup "$backup" --stopped
 bash deploy/intra verify "$backup"
@@ -61,6 +81,7 @@ export INTRA_BUILD_SHA=$target
 bash deploy/preflight build
 "${compose[@]}" build --pull app
 phase='миграции и запуск'
+restore_previous=false
 "${compose[@]}" up -d --wait --wait-timeout 120 app
 phase='проверка контейнеров и HTTPS'
 container=$("${compose[@]}" ps -q app)

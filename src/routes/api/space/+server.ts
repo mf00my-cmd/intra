@@ -1,3 +1,4 @@
+import { enqueueAfterSave } from '../../../lib/server/vector/engine';
 import { branchSize } from '../../../lib/server/section-lifecycle';
 import { getSection } from '../../../lib/server/library';
 import { KnowledgeError } from '../../../lib/server/knowledge-objects';
@@ -34,7 +35,13 @@ export const POST: RequestHandler = async ({ request, url }) => {
   const command = commandSchema.safeParse(raw);
   if (!command.success) return json({ message: 'Проверьте параметры операции.' }, { status: 422 });
   try {
-    return json(mutate(command.data));
+    const result = mutate(command.data);
+    if (command.data.action === 'save' && 'revision' in result && result.revision !== command.data.revision) {
+      // The note transaction has already committed.
+      try { enqueueAfterSave(command.data.id); }
+      catch { console.error('INTRA: не удалось добавить автоматический анализ.'); }
+    }
+    return json(result);
   } catch (error) {
     if (error instanceof KnowledgeError || error instanceof LibraryError || error instanceof ConnectionError || error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
     return json({ message: 'Не удалось сохранить изменения. Повторите попытку.' }, { status: 500 });

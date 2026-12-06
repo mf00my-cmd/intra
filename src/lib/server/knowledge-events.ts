@@ -29,7 +29,7 @@ export function readEvents(object: ObjectRef, includeArchive: boolean, limit: nu
     const isOwner = event.object_kind === kind && event.object_id === id;
     const otherKind = isOwner ? event.related_kind : event.object_kind;
     const otherId = isOwner ? event.related_id : event.object_id;
-    const other = otherKind === 'section' || otherKind === 'entry' || otherKind === 'task' || otherKind === 'material' ? { kind: otherKind, id: String(otherId) } as ObjectRef : null;
+    const other = otherKind === 'section' || otherKind === 'entry' || otherKind === 'task' || otherKind === 'material' || otherKind === 'vector' ? { kind: otherKind, id: String(otherId) } as ObjectRef : null;
     return { id: Number(event.id), action: event.action, at: event.at, relation: event.relation,
       direction: isOwner ? 'out' : 'in', related: other && canReadObject(other, includeArchive) ? other : null };
   });
