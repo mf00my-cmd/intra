@@ -1,7 +1,8 @@
 <script lang="ts">
+  import IconPicker from '../../../lib/components/IconPicker.svelte';
   import { invalidateAll } from '$app/navigation';
   import { change } from '../../../lib/library/client';
-  import { sectionIcons, sectionName, sectionPath } from '../../../lib/library/model';
+  import { sectionName, sectionPath } from '../../../lib/library/model';
   import type { Section } from '../../../lib/library/model';
   import Icon from '../../../lib/components/Icon.svelte';
   import type { PageProps } from './$types';
@@ -15,6 +16,8 @@
   let busy = $state(false);
   let deleting = $state(false);
   let collapsed = $state<string[]>([]);
+  let actions = $state<HTMLDialogElement>();
+  let rowAction = $state<{ item: Section; index: number; count: number }>();
   let roots = $derived(data.sections.filter((section) => section.parent_id === null));
   let byParent = $derived(data.sections.reduce((map, section) => {
     const siblings = map.get(section.parent_id) ?? [];
@@ -88,11 +91,7 @@
           {/each}
         </select>
       </label>
-      <label>Иконка
-        <select bind:value={icon}>
-          {#each sectionIcons as [id, label]}<option value={id}>{label}</option>{/each}
-        </select>
-      </label>
+      <IconPicker bind:value={icon} />
     </div>
     <div class="library-utilities">
       <button class="quiet strong" disabled={busy}>{selected ? 'Сохранить раздел' : 'Создать раздел'}</button>
@@ -123,17 +122,11 @@
               onclick={() => toggle(item.id)}>{collapsed.includes(item.id) ? '＋' : '−'}</button>
           {:else}<span class="tree-spacer"></span>{/if}
           <a href={sectionPath(item)}><Icon name={item.icon} size={19} />{item.name}</a>
-          <details class="row-menu">
-            <summary aria-label={'Действия «' + item.name + '»'}>⋯</summary>
-            <div class="row-popover">
-              <button type="button" class="quiet" onclick={() => select(item)}>Изменить</button>
-              <button type="button" class="quiet" onclick={() => { select(); parent = item.id; }}>Добавить подраздел</button>
-              <button type="button" class="quiet" disabled={busy || index === 0}
-                onclick={() => submit({ action: 'sectionOrder', id: item.id, direction: 'up' })}>Выше</button>
-              <button type="button" class="quiet" disabled={busy || index === items.length - 1}
-                onclick={() => submit({ action: 'sectionOrder', id: item.id, direction: 'down' })}>Ниже</button>
-            </div>
-          </details>
+          <button type="button" class="icon-button context-trigger" aria-haspopup="dialog"
+            aria-label={'Действия «' + item.name + '»'} onclick={() => {
+              rowAction = { item, index, count: items.length };
+              actions?.showModal();
+            }}><Icon name="more" size={20} /></button>
         </div>
         {#if children.length && !collapsed.includes(item.id)}{@render tree(children, depth + 1)}{/if}
       </li>
@@ -144,3 +137,16 @@
 <section class="library-block"><h2>Структура</h2>
   {#if roots.length}{@render tree(roots, 0)}{:else}<p class="library-empty">Разделов пока нет.</p>{/if}
 </section>
+
+<dialog class="context-sheet" bind:this={actions} aria-label="Действия с разделом">
+  {#if rowAction}
+    {@const { item, index, count } = rowAction}
+    <header><h2>{item.name}</h2><button class="quiet" onclick={() => actions?.close()}>Закрыть</button></header>
+    <div class="context-options">
+      <button onclick={() => { actions?.close(); select(item); }}>Изменить</button>
+      <button onclick={() => { actions?.close(); select(); parent = item.id; }}>Добавить подраздел</button>
+      <button disabled={busy || index === 0} onclick={() => { actions?.close(); void submit({ action: 'sectionOrder', id: item.id, direction: 'up' }); }}>Выше</button>
+      <button disabled={busy || index === count - 1} onclick={() => { actions?.close(); void submit({ action: 'sectionOrder', id: item.id, direction: 'down' }); }}>Ниже</button>
+    </div>
+  {/if}
+</dialog>

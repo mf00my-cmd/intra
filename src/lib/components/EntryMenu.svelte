@@ -4,9 +4,9 @@
   import { entryPath, entryTitle, sectionName } from '../library/model';
   import type { EntrySummary, Section } from '../library/model';
   import Icon from './Icon.svelte';
-  let { item, sections, manual = false, pinScope, direct = undefined, onedit, onfocus, onfind, afterState }: {
+  let { item, sections, manual = false, pinScope, direct = undefined, onedit, onfind, afterState }: {
     item: EntrySummary; sections: Section[]; manual?: boolean; pinScope?: string; direct?: 'pin' | 'restore';
-    onedit?: () => void; onfocus?: () => void; onfind?: () => void; afterState?: (state: string) => Promise<void>;
+    onedit?: () => void; onfind?: () => void; afterState?: (state: string) => Promise<void>;
   } = $props();
   let dialog: HTMLDialogElement;
   let mode = $state('menu');
@@ -160,7 +160,6 @@
         {:else}<a href={entryPath(item.id) + '?edit=1'}>Редактировать</a>{/if}
       {/if}
       {#if onfind}<button onclick={() => { dialog.close(); onfind?.(); }}>Поиск в записи</button>{/if}
-      {#if onfocus}<button onclick={() => { dialog.close(); onfocus?.(); }}>Концентрация</button>{/if}
       {#if manual || pinScope !== undefined}
         <details><summary>Изменить порядок</summary>
           {#each [['up','Выше'],['down','Ниже']] as [direction, label]}

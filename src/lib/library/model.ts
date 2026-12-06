@@ -1,6 +1,9 @@
+import { additionalIcons } from './section-icons';
+
 export const sectionIcons = [
   ['notes', 'Записи'], ['tasks', 'Календарь'], ['materials', 'Изображение'],
-  ['other', 'Папка'], ['archive', 'Коробка'], ['sparkle', 'Звезда']
+  ['other', 'Папка'], ['archive', 'Коробка'], ['sparkle', 'Звезда'],
+  ...Object.entries(additionalIcons).map(([id, [label]]) => [id, label] as const)
 ] as const;
 
 export type Section = {

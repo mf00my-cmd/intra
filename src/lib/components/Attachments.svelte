@@ -20,7 +20,7 @@
       libraryPage = page;
     } catch { libraryError = 'Не удалось открыть материалы.'; }
   }
-  let menu = $state(false);
+  let source = $state<HTMLDialogElement>();
   let jobs = $state<FileJob[]>([]);
   let gallery: HTMLInputElement;
   let photo: HTMLInputElement;
@@ -76,32 +76,32 @@
         message: valid ? undefined : 'Выберите файл размером до 200 МБ.' };
     });
     input.value = '';
-    menu = false;
     jobs = [...jobs, ...added];
     runNext();
   }
 
-  function select(input: HTMLInputElement) { menu = false; input.click(); }
+  function select(input: HTMLInputElement) { source?.close(); input.click(); }
 
   onDestroy(() => { disposed = true; active?.request.abort(); onPending?.(false); });
 </script>
 
 <div class="attachment-picker">
-  <button class="quiet" type="button" aria-label="Добавить вложение" aria-expanded={menu} onclick={() => menu = !menu}>
+  <button class="quiet" type="button" aria-label="Добавить вложение" aria-haspopup="dialog" onclick={() => source?.showModal()}>
     <Icon name="clip" size={18} />
   </button>
   <input hidden type="file" accept="image/*,video/*" multiple bind:this={gallery} onchange={pick} />
   <input hidden type="file" accept="image/*" capture="environment" bind:this={photo} onchange={pick} />
   <input hidden type="file" accept="video/*" capture="environment" bind:this={movie} onchange={pick} />
-  {#if menu}
-    <div class="row-popover" role="group" aria-label="Источник вложения">
-      <button class="quiet" onclick={() => select(gallery)}>Фото и видео из галереи</button>
-      <button class="quiet" onclick={() => select(photo)}>Снять фото</button>
-      <button class="quiet" onclick={() => select(movie)}>Снять видео</button>
-      <button class="quiet" onclick={() => { menu = false; libraryDialog.showModal(); void loadLibrary(1); }}>Из материалов</button>
-    </div>
-  {/if}
 </div>
+<dialog class="context-sheet source-sheet" bind:this={source} aria-label="Источник вложения">
+  <header><h2>Вложение</h2><button class="quiet" onclick={() => source?.close()}>Закрыть</button></header>
+  <div class="context-options">
+    <button onclick={() => select(gallery)}>Фото и видео из галереи</button>
+    <button onclick={() => select(photo)}>Снять фото</button>
+    <button onclick={() => select(movie)}>Снять видео</button>
+    <button onclick={() => { source?.close(); libraryDialog.showModal(); void loadLibrary(1); }}>Из материалов</button>
+  </div>
+</dialog>
 <dialog class="context-sheet" bind:this={libraryDialog} aria-label="Из материалов">
   <header><h2>Материалы</h2><button class="quiet" onclick={() => libraryDialog.close()}>Закрыть</button></header>
   {#if libraryError}<p class="library-alert" role="alert">{libraryError}</p>{/if}

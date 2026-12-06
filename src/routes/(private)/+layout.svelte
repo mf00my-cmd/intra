@@ -10,6 +10,7 @@
   import type { LayoutProps } from './$types';
   let { children, data }: LayoutProps = $props();
   let home = $derived(page.url.pathname === '/');
+  let topicNavigation = $derived(page.data.topicNavigation);
   let menu = $state<HTMLDialogElement>();
   let locking = $state(false);
   function lock() { locking = true; clearDrafts(); }
@@ -47,8 +48,8 @@
       <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
     {:else}
       <div class="top-leading">
-        {#if page.data.topic}
-          <TopicTree drawer current={page.data.section} path={page.data.path} sections={page.data.sections} />
+        {#if topicNavigation}
+          <TopicTree drawer current={topicNavigation.current} path={topicNavigation.path} sections={topicNavigation.sections} />
         {/if}
       </div>
       <a class="brand internal-brand" href="/" aria-label="INTRA — главная">INTRA<BrandHorizon compact /></a>
@@ -67,6 +68,7 @@
         <a class="menu-link" href="/pinned"><Icon name="pin" size={17} /> Закреплённое</a>
         <a class="menu-link" href="/archive"><Icon name="archive" size={17} /> Архив</a>
         <a class="menu-link" href="/trash"><Icon name="trash" size={17} /> Корзина</a>
+        <a class="menu-link" href="/root-notes"><Icon name="notes" size={17} /> Записи без темы</a>
         <a class="menu-link" href="/recent"><Icon name="notes" size={17} /> Недавние записи</a>
         <details class="menu-settings">
           <summary>Настройки</summary>

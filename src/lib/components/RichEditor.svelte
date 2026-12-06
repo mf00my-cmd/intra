@@ -25,7 +25,6 @@
   let results = $state<EntrySummary[]>([]);
   let linkMessage = $state('');
   let tick = $state(0);
-  let size = $state(17);
   let outlines = $state<{ pos: number; level: number; label: string }[]>([]);
   let marker = $state(0);
   let matchElements: HTMLElement[] = [];
@@ -48,10 +47,6 @@
   }
 
   onMount(() => {
-    try {
-      const previous = Number(localStorage.getItem('intra-reading-size'));
-      if (previous >= 15 && previous <= 25) size = previous;
-    } catch { /* Optional preference. */ }
     const instance = new Editor({
       element: host, extensions: editorExtensions, content: document, editable: editing,
       editorProps: { attributes: { 'aria-label': 'Текст записи', role: 'textbox', 'aria-multiline': 'true' } },
@@ -232,10 +227,6 @@
       : editor?.isActive(id);
   }
 
-  function changeSize(event: Event) {
-    size = Number((event.currentTarget as HTMLInputElement).value);
-    try { localStorage.setItem('intra-reading-size', String(size)); } catch { /* Optional preference. */ }
-  }
 </script>
 
 {#if editing}
@@ -279,11 +270,6 @@
       </div>
     {/if}
   </div>
-{:else}
-  <details class="reader-tools">
-    <summary>Размер текста</summary>
-    <label>Размер текста <input type="range" min="15" max="25" value={size} oninput={changeSize} /></label>
-  </details>
 {/if}
 
 {#if outlines.length >= 2}
@@ -300,7 +286,7 @@
     {#if matches}<button class="quiet" type="button" onclick={nextMatch}>Следующее</button>{/if}
   </div>
 {/if}
-<div class="editor-surface" style:--reader-size={size + 'px'}>
+<div class="editor-surface">
   {#if editing && blank && !composing}<span class="editor-hint" aria-hidden="true">Начните писать…</span>{/if}
   <div class="rich-content" class:editing bind:this={host}></div>
 </div>

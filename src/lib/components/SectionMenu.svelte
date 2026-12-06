@@ -1,7 +1,8 @@
 <script lang="ts">
+  import IconPicker from './IconPicker.svelte';
   import { invalidateAll } from '$app/navigation';
   import { change } from '../library/client';
-  import { sectionIcons, sectionName } from '../library/model';
+  import { sectionName } from '../library/model';
   import type { Section } from '../library/model';
   import Icon from './Icon.svelte';
   let { item, sections }: { item: Section; sections: Section[] } = $props();
@@ -65,9 +66,7 @@
       {#if mode === 'name'}
         <label>Название<input required maxlength="80" bind:value={name} /></label>
       {:else if mode === 'icon'}
-        <label>Иконка<select bind:value={icon}>
-          {#each sectionIcons as [id, label]}<option value={id}>{label}</option>{/each}
-        </select></label>
+        <IconPicker bind:value={icon} />
       {:else}
         <label>Расположение<select bind:value={location}>
           <option value="">Главная</option>
