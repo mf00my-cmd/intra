@@ -1,3 +1,4 @@
+import { withTopicMetrics } from '../../../lib/server/topic-metrics';
 import { includedSections } from '../../../lib/server/connections';
 import { listAttachments } from '../../../lib/server/attachments';
 import { error } from '@sveltejs/kit';
@@ -37,9 +38,10 @@ export const load: PageServerLoad = ({ params, url }) => {
   const filter = { section: section?.id, state, page, date: period, sort,
     nested: mode === 'all' || mode === 'dates', skipPins: mode === 'sections' && !topic,
     pinFirst: Boolean(topic), from, to, onlyPinned, withAssets };
+  const treeSections = topic || topicsOnly ? withTopicMetrics(sections) : sections;
   return {
-    topic, topicNavigation: topic ? { current: section, path, sections } : undefined, from, to, onlyPinned, withAssets, media, mediaKind,
-    section, sections, state, path, mode, period, page, sort,
+    topic, topicNavigation: topic ? { current: section, path, sections: treeSections } : undefined, from, to, onlyPinned, withAssets, media, mediaKind,
+    section, sections: treeSections, state, path, mode, period, page, sort,
     included: section && !topicsOnly ? includedSections(section.id).filter((item) =>
       !sections.some((candidate) => candidate.id === item.id && candidate.parent_id === section.id)) : [],
     counts: section && !topicsOnly ? childCounts(section.id) : {},

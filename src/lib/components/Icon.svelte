@@ -3,6 +3,8 @@
   let { name, size = 22 }: { name: string; size?: number } = $props();
 
   const paths: Record<string, string> = {
+    'sort-direction': 'M12 19V5m-6 6 6-6 6 6',
+    check: 'm5 12 4 4L19 6',
     double: 'M6 5l6 5 6-5 M6 12l6 5 6-5',
     layers: 'M12 3 3 8l9 5 9-5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
     'panel-left': 'M3.5 5h17v14h-17z M9 5v14',

@@ -13,7 +13,7 @@
 <form method="GET" class="stack-form library-block">
   <div class="search-bar">
     <label class="sr-only" for="query">Что найти</label>
-    <input id="query" type="search" name="q" value={data.q} maxlength="180" placeholder="Заголовок или текст" />
+    <input id="query" type="search" name="q" value={data.q} maxlength="180" placeholder="Название или текст" />
     <button class="quiet strong" type="submit"><Icon name="search" size={18} /> Найти</button>
   </div>
   <details class="search-options" open={Boolean(data.from || data.to || data.section || data.scope !== 'both')}>
@@ -34,9 +34,16 @@
     </div>
   </details>
 </form>
+{#if data.topics.length}
+  <section class="library-block"><h2>Темы и подтемы</h2>
+    <ul class="entry-list">{#each data.topics as topic (topic.id)}
+      <li><a class="entry-link" href={'/' + topic.id}>{sectionName(topic, data.sections)}</a></li>
+    {/each}</ul>
+  </section>
+{/if}
 {#if data.searched}
   <section class="library-block"><h2>Результаты</h2>
-    <EntryList items={data.results.items} sections={data.sections} showPreview query={data.q} empty="Совпадений нет." />
-    <Pagination current={data.page} more={data.results.more} />
+    {#if data.results.items.length || !data.topics.length}<EntryList items={data.results.items} sections={data.sections} showPreview query={data.q} empty="Совпадений нет." />{/if}
+    <Pagination current={data.page} more={data.results.more || data.moreTopics} />
   </section>
 {/if}

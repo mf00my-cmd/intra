@@ -13,11 +13,21 @@
   const key = 'intra-topic-branches';
   let dialog = $state<HTMLDialogElement>();
   let expanded = $state<Record<string, boolean>>({});
-  let filterDialog = $state<HTMLDialogElement>();
-  let query = $state('');
+  const modes = [
+    ['manual', 'Вручную'],
+    ['created', 'По дате создания'],
+    ['activity', 'По последней активности'],
+    ['notes', 'По количеству записей'],
+    ['topics', 'По количеству подтем'],
+    ['name', 'По названию']
+  ] as const;
+  type SortMode = typeof modes[number][0];
+  const sortKey = 'intra-topic-sort';
+  const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+  let sortDialog = $state<HTMLDialogElement>();
+  let sortMode = $state<SortMode>('manual');
+  let descending = $state(false);
   let pinnedOnly = $state(false);
-  let term = $derived(query.trim().toLocaleLowerCase('ru'));
-  let filtering = $derived(Boolean(term || pinnedOnly));
   let branches = $derived.by(() => {
     const groups = new Map<string, Section[]>();
     for (const section of sections) {
@@ -26,7 +36,6 @@
       group.push(section);
       groups.set(section.parent_id, group);
     }
-    for (const group of groups.values()) group.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     return groups;
   });
   let sectionsById = $derived(new Map(sections.map((section) => [section.id, section])));
@@ -36,16 +45,51 @@
       .filter((item): item is Section => Boolean(item && item.parent_id !== parent));
   }
   const children = (id: string) => branches.get(id) ?? [];
-  const visible = (item: Section): boolean => !filtering ||
-    ((!pinnedOnly || Boolean(item.pinned)) && item.name.toLocaleLowerCase('ru').includes(term)) ||
-    children(item.id).some(visible) || included(item.id).some((link) =>
-      (!pinnedOnly || Boolean(link.pinned)) && link.name.toLocaleLowerCase('ru').includes(term));
-  const reveals = (id: string) => filtering || (expanded[id] ?? (id === current?.id || path.some((item) => item.id === id)));
+  const visible = (item: Section): boolean => !pinnedOnly || Boolean(item.pinned) ||
+    children(item.id).some(visible) || included(item.id).some((link) => Boolean(link.pinned));
+  const reveals = (id: string) => pinnedOnly || (expanded[id] ?? (id === current?.id || path.some((item) => item.id === id)));
+
+  function sortedBranch(parent: string) {
+    const rows = [
+      ...children(parent).filter(visible).map((item) => ({ item, alias: false })),
+      ...included(parent).filter((item) => !pinnedOnly || item.pinned).map((item) => ({ item, alias: true }))
+    ];
+    return rows.sort((a, b) => {
+      const pin = Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned));
+      if (pin) return pin;
+      const sign = descending ? -1 : 1;
+      if (sortMode === 'manual') {
+        return sign * (Number(a.alias) - Number(b.alias) || (a.alias ? 0 : a.item.position - b.item.position));
+      }
+      if (sortMode === 'name') return sign * collator.compare(a.item.name, b.item.name);
+      const field = sortMode === 'created' ? 'created_at' : sortMode === 'activity' ? 'activity_at' :
+        sortMode === 'notes' ? 'note_count' : 'topic_count';
+      const first = a.item[field];
+      const second = b.item[field];
+      if (first == null || second == null) return Number(first == null) - Number(second == null);
+      return sign * (first - second);
+    });
+  }
+
+  function readSort() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(sortKey) ?? '{}');
+      if (modes.some(([mode]) => mode === saved.mode)) sortMode = saved.mode;
+      descending = saved.descending === true;
+    } catch { /* Optional local preference. */ }
+  }
+
+  function rememberSort(mode: SortMode, reverse: boolean) {
+    sortMode = mode;
+    descending = reverse;
+    try { localStorage.setItem(sortKey, JSON.stringify({ mode, descending: reverse })); }
+    catch { /* Sorting remains available without storage. */ }
+  }
 
   function readExpanded() {
     try { expanded = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}; } catch { expanded = {}; }
   }
-  onMount(readExpanded);
+  onMount(() => { readExpanded(); readSort(); });
 
   function remember(values: Record<string, boolean>) {
     expanded = values;
@@ -89,7 +133,7 @@
 
 {#if drawer}
   <button class="icon-button" aria-label="Дерево подтем" aria-haspopup="dialog"
-    onclick={() => { readExpanded(); dialog?.showModal(); }}><Icon name="panel-left" /></button>
+    onclick={() => { readExpanded(); readSort(); dialog?.showModal(); }}><Icon name="panel-left" /></button>
   <dialog class="topic-drawer" bind:this={dialog} aria-label="Дерево подтем"
     onclick={(event) => { if (event.target === dialog) dialog?.close(); }}>
     <nav class="topic-index" aria-label="Темы и подтемы">
@@ -104,15 +148,25 @@
   <nav class="topic-index" aria-label="Каталог тем">{@render tree()}</nav>
 {/if}
 
-<dialog class="context-popup" bind:this={filterDialog} aria-label="Фильтр тем">
-    <div class="stack-form">
-      <label>Название темы<input type="search" bind:value={query} /></label>
-      <div class="library-utilities popup-buttons">
-        {#if query}<button class="quiet" onclick={() => query = ''}>Сбросить</button>{/if}
-        <button class="quiet" onclick={() => filterDialog?.close()}>Готово</button>
-      </div>
-    </div>
-  </dialog>
+<dialog class="context-popup topic-sort" bind:this={sortDialog} aria-label="Сортировка тем">
+  <div class="tree-controls">
+    <h2>Сортировка тем</h2>
+    <button type="button" class="icon-button tree-control sort-direction" class:descending
+      aria-label={descending ? 'По убыванию. Сменить направление' : 'По возрастанию. Сменить направление'}
+      title={descending ? 'По убыванию' : 'По возрастанию'}
+      onclick={() => rememberSort(sortMode, !descending)}><Icon name="sort-direction" size={18} /></button>
+  </div>
+  <div class="context-options" aria-label="Режим сортировки">
+    {#each modes as [mode, label] (mode)}
+      <button type="button" aria-pressed={sortMode === mode} onclick={() => rememberSort(mode, descending)}>
+        {label}{#if sortMode === mode}<Icon name="check" size={16} />{/if}
+      </button>
+    {/each}
+  </div>
+  <div class="library-utilities popup-buttons">
+    <button type="button" class="quiet" onclick={() => sortDialog?.close()}>Готово</button>
+  </div>
+</dialog>
 
 {#snippet tree()}
   <div class="tree-controls">
@@ -121,10 +175,10 @@
       <button class="icon-button tree-control" aria-label="Только закреплённые темы" aria-pressed={pinnedOnly}
         title="Только закреплённые темы" onclick={() => pinnedOnly = !pinnedOnly}><Icon name="pin" size={18} /></button>
       <button class="icon-button tree-control" class:reversed={allExpanded} aria-label={allExpanded ? 'Свернуть всё' : 'Развернуть всё'}
-        title={allExpanded ? 'Свернуть всё' : 'Развернуть всё'} disabled={filtering || !hasTopics}
+        title={allExpanded ? 'Свернуть всё' : 'Развернуть всё'} disabled={pinnedOnly || !hasTopics}
         onclick={toggleAll}><Icon name="double" size={18} /></button>
-      <button type="button" class="icon-button tree-control" aria-haspopup="dialog" aria-label="Фильтр тем" title="Фильтр тем"
-        class:filter-active={Boolean(term)} onclick={() => filterDialog?.showModal()}><Icon name="sort" size={18} /></button>
+      <button type="button" class="icon-button tree-control" aria-haspopup="dialog" aria-label="Сортировка тем" title="Сортировка тем"
+        class:filter-active={sortMode !== 'manual' || descending} onclick={() => sortDialog?.showModal()}><Icon name="sort" size={18} /></button>
     </div>
   </div>
   {@render branch('notes', 0)}
@@ -132,11 +186,19 @@
 
 {#snippet branch(parent: string, depth: number)}
   <ul class="topic-branches" class:tree-indented={depth > 0 && depth <= 7}>
-    {#each children(parent).filter(visible) as item (item.id)}
+    {#each sortedBranch(parent) as { item, alias } (item.id)}
+      {#if alias}
+        <li class="topic-row topic-included">
+          <a href={sectionPath(item)} onclick={() => dialog?.close()} aria-label={item.name + ', включённая тема'}>
+            <Icon name="link" size={16} /><span>{item.name}</span>
+            {#if item.pinned}<Icon name="pin" size={13} />{/if}
+          </a>
+        </li>
+      {:else}
       <li>
         <div class="topic-row">
           <button class="icon-button tree-toggle" aria-label={(reveals(item.id) ? 'Свернуть ' : 'Развернуть ') + item.name}
-            aria-expanded={reveals(item.id)} disabled={filtering}
+            aria-expanded={reveals(item.id)} disabled={pinnedOnly}
             onclick={() => remember({ ...expanded, [item.id]: !reveals(item.id) })}><Icon name="chevron" size={15} /></button>
           <a href={sectionPath(item)} aria-current={current?.id === item.id ? 'page' : undefined}
             onclick={(event) => visit(event, item)}>
@@ -147,15 +209,9 @@
         </div>
         {#if reveals(item.id)}{@render branch(item.id, depth + 1)}{/if}
       </li>
+      {/if}
     {/each}
-    {#each included(parent).filter((link) => (!pinnedOnly || Boolean(link.pinned)) && link.name.toLocaleLowerCase('ru').includes(term)) as link (link.id)}
-      <li class="topic-row topic-included">
-        <a href={sectionPath(link)} onclick={() => dialog?.close()} aria-label={link.name + ', включённая тема'}>
-          <Icon name="link" size={16} /><span>{link.name}</span>
-        </a>
-      </li>
-    {/each}
-    {#if parent !== 'notes' && !filtering}
+    {#if parent !== 'notes' && !pinnedOnly}
       <li class="tree-add"><NewSubsection {parent} tree /></li>
     {/if}
   </ul>
