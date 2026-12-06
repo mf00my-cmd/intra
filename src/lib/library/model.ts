@@ -13,6 +13,7 @@ export type Section = {
   icon: string;
   position: number;
   pinned?: number;
+  included_ids?: string;
 };
 
 export type EntryState = 'active' | 'archive' | 'trash';
@@ -26,6 +27,7 @@ export type EntrySummary = {
   draft: number;
   pin_scopes?: string;
   version_at?: number;
+  linked?: number;
   created_at: number;
   updated_at: number;
 };

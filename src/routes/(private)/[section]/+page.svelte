@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import Connections from '../../../lib/components/Connections.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import EntryList from '../../../lib/components/EntryList.svelte';
   import SectionCards from '../../../lib/components/SectionCards.svelte';
@@ -82,6 +83,7 @@
     {#if data.topic && data.section}
       <div class="library-utilities">
         <button class="icon-button" aria-label="Фильтры каталога" onclick={() => filters?.showModal()}><Icon name="sort" /></button>
+        <Connections object={{ kind: 'section', id: data.section.id }} />
         <NewEntry section={data.section.id} />
       </div>
     {/if}
@@ -119,6 +121,7 @@
   <div class="library-utilities">
     <NewEntry section={data.section.id} />
     <NewSubsection parent={data.section.id} />
+    <Connections object={{ kind: 'section', id: data.section.id }} />
   </div>
 {/if}
 
@@ -143,6 +146,14 @@
     <h2>Подразделы</h2>
     <SectionCards items={data.children} counts={data.counts} sections={data.sections} />
   </section>
+{/if}
+
+{#if data.included.length}
+  <ul class="entry-list included-sections" aria-label="Включённые темы">
+    {#each data.included as item (item.id)}
+      <li><a class="entry-link" href={item.href}><Icon name="link" size={16} /><strong>{item.title}</strong></a></li>
+    {/each}
+  </ul>
 {/if}
 
 {#if data.mode === 'dates'}

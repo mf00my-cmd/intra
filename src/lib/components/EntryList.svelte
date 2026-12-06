@@ -74,7 +74,7 @@
         {#if selecting}<input type="checkbox" aria-label={'Выбрать «' + entryTitle(item) + '»'} value={item.id} bind:group={selected} />{/if}
         <a href={notePath(item.id)} class="entry-link">
           <span>
-            <strong>{entryTitle(item)} {#if item.pin_scopes && item.pin_scopes !== "[]"}<span class="pin-mark" aria-label="Закреплено"><Icon name="pin" size={15} /></span>{/if}</strong>
+            <strong>{entryTitle(item)} {#if item.pin_scopes && item.pin_scopes !== "[]"}<span class="pin-mark" aria-label="Закреплено"><Icon name="pin" size={15} /></span>{/if}{#if item.linked}<span class="pin-mark" title="Есть связи"><Icon name="link" size={13} /></span>{/if}</strong>
             <small>{dateLabel(item.created_at)}{item.version_at ? ' · ред.' : ''}{item.draft ? ' · Черновик' : ''}{item.state === 'archive' ? ' · Архив' : ''}</small>
             {#if item.preview && showPreview}<span class="entry-preview">{item.preview}</span>{/if}
           </span>

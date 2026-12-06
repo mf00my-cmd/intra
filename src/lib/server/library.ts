@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import { transaction } from '../../../scripts/database.mjs';
+import { changeConnection, reachesSection, sectionReach } from './connections';
 import { db } from './db';
 import { sectionIcons } from '../library/model';
 import type { EntryState, EntrySummary, Section } from '../library/model';
@@ -10,9 +11,8 @@ import { prepareDocument } from './document';
 
 const pageSize = 20;
 const versionWindow = 5 * 60 * 1000;
-const columns = "e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at,e.version_at,(SELECT json_group_array(scope) FROM entry_pin WHERE entry_id=e.id) pin_scopes";
+const columns = "e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at,e.version_at,EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id!=e.section_id) linked,(SELECT json_group_array(scope) FROM entry_pin WHERE entry_id=e.id) pin_scopes";
 const compactColumns = columns.replace('substr(e.plain,1,160) preview', "'' preview");
-const branch = 'WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT s.id FROM section s JOIN tree t ON s.parent_id=t.id)';
 
 export type Entry = EntrySummary & {
   document: string; plain: string; revision: number; version_at: number;
@@ -29,7 +29,10 @@ function required<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-export const sectionsList = () => db().prepare('SELECT s.*, EXISTS(SELECT 1 FROM section_pin sp WHERE sp.section_id=s.id) pinned FROM section s ORDER BY position,id').all() as Section[];
+export const sectionsList = () => db().prepare(`SELECT s.*, EXISTS(SELECT 1 FROM section_pin sp WHERE sp.section_id=s.id) pinned,
+    (SELECT json_group_array(c.target_id) FROM knowledge_connection c
+      WHERE c.source_kind='section' AND c.source_id=s.id AND c.target_kind='section' AND c.relation='inclusion') included_ids
+    FROM section s ORDER BY position,id`).all() as Section[];
 export function childCounts(parent: string) {
   const rows = db().prepare(`WITH RECURSIVE tree(root,id) AS (
     SELECT id,id FROM section WHERE parent_id=?
@@ -109,14 +112,14 @@ export function calendarBounds(value: string) {
 type Filter = {
   section?: string; nested?: boolean; state?: EntryState | 'searchable';
   date?: string; from?: string; to?: string; sort?: string; page: number;
-  query?: string; skipPins?: boolean; pinFirst?: boolean; onlyPinned?: boolean; withAssets?: boolean;
+  query?: string; skipPins?: boolean; pinFirst?: boolean; onlyPinned?: boolean; withAssets?: boolean; physicalOnly?: boolean;
 };
 
 function conditions(filter: Filter) {
   const args: SQLInputValue[] = [];
   let prefix = '';
   if (filter.section && filter.nested) {
-    prefix = branch;
+    prefix = sectionReach;
     args.push(filter.section);
   }
   const predicates: string[] = [];
@@ -127,7 +130,10 @@ function conditions(filter: Filter) {
   }
   if (filter.section) {
     if (filter.nested) predicates.push('(e.section_id IN (SELECT id FROM tree) OR EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id IN (SELECT id FROM tree)))');
-    else {
+    else if (filter.physicalOnly) {
+      predicates.push('e.section_id=?');
+      args.push(filter.section);
+    } else {
       const pinnedHere = filter.pinFirst ? ' OR EXISTS(SELECT 1 FROM entry_pin ep WHERE ep.entry_id=e.id AND ep.scope=?)' : '';
       predicates.push('(e.section_id=? OR EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id=?)' + pinnedHere + ')');
       args.push(filter.section, filter.section);
@@ -238,6 +244,7 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
 }
 
 const id = z.string().regex(/^[a-z0-9-]{1,48}$/);
+export const objectRef = z.object({ kind: z.enum(['section', 'entry']), id });
 const ids = z.array(id).min(1).max(100);
 const direction = z.enum(['up', 'down']);
 const icon = z.enum(sectionIcons.map(([name]) => name));
@@ -246,6 +253,8 @@ export const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('section'), id: id.optional(), parent: id.nullable(), name: z.string().trim().min(1).max(80), icon }),
   z.object({ action: z.literal('sectionPin'), id, pinned: z.boolean() }),
   z.object({ action: z.literal('link'), id, target: id, kind: z.enum(['note', 'topic']), linked: z.boolean() }),
+  z.object({ action: z.literal('connection'), source: objectRef, target: objectRef,
+    relation: z.enum(['semantic', 'inclusion']), linked: z.boolean() }),
   z.object({ action: z.literal('sectionOrder'), id, direction }),
   z.object({ action: z.literal('sectionDelete'), id }),
   z.object({ action: z.literal('create'), section: id.optional(),
@@ -273,7 +282,7 @@ export function mutate(command: z.infer<typeof commandSchema>) {
           if (parent && section.parent_id !== parent && ['notes', 'tasks', 'materials'].includes(id)) {
             throw new LibraryError(409, 'Основной раздел остаётся на главной.');
           }
-          if (parent && db().prepare(`${branch} SELECT 1 FROM tree WHERE id=?`).get(id, parent)) {
+          if (parent && section.parent_id !== parent && reachesSection(id, parent)) {
             throw new LibraryError(409, 'Раздел нельзя переместить внутрь него самого или его подраздела.');
           }
           const position = section.parent_id === parent ? section.position : nextSection(parent);
@@ -291,20 +300,13 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         break;
       case 'link': {
         const { id, target, kind, linked } = command;
-        requireEntry(id);
-        if (kind === 'topic') {
-          requireSection(target);
-          if (linked) db().prepare('INSERT OR IGNORE INTO entry_section_link VALUES(?,?)').run(id, target);
-          else db().prepare('DELETE FROM entry_section_link WHERE entry_id=? AND section_id=?').run(id, target);
-        } else {
-          requireEntry(target);
-          if (id === target) throw new LibraryError(422, 'Выберите другую запись.');
-          const pair = [id, target].sort();
-          if (linked) db().prepare('INSERT OR IGNORE INTO entry_manual_link VALUES(?,?)').run(...pair);
-          else db().prepare('DELETE FROM entry_manual_link WHERE source=? AND target=?').run(...pair);
-        }
+        if (kind === 'topic') changeConnection({ kind: 'section', id: target }, { kind: 'entry', id }, 'inclusion', linked);
+        else changeConnection({ kind: 'entry', id }, { kind: 'entry', id: target }, 'semantic', linked);
         break;
       }
+      case 'connection':
+        changeConnection(command.source, command.target, command.relation, command.linked);
+        break;
       case 'sectionOrder':
         sectionOrder(command.id, command.direction);
         break;
@@ -315,7 +317,8 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         }
         if (db().prepare('SELECT 1 FROM section WHERE parent_id=?').get(command.id) ||
             db().prepare('SELECT 1 FROM entry WHERE section_id=?').get(command.id) ||
-            db().prepare('SELECT 1 FROM entry_section_link WHERE section_id=?').get(command.id)) {
+            db().prepare(`SELECT 1 FROM knowledge_connection WHERE source_kind='section' AND source_id=?
+              AND relation='inclusion'`).get(command.id)) {
           throw new LibraryError(409, 'Сначала переместите подразделы и записи, включая архив и корзину.');
         }
         db().prepare('DELETE FROM entry_pin WHERE scope=?').run(command.id);

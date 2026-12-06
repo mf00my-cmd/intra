@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Connections from './Connections.svelte';
   import IconPicker from './IconPicker.svelte';
   import { invalidateAll } from '$app/navigation';
   import { change } from '../library/client';
@@ -45,6 +46,7 @@
   <header><h2>{item.name}</h2><button class="quiet" onclick={() => dialog.close()}>Закрыть</button></header>
   {#if mode === 'menu'}
     <div class="context-options">
+      <Connections object={{ kind: 'section', id: item.id }} text />
       <button disabled={busy} onclick={() => submit({ action: 'sectionPin', pinned: !item.pinned })}>{item.pinned ? 'Открепить' : 'Закрепить'}</button>
       <button onclick={() => mode = 'name'}>Переименовать</button>
       <button onclick={() => mode = 'icon'}>Изменить иконку</button>

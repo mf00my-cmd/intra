@@ -1,3 +1,4 @@
+import { includedSections } from '../../../lib/server/connections';
 import { listAttachments } from '../../../lib/server/attachments';
 import { error } from '@sveltejs/kit';
 import { calendar, calendarBounds, catalog, childCounts, getSection, pageNumber, pins, recent, sectionsList } from '../../../lib/server/library';
@@ -39,6 +40,8 @@ export const load: PageServerLoad = ({ params, url }) => {
   return {
     topic, topicNavigation: topic ? { current: section, path, sections } : undefined, from, to, onlyPinned, withAssets, media, mediaKind,
     section, sections, state, path, mode, period, page, sort,
+    included: section && !topicsOnly ? includedSections(section.id).filter((item) =>
+      !sections.some((candidate) => candidate.id === item.id && candidate.parent_id === section.id)) : [],
     counts: section && !topicsOnly ? childCounts(section.id) : {},
     children: section ? sections.filter((item) => item.parent_id === section.id) : [],
     pinned: section && !topicsOnly && !topic && mode === 'sections' ? pins(section.id) : [],

@@ -349,7 +349,6 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .main-drawer .menu-panel > button { justify-self: end; }
 
 .shell:not(.home-shell) .top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); min-height: 72px; }
-.top .internal-brand { display: grid; justify-items: center; gap: 5px; font-size: clamp(26px, 7vw, 34px); padding-left: .22em; }
 .top .top-actions { justify-self: end; }
 .tree-drawer-heading, .tree-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .tree-controls { border-bottom: 1px solid var(--line); }
@@ -365,10 +364,7 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .tree-tools { position: relative; }
 .catalog-menu { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 
-.brand-horizon { display: block; width: min(260px, 78vw); height: auto; overflow: visible; }
 .horizon-glow { filter: blur(2px); }
-.home-identity .brand-horizon { margin-top: 12px; margin-bottom: calc(17px - min(40px, 12vw)); transform: translateY(-7px); }
-.internal-brand .brand-horizon.compact { width: 3.8em; margin-left: -.22em; }
 .tree-tools { display: flex; flex: none; }
 .tree-control[aria-pressed=true], .tree-control.filter-active { background: #e8e8e8; color: #141414; }
 .tree-control[aria-pressed=true]:hover, .tree-control.filter-active:hover { background: #fff; }
@@ -389,3 +385,15 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
 }
+
+.brand-lockup { position: relative; width: max-content; }
+.home-identity .brand-lockup { padding-bottom: 29px; }
+.top .internal-brand { display: block; padding-bottom: 13px; }
+.top .internal-brand .brand { font-size: clamp(26px, 7vw, 34px); padding-left: .22em; }
+.brand-horizon { position: absolute; display: block; width: 160%; height: auto; overflow: visible; left: 50%; transform: translateX(-50%); top: calc(100% - 25px); pointer-events: none; }
+.brand-horizon.compact { top: calc(100% - 13px); }
+.knowledge-sheet .stack-form { margin-block: 12px; }
+.knowledge-sheet .entry-link strong { overflow-wrap: anywhere; }
+.included-sections .entry-link { display: flex; align-items: center; gap: 8px; }
+.home-identity .brand-lockup > .brand { display: block; }
+.topic-included { padding-inline-start: 14px; }

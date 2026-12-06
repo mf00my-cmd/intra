@@ -5,6 +5,7 @@
   import type RichEditor from './RichEditor.svelte';
   import type { PageData } from '../../routes/(private)/entry/[id]/$types';
   import Icon from './Icon.svelte';
+  import Connections from './Connections.svelte';
   import EntryMenu from './EntryMenu.svelte';
   import EntryList from './EntryList.svelte';
   import Pagination from './Pagination.svelte';
@@ -270,6 +271,7 @@
   {:else}
     <div class="library-utilities editing-actions">
       {#if data.entry.state !== 'trash'}<button class="quiet" onclick={beginEdit}><Icon name="edit" size={17} />Редактировать</button>{/if}
+      {#if data.entry.state !== 'trash'}<Connections object={{ kind: 'entry', id: data.entry.id }} />{/if}
       {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="pin" />{/if}
       {#if data.entry.state !== 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="restore" {afterState} />{/if}
       <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />

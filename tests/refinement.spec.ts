@@ -314,3 +314,104 @@ test('корневая запись доступна через меню и пе
   await expect(page.getByText('Оригинал')).toBeVisible();
   await expect(page.getByText('Размер текста', { exact: true })).toHaveCount(0);
 });
+
+test('поиск тем находит существующие объекты, дуга масштабируется относительно INTRA', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 820 });
+  await login(page);
+  async function ratio() {
+    const { width } = (await page.locator('.brand-lockup .brand').boundingBox())!;
+    const arc = (await page.locator('.brand-horizon').boundingBox())!;
+    expect(arc.width / width).toBeGreaterThanOrEqual(1.5);
+    expect(arc.width / width).toBeLessThanOrEqual(1.7);
+  }
+  await ratio();
+  await shot(page, 'stage032-home');
+  await page.getByRole('link', { name: 'Темы', exact: true }).tap();
+  await ratio();
+  const catalog = page.getByRole('navigation', { name: 'Каталог тем' });
+  await catalog.getByRole('button', { name: 'Новая тема' }).tap();
+  const creation = page.getByRole('dialog', { name: 'Новая тема' });
+  await creation.getByLabel('Название').fill('Найденная тема');
+  await creation.getByRole('button', { name: 'Создать' }).tap();
+  await expect(catalog.getByRole('link', { name: 'Найденная тема' })).toBeVisible();
+  let writes = 0;
+  page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/api/space')) writes++; });
+  await catalog.getByRole('button', { name: 'Фильтр тем', exact: true }).tap();
+  const filter = page.getByRole('dialog', { name: 'Фильтр тем' });
+  await expect(filter).toBeVisible();
+  await expect(creation).not.toBeVisible();
+  await filter.getByRole('searchbox').fill('Найденная');
+  await filter.getByRole('button', { name: 'Готово' }).tap();
+  await expect(catalog.getByRole('link')).toHaveCount(1);
+  await expect(catalog.getByRole('link', { name: 'Найденная тема' })).toBeVisible();
+  expect(writes).toBe(0);
+});
+
+test('подтема в нескольких пространствах, двусторонние связи и защита дерева', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 820 });
+  await login(page);
+  async function call(data: Record<string, unknown>, status = 200) {
+    const response = await page.request.post('/api/space', { headers: { origin: originForTest }, data });
+    expect(response.status()).toBe(status);
+    return response.json();
+  }
+  const section = async (name: string, parent = 'notes') => {
+    const { id } = await call({ action: 'section', name, parent, icon: 'other' });
+    return { kind: 'section', id };
+  };
+  const left = await section('Родитель');
+  const right = await section('Соседняя тема');
+  const extra = await section('Третья тема');
+  const child = await section('Общая подтема', left.id);
+  const connect = (source: object, target: object, relation = 'inclusion', linked = true, status = 200) =>
+    call({ action: 'connection', source, target, relation, linked }, status);
+  await connect(extra, child);
+  await connect(extra, child);
+  await connect(child, left, 'inclusion', true, 409);
+  await connect(child, child, 'semantic', true, 422);
+  await call({ action: 'section', id: extra.id, name: 'Цикл', parent: child.id, icon: 'other' }, 409);
+
+  await page.goto('/' + right.id);
+  await page.getByRole('button', { name: 'Связи', exact: true }).tap();
+  const links = page.getByRole('dialog', { name: 'Связи' });
+  await insideViewport(page, links);
+  await links.getByLabel('Действие').selectOption('include');
+  await links.getByRole('searchbox', { name: 'Поиск объектов' }).fill('Общая подтема');
+  await links.getByRole('button', { name: 'Найти' }).tap();
+  await links.getByRole('button', { name: 'Общая подтема', exact: true }).tap();
+  await expect(links.getByRole('link', { name: /Общая подтема/ })).toHaveAttribute('href', '/' + child.id);
+  await shot(page, 'stage032-connections');
+  await links.getByRole('link', { name: /Общая подтема/ }).tap();
+  await expect(page).toHaveURL(originForTest + '/' + child.id);
+  await expect(links).not.toBeVisible();
+
+  await call({ action: 'section', id: child.id, name: 'Новое имя подтемы', parent: left.id, icon: 'other' });
+  await page.goto('/' + extra.id);
+  await expect(page.getByRole('list', { name: 'Включённые темы' }).getByRole('link')).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Новое имя подтемы' })).toHaveAttribute('href', '/' + child.id);
+  const { id: entry } = await call({ action: 'create', section: child.id });
+  await call({ action: 'save', id: entry, revision: 0, title: 'Оригинальная запись', finish: true, document: { type: 'doc', content: [{ type: 'paragraph' }] } });
+  await call({ action: 'save', id: entry, revision: 1, title: 'Оригинальная запись после правки',
+    document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Обновлённое содержание' }] }] } });
+  for (const workspace of [left, right, extra]) {
+    const result = await page.request.get('/search?' + new URLSearchParams({ section: workspace.id, q: 'Обновлённое' }));
+    expect(await result.text()).toContain('/entry/' + entry);
+  }
+  const history = await page.request.get('/entry/' + entry + '?history=1');
+  expect(await history.text()).toContain('История версий');
+  const note = { kind: 'entry', id: entry };
+  await connect(note, left, 'semantic');
+  await connect(left, note, 'semantic');
+  const response = await page.request.get('/api/space?object=' + left.id + '&kind=section');
+  expect((await response.json()).edges.filter((edge: { id: string }) => edge.id === entry)).toHaveLength(1);
+  const noteResponse = await page.request.get('/api/space?object=' + entry + '&kind=entry');
+  expect((await noteResponse.json()).edges.some((edge: { id: string }) => edge.id === left.id)).toBe(true);
+  await call({ action: 'section', id: child.id, name: 'Новое имя подтемы', parent: right.id, icon: 'other' });
+  await connect(extra, child, 'inclusion', false);
+  await page.goto('/' + extra.id);
+  await expect(page.getByRole('list', { name: 'Включённые темы' })).toHaveCount(0);
+  await page.goto('/' + child.id);
+  await page.getByRole('link', { name: /^Оригинальная запись после правки/ }).click();
+  await expect(page).toHaveURL(new RegExp('/entry/' + entry));
+  await expect(page.getByText('Обновлённое содержание', { exact: true })).toBeVisible();
+});

@@ -68,3 +68,53 @@ test('привязка показывает оригинал в другой т�
   expect(await (await request.get('/' + topic)).text()).not.toContain('Оригинал для связи');
   expect(await (await request.get('/entry/' + id)).text()).toContain('Оригинал для связи');
 });
+
+test('резервная копия Stage 03.1.1 восстанавливается и мигрирует со связями, версиями и ссылками на медиа', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const temp = mkdtempSync(join(tmpdir(), 'intra-connections-restore-'));
+  const previous = { ...process.env };
+  const names = ['INTRA_MIGRATIONS', 'INTRA_DB'] as const;
+  try {
+    mkdirSync(join(temp, 'migrations'));
+    process.env.INTRA_MIGRATIONS = join(temp, 'migrations');
+    process.env.INTRA_DB = join(temp, 'before.sqlite');
+    for (const migration of ['001-auth.sql', '002-library.sql', '003-attachments.sql', '004-topics.sql']) {
+      copyFileSync(join('migrations', migration), join(temp, 'migrations', migration));
+    }
+    const before = openDatabase();
+    before.exec(`
+      INSERT INTO owner VALUES(1,'old-hash');
+      INSERT INTO section VALUES('a','notes','Старая тема','other',1);
+      INSERT INTO entry(id,section_id,title,position,created_at,updated_at)
+        VALUES('first','notes','Первый оригинал',1,1,1),('second','a','Второй оригинал',2,1,1);
+      INSERT INTO entry_section_link VALUES ('first','a');
+      INSERT INTO entry_manual_link VALUES ('first','second');
+      INSERT INTO entry_link VALUES ('first','second');
+      INSERT INTO entry_version(entry_id,title,document,plain,saved_at) SELECT id,title,document,plain,2 FROM entry WHERE id='first';
+      INSERT INTO attachment VALUES ('file-id','test.png','image/png','image',10,NULL);
+      INSERT INTO entry_attachment VALUES ('first','file-id');
+      INSERT INTO version_attachment VALUES (1,'file-id');
+    `);
+    before.close();
+    const snapshot = spawnSync(process.execPath, ['deploy/sqlite.mjs', 'backup']);
+    expect(snapshot.status).toBe(0);
+    process.env.INTRA_DB = join(temp, 'restored.sqlite');
+    const restore = spawnSync(process.execPath, ['deploy/sqlite.mjs', 'restore'], { input: snapshot.stdout });
+    expect(restore.status).toBe(0);
+    copyFileSync('migrations/005-knowledge-connections.sql', join(temp, 'migrations', '005-knowledge-connections.sql'));
+    const after = openDatabase();
+    expect(after.prepare('SELECT password_hash FROM owner').get()?.password_hash).toBe('old-hash');
+    expect(after.prepare('SELECT count(*) n FROM knowledge_connection').get()?.n).toBe(2);
+    for (const table of ['entry_section_link', 'entry_manual_link', 'entry_link', 'entry_version', 'entry_attachment', 'version_attachment']) {
+      expect(after.prepare('SELECT count(*) n FROM ' + table).get()?.n).toBe(1);
+    }
+    expect(after.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    after.close();
+  } finally {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
