@@ -1,0 +1,337 @@
+import { randomUUID } from 'node:crypto';
+import type { SQLInputValue } from 'node:sqlite';
+import { z } from 'zod';
+import { transaction } from '../../../scripts/database.mjs';
+import { db } from './db';
+import { sectionIcons } from '../library/model';
+import type { EntryState, EntrySummary, Section } from '../library/model';
+import { prepareDocument } from './document';
+
+const pageSize = 20;
+const versionWindow = 5 * 60 * 1000;
+const columns = 'e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at';
+const branch = 'WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT s.id FROM section s JOIN tree t ON s.parent_id=t.id)';
+
+export type Entry = EntrySummary & {
+  document: string; plain: string; revision: number; version_at: number;
+  viewed_at: number | null; read_position: number; before_trash: 'active' | 'archive';
+};
+type Version = { id: number; title: string; document: string; plain: string; saved_at: number };
+
+export class LibraryError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+function required<T>(value: T | undefined, message: string): T {
+  if (!value) throw new LibraryError(404, message);
+  return value;
+}
+
+export const sectionsList = () => db().prepare('SELECT * FROM section ORDER BY position,id').all() as Section[];
+export const getSection = (id: string) => db().prepare('SELECT * FROM section WHERE id=?').get(id) as Section | undefined;
+const requireSection = (id: string) => required(getSection(id), 'Раздел не найден.');
+export const getEntry = (id: string) => db().prepare('SELECT *,substr(plain,1,160) preview FROM entry WHERE id=?').get(id) as Entry | undefined;
+const requireEntry = (id: string) => required(getEntry(id), 'Запись не найдена.');
+const entries = (sql: string, ...args: SQLInputValue[]) => db().prepare(sql).all(...args) as EntrySummary[];
+
+export function pins(scope: string) {
+  return entries(`SELECT ${columns} FROM entry_pin p JOIN entry e ON e.id=p.entry_id
+    WHERE p.scope=? AND e.state='active' ORDER BY p.position,p.entry_id`, scope);
+}
+
+export const pinScopes = (id: string) => db().prepare(
+  'SELECT scope FROM entry_pin WHERE entry_id=? ORDER BY scope'
+).all(id).map((row) => String(row.scope));
+
+export const recent = (viewed = false) => entries(
+  `SELECT ${columns} FROM entry e WHERE e.state='active' AND ${viewed ? 'e.viewed_at IS NOT NULL' : 'e.draft=0'}
+  ORDER BY ${viewed ? 'e.viewed_at' : 'e.updated_at'} DESC,e.id LIMIT 6`
+);
+
+export function related(id: string) {
+  return entries(`SELECT ${columns} FROM entry e WHERE e.state!='trash' AND (
+    e.id IN (SELECT target FROM entry_link WHERE source=?) OR e.id IN (SELECT source FROM entry_link WHERE target=?))
+    ORDER BY e.updated_at DESC LIMIT 50`, id, id);
+}
+
+export function versions(id: string, page: number) {
+  const offset = (page - 1) * pageSize;
+  const items = db().prepare('SELECT id,title,saved_at FROM entry_version WHERE entry_id=? ORDER BY id DESC LIMIT ? OFFSET ?')
+    .all(id, pageSize + 1, offset) as Omit<Version, 'document' | 'plain'>[];
+  return { items: items.slice(0, pageSize), more: items.length > pageSize };
+}
+
+export const getVersion = (id: string, version: number) => db().prepare(
+  'SELECT id,title,document,plain,saved_at FROM entry_version WHERE entry_id=? AND id=?'
+).get(id, version) as Version | undefined;
+
+export function pageNumber(value: string | null) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 && number <= 100000 ? number : 1;
+}
+
+export function calendarBounds(value: string) {
+  if (!/^\d{4}(?:-\d{2}){0,2}$/.test(value)) return null;
+  const [year, month = 1, day = 1] = value.split('-').map(Number);
+  if (year < 1970 || year > 9998) return null;
+  const start = Date.UTC(year, month - 1, day);
+  if (!new Date(start).toISOString().startsWith(value)) return null;
+  const end = value.length === 4 ? Date.UTC(year + 1, 0, 1)
+    : value.length === 7 ? Date.UTC(year, month, 1) : Date.UTC(year, month - 1, day + 1);
+  const moscow = 3 * 60 * 60 * 1000;
+  return { start: start - moscow, end: end - moscow };
+}
+
+type Filter = {
+  section?: string; nested?: boolean; state?: EntryState | 'searchable';
+  date?: string; from?: string; to?: string; sort?: string; page: number;
+  query?: string; skipPins?: boolean;
+};
+
+function conditions(filter: Filter) {
+  const args: SQLInputValue[] = [];
+  let prefix = '';
+  if (filter.section && filter.nested) {
+    prefix = branch;
+    args.push(filter.section);
+  }
+  const predicates: string[] = [];
+  if (filter.state === 'searchable') predicates.push("e.state!='trash'");
+  else {
+    predicates.push('e.state=?');
+    args.push(filter.state ?? 'active');
+  }
+  if (filter.section) {
+    if (filter.nested) predicates.push('e.section_id IN (SELECT id FROM tree)');
+    else {
+      predicates.push('e.section_id=?');
+      args.push(filter.section);
+    }
+    if (filter.skipPins) {
+      predicates.push('NOT EXISTS(SELECT 1 FROM entry_pin p WHERE p.entry_id=e.id AND p.scope=?)');
+      args.push(filter.section);
+    }
+  }
+  for (const [value, lower] of [[filter.date || filter.from, true], [filter.date || filter.to, false]] as const) {
+    const bounds = value && calendarBounds(value);
+    if (bounds) {
+      predicates.push(lower ? 'e.created_at>=?' : 'e.created_at<?');
+      args.push(lower ? bounds.start : bounds.end);
+    }
+  }
+  return { prefix, args, predicates };
+}
+
+export function catalog(filter: Filter) {
+  const { prefix, args, predicates } = conditions(filter);
+  const terms = filter.query?.normalize('NFC').match(/[\p{L}\p{N}\p{M}]+/gu)?.slice(0, 12);
+  if (filter.query && !terms?.length) return { items: [], more: false };
+  if (terms?.length) {
+    predicates.push('entry_fts MATCH ?');
+    args.push(terms.map((term) => '"' + term + '"*').join(' AND '));
+  }
+  const sorting = filter.sort === 'old' ? 'e.created_at ASC' :
+    filter.sort === 'manual' ? 'e.position ASC' :
+    filter.sort === 'updated' ? 'e.updated_at DESC' :
+    filter.sort === 'relevance' && terms?.length ? 'bm25(entry_fts,5,1)' : 'e.created_at DESC';
+  const items = entries(`${prefix} SELECT ${columns} FROM entry e
+    ${terms?.length ? 'JOIN entry_fts ON entry_fts.rowid=e.rowid' : ''}
+    WHERE ${predicates.join(' AND ')} ORDER BY ${sorting},e.id LIMIT ? OFFSET ?`,
+  ...args, pageSize + 1, (filter.page - 1) * pageSize);
+  return { items: items.slice(0, pageSize), more: items.length > pageSize };
+}
+
+export function calendar(filter: Filter) {
+  const { prefix, args, predicates } = conditions(filter);
+  const length = filter.date?.length;
+  const pattern = length === 4 ? '%Y-%m' : length === 7 ? '%Y-%m-%d' : '%Y';
+  const items = db().prepare(`${prefix} SELECT strftime('${pattern}', e.created_at/1000, 'unixepoch','+3 hours') as period,
+    count(*) as count FROM entry e WHERE ${predicates.join(' AND ')}
+    GROUP BY period ORDER BY period DESC`).all(...args) as { period: string; count: number }[];
+  return items;
+}
+
+function sectionOrder(id: string, direction: 'up' | 'down') {
+  const section = requireSection(id);
+  const order = sectionsList().filter((item) => item.parent_id === section.parent_id);
+  reorder(order, id, direction, (item, position) => db().prepare('UPDATE section SET position=? WHERE id=?').run(position, item));
+}
+
+type Ordered = { id: string; position: number };
+
+function reorder(items: Ordered[], id: string, direction: 'up' | 'down', update: (id: string, position: number) => void) {
+  const index = items.findIndex((item) => item.id === id);
+  const adjacent = index + (direction === 'up' ? -1 : 1);
+  if (index < 0 || adjacent < 0 || adjacent >= items.length) return;
+  const before = items[index];
+  const after = items[adjacent];
+  update(before.id, after.position);
+  update(after.id, before.position);
+}
+
+function nextSection(parent: string | null) {
+  return Number(db().prepare('SELECT coalesce(max(position),0)+1 pos FROM section WHERE parent_id IS ?').get(parent)?.pos);
+}
+
+function nextEntry(section: string) {
+  return Number(db().prepare('SELECT coalesce(max(position),0)+1 pos FROM entry WHERE section_id=?').get(section)?.pos);
+}
+
+function writeVersion(entry: Entry, now: number) {
+  db().prepare('INSERT INTO entry_version(entry_id,title,document,plain,saved_at) VALUES(?,?,?,?,?)')
+    .run(entry.id, entry.title, entry.document, entry.plain, now);
+}
+
+function applyDocument(entry: Entry, title: string, raw: unknown, restore = false, finish = false) {
+  if (entry.state === 'trash') throw new LibraryError(409, 'Сначала восстановите запись из корзины.');
+  let prepared: ReturnType<typeof prepareDocument>;
+  try { prepared = prepareDocument(raw); } catch { throw new LibraryError(422, 'Не удалось сохранить структуру записи.'); }
+  const { document, plain, links } = prepared;
+  const changed = entry.title !== title || entry.document !== document;
+  if (finish && !title.trim() && !plain.trim()) throw new LibraryError(422, 'Добавьте заголовок или текст.');
+  if (!changed && (!finish || !entry.draft)) return { revision: entry.revision };
+  const now = Date.now();
+  const snapshot = changed && (restore || (!entry.draft && now - entry.version_at >= versionWindow));
+  if (snapshot) writeVersion(entry, now);
+  db().prepare(`UPDATE entry SET title=?,document=?,plain=?,revision=revision+1,updated_at=?,
+    version_at=?,draft=? WHERE id=?`).run(title, document, plain, now,
+      snapshot ? now : entry.version_at, finish ? 0 : entry.draft, entry.id);
+  db().prepare('DELETE FROM entry_link WHERE source=?').run(entry.id);
+  const link = db().prepare('INSERT OR IGNORE INTO entry_link SELECT ?,id FROM entry WHERE id=? AND id!=?');
+  for (const target of links) link.run(entry.id, target, entry.id);
+  return { revision: entry.revision + 1 };
+}
+
+const id = z.string().regex(/^[a-z0-9-]{1,48}$/);
+const ids = z.array(id).min(1).max(100);
+const direction = z.enum(['up', 'down']);
+const icon = z.enum(sectionIcons.map(([name]) => name));
+const revision = z.number().int().nonnegative();
+export const commandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('section'), id: id.optional(), parent: id.nullable(), name: z.string().trim().min(1).max(80), icon }),
+  z.object({ action: z.literal('sectionOrder'), id, direction }),
+  z.object({ action: z.literal('sectionDelete'), id }),
+  z.object({ action: z.literal('create'), section: id.optional() }),
+  z.object({ action: z.literal('save'), id, revision, title: z.string().max(180), document: z.unknown(), finish: z.boolean().optional() }),
+  z.object({ action: z.literal('version'), id, revision, version: z.number().int().positive() }),
+  z.object({ action: z.literal('view'), id, position: z.number().int().min(0).max(10000000) }),
+  z.object({ action: z.literal('move'), ids, section: id }),
+  z.object({ action: z.literal('entryOrder'), id, direction }),
+  z.object({ action: z.literal('pin'), id, scope: z.union([id, z.literal('')]), pinned: z.boolean() }),
+  z.object({ action: z.literal('pinOrder'), id, scope: z.union([id, z.literal('')]), direction }),
+  z.object({ action: z.literal('state'), ids, state: z.enum(['active', 'archive', 'trash']), section: id.optional() }),
+  z.object({ action: z.literal('erase'), id, confirm: z.literal(true) })
+]);
+
+export function mutate(command: z.infer<typeof commandSchema>) {
+  return transaction(db(), () => {
+    switch (command.action) {
+      case 'section': {
+        const { id, parent, name, icon } = command;
+        if (parent) requireSection(parent);
+        if (id) {
+          const section = requireSection(id);
+          if (parent && db().prepare(`${branch} SELECT 1 FROM tree WHERE id=?`).get(id, parent)) {
+            throw new LibraryError(409, 'Раздел нельзя переместить внутрь него самого или его подраздела.');
+          }
+          const position = section.parent_id === parent ? section.position : nextSection(parent);
+          db().prepare('UPDATE section SET parent_id=?,name=?,icon=?,position=? WHERE id=?').run(parent, name, icon, position, id);
+          return { id };
+        }
+        const key = randomUUID();
+        db().prepare('INSERT INTO section VALUES(?,?,?,?,?)').run(key, parent, name, icon, nextSection(parent));
+        return { id: key };
+      }
+      case 'sectionOrder':
+        sectionOrder(command.id, command.direction);
+        break;
+      case 'sectionDelete': {
+        requireSection(command.id);
+        if (db().prepare('SELECT 1 FROM section WHERE parent_id=?').get(command.id) ||
+            db().prepare('SELECT 1 FROM entry WHERE section_id=?').get(command.id)) {
+          throw new LibraryError(409, 'Сначала переместите подразделы и записи, включая архив и корзину.');
+        }
+        db().prepare('DELETE FROM entry_pin WHERE scope=?').run(command.id);
+        db().prepare('DELETE FROM section WHERE id=?').run(command.id);
+        break;
+      }
+      case 'create': {
+        const section = command.section ? requireSection(command.section) : getSection('notes') ?? sectionsList()[0];
+        if (!section) throw new LibraryError(409, 'Сначала создайте раздел.');
+        const id = randomUUID();
+        const now = Date.now();
+        db().prepare('INSERT INTO entry(id,section_id,position,created_at,updated_at) VALUES(?,?,?,?,?)')
+          .run(id, section.id, nextEntry(section.id), now, now);
+        return { id };
+      }
+      case 'save':
+      case 'version': {
+        const entry = requireEntry(command.id);
+        if (entry.revision !== command.revision) {
+          throw new LibraryError(409, 'Эта запись изменилась в другом окне. Ваш черновик сохранён в этом окне.');
+        }
+        if (command.action === 'save') return applyDocument(entry, command.title, command.document, false, command.finish);
+        const version = required(getVersion(entry.id, command.version), 'Версия не найдена.');
+        return applyDocument(entry, version.title, JSON.parse(version.document), true);
+      }
+      case 'view':
+        requireEntry(command.id);
+        db().prepare('UPDATE entry SET viewed_at=?,read_position=? WHERE id=? AND state!=\'trash\'')
+          .run(Date.now(), command.position, command.id);
+        break;
+      case 'move':
+        requireSection(command.section);
+        for (const id of new Set(command.ids)) {
+          const entry = requireEntry(id);
+          if (entry.section_id !== command.section) {
+            db().prepare('UPDATE entry SET section_id=?,position=? WHERE id=?').run(command.section, nextEntry(command.section), id);
+          }
+        }
+        break;
+      case 'entryOrder': {
+        const entry = requireEntry(command.id);
+        const order = db().prepare('SELECT id,position FROM entry WHERE section_id=? AND state=? ORDER BY position,id')
+          .all(entry.section_id, entry.state) as Ordered[];
+        reorder(order, command.id, command.direction, (id, position) => db().prepare('UPDATE entry SET position=? WHERE id=?').run(position, id));
+        break;
+      }
+      case 'pin':
+      case 'pinOrder': {
+        const { scope, id } = command;
+        const entry = requireEntry(id);
+        if (scope) requireSection(scope);
+        if (entry.state !== 'active') throw new LibraryError(409, 'Сначала восстановите запись в активный каталог.');
+        if (command.action === 'pinOrder') {
+          const order = db().prepare(`SELECT p.entry_id id,p.position FROM entry_pin p JOIN entry e ON e.id=p.entry_id
+            WHERE p.scope=? AND e.state='active' ORDER BY p.position,p.entry_id`).all(scope) as Ordered[];
+          reorder(order, id, command.direction, (item, position) => db().prepare('UPDATE entry_pin SET position=? WHERE scope=? AND entry_id=?').run(position, scope, item));
+        } else if (command.pinned) {
+          db().prepare(`INSERT OR IGNORE INTO entry_pin SELECT ?,?,coalesce(max(position),0)+1 FROM entry_pin WHERE scope=?`).run(scope,id,scope);
+        } else db().prepare('DELETE FROM entry_pin WHERE scope=? AND entry_id=?').run(scope,id);
+        break;
+      }
+      case 'state':
+        if (command.section) requireSection(command.section);
+        for (const id of new Set(command.ids)) {
+          const entry = requireEntry(id);
+          if (entry.state === command.state) continue;
+          const state = command.state === 'active' && entry.state === 'trash' && !command.section
+            ? entry.before_trash : command.state;
+          if (entry.state === 'trash' && command.state !== 'active') {
+            throw new LibraryError(409, 'Сначала восстановите запись из корзины.');
+          }
+          const section = command.section ?? entry.section_id;
+          const position = section === entry.section_id ? null : nextEntry(section);
+          db().prepare(`UPDATE entry SET state=?,section_id=?,position=coalesce(?,position),
+             before_trash=CASE WHEN ?='trash' THEN state ELSE before_trash END WHERE id=?`)
+            .run(state, section, position, state, id);
+        }
+        break;
+      case 'erase':
+        if (requireEntry(command.id).state !== 'trash') throw new LibraryError(409, 'Сначала переместите запись в корзину.');
+        db().prepare('DELETE FROM entry WHERE id=?').run(command.id);
+        break;
+    }
+    return {};
+  });
+}

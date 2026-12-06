@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { openDatabase, transaction } from '../../../scripts/database.mjs';
+import { transaction } from '../../../scripts/database.mjs';
+import { db } from './db';
 import { validPassword } from '../../../scripts/password.mjs';
 
 export const sessionCookie = 'intra_session';
@@ -7,8 +8,6 @@ export const idle = 30 * 60 * 1000;
 export const lifetime = 12 * 60 * 60 * 1000;
 const loginWindow = 15 * 60 * 1000;
 
-let database: ReturnType<typeof openDatabase> | undefined;
-const db = () => database ??= openDatabase();
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export function authenticate(password: string) {

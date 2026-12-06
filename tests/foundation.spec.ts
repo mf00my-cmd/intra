@@ -58,8 +58,8 @@ test('неверный пароль, заставка после входа и �
   expect(a!.y).toBeLessThan(c!.y);
   for (const label of ['Записи', 'Задачи', 'Материалы', 'Прочее', 'Архив']) {
     await page.getByRole('link', { name: new RegExp('^' + label) }).click();
-    await expect(page.getByRole('heading', { name: label })).toBeVisible();
-    await expect(page.getByText('Раздел в разработке')).toBeVisible();
+    await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: /Режим библиотеки|Хранилище/ })).toBeVisible();
     await page.getByRole('link', { name: 'Главная', exact: true }).click();
   }
   await page.getByRole('button', { name: 'Меню' }).click();
