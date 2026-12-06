@@ -95,6 +95,10 @@ test('резервная копия Stage 03.1.1 восстанавливает�
       INSERT INTO entry_attachment VALUES ('first','file-id');
       INSERT INTO version_attachment VALUES (1,'file-id');
     `);
+    const unchanged = ['owner', 'section', 'entry', 'entry_pin', 'entry_link', 'entry_version', 'attachment',
+      'entry_attachment', 'version_attachment', 'entry_section_link', 'entry_manual_link'];
+    const rows = (database: ReturnType<typeof openDatabase>, table: string) => database.prepare('SELECT * FROM ' + table + ' ORDER BY 1').all();
+    const expected = Object.fromEntries(unchanged.map((table) => [table, rows(before, table)]));
     before.close();
     const snapshot = spawnSync(process.execPath, ['deploy/sqlite.mjs', 'backup']);
     expect(snapshot.status).toBe(0);
@@ -105,11 +109,20 @@ test('резервная копия Stage 03.1.1 восстанавливает�
     const after = openDatabase();
     expect(after.prepare('SELECT password_hash FROM owner').get()?.password_hash).toBe('old-hash');
     expect(after.prepare('SELECT count(*) n FROM knowledge_connection').get()?.n).toBe(2);
-    for (const table of ['entry_section_link', 'entry_manual_link', 'entry_link', 'entry_version', 'entry_attachment', 'version_attachment']) {
-      expect(after.prepare('SELECT count(*) n FROM ' + table).get()?.n).toBe(1);
-    }
+    for (const table of unchanged) expect(rows(after, table)).toEqual(expected[table]);
     expect(after.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     after.close();
+
+    const rollback = spawnSync(process.execPath, ['deploy/sqlite.mjs', 'restore'], { input: snapshot.stdout });
+    expect(rollback.status).toBe(0);
+    rmSync(join(temp, 'migrations', '005-knowledge-connections.sql'));
+    const rolledBack = openDatabase();
+    expect(rolledBack.prepare("SELECT name FROM migration WHERE name='005-knowledge-connections.sql'").get()).toBeUndefined();
+    for (const table of unchanged) expect(rows(rolledBack, table)).toEqual(expected[table]);
+    rolledBack.exec("DELETE FROM entry_section_link WHERE entry_id='first' AND section_id='a'");
+    expect(rolledBack.prepare("SELECT id FROM entry WHERE id='first'").get()?.id).toBe('first');
+    expect(rolledBack.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    rolledBack.close();
   } finally {
     for (const name of names) {
       if (previous[name] === undefined) delete process.env[name];
@@ -117,4 +130,39 @@ test('резервная копия Stage 03.1.1 восстанавливает�
     }
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test('удаление связей и бывшего родителя сохраняет оригиналы с несколькими включениями', async ({ request }) => {
+  const { password } = JSON.parse(readFileSync('test-results/server.json', 'utf8'));
+  const origin = 'http://localhost:4173';
+  const headers = { origin };
+  await request.post('/login', { form: { password }, headers });
+  const call = async (data: Record<string, unknown>, status = 200) => {
+    const response = await request.post('/api/space', { data, headers });
+    expect(response.status()).toBe(status);
+    return response.json();
+  };
+  const make = async (name: string, parent = 'notes') =>
+    ({ kind: 'section', ...(await call({ action: 'section', name, parent, icon: 'other' })) });
+  const parent = await make('Родитель для проверки');
+  const alternate = await make('Связанный раздел один');
+  const third = await make('Связанный раздел два');
+  const child = await make('Общий оригинал', parent.id);
+  const connect = (source: object, target: object, relation = 'inclusion', linked = true, status = 200) =>
+    call({ action: 'connection', source, target, relation, linked }, status);
+  await connect(alternate, child);
+  await connect(third, child);
+  await connect(child, alternate, 'inclusion', true, 409);
+  await connect(child, third, 'inclusion', true, 409);
+  await call({ action: 'sectionDelete', id: parent.id }, 409);
+  const { id } = await call({ action: 'create', section: child.id });
+  const note = { kind: 'entry', id };
+  await connect(parent, note, 'semantic');
+  await connect(parent, note, 'semantic', false);
+  await connect(alternate, child, 'inclusion', false);
+  await call({ action: 'section', id: child.id, name: 'Общий оригинал', parent: alternate.id, icon: 'other' });
+  await call({ action: 'sectionDelete', id: parent.id });
+  expect((await request.get('/' + parent.id)).status()).toBe(404);
+  expect(await (await request.get('/' + third.id)).text()).toContain('/' + child.id);
+  expect((await request.get('/entry/' + id)).status()).toBe(200);
 });
