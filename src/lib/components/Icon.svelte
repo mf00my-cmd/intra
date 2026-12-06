@@ -1,0 +1,27 @@
+<script lang="ts">
+  let { name, size = 22 }: { name: string; size?: number } = $props();
+
+  const paths: Record<string, string> = {
+    notes: 'M6 3.5h8l4 4v13H6z M14 3.5v4h4 M9 12h6 M9 16h6',
+    tasks: 'M4 6h16v14H4z M4 10h16 M8 4v4 M16 4v4 M8 15l2 2 5-5',
+    materials: 'M4 5h16v14H4z M4 17l5-5 4 4 2-2 5 5 M15 9h.01',
+    other: 'M4 7h6l2 2h8v10H4z',
+    archive: 'M4 4h16v5H4z M6 9v11h12V9 M10 13h4',
+    radio: 'M4 9h16v11H4z M5 9l13-5 M8 13h.01 M8 16h.01 M12 14h5 M12 17h5',
+    search: 'M20 20l-4.5-4.5 M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0z',
+    menu: 'M5 8h14 M5 16h14',
+    arrow: 'M8 16l8-8 M8 8h8v8',
+    back: 'M19 12H5 M11 6l-6 6 6 6',
+    chevron: 'M9 5l7 7-7 7',
+    plus: 'M12 5v14 M5 12h14',
+    sparkle: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
+    lock: 'M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5z M12 14v3',
+    eye: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    eyeOff: 'M3 3l18 18 M10 6.2C16 5 20 9 22 12a17 17 0 0 1-3.1 3.2 M6.2 7.6A17 17 0 0 0 2 12s4 6 10 6a9 9 0 0 0 3-.5'
+  };
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d={paths[name]} />
+</svg>
