@@ -2,6 +2,11 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import Connections from '../../../lib/components/Connections.svelte';
+  import { invalidateAll } from '$app/navigation';
+  import { change } from '../../../lib/library/client';
+  import DeleteConfirmation from '../../../lib/components/DeleteConfirmation.svelte';
+  import SectionRecovery from '../../../lib/components/SectionRecovery.svelte';
+  import TaskList from '../../../lib/components/TaskList.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import EntryList from '../../../lib/components/EntryList.svelte';
   import SectionCards from '../../../lib/components/SectionCards.svelte';
@@ -13,6 +18,17 @@
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
   let title = $derived(data.section?.name ?? (data.state === 'archive' ? 'Архив' : 'Корзина'));
+  let clearDialog = $state<HTMLDialogElement>();
+  let clearError = $state('');
+  let clearing = $state(false);
+  async function clearTrash() {
+    if (clearing) return;
+    clearing = true;
+    clearError = '';
+    try { await change({ action:'emptyTrash',confirm:true }); clearDialog?.close(); await invalidateAll(); }
+    catch (reason) { clearError = (reason as Error).message; }
+    finally { clearing = false; }
+  }
   let filters = $state<HTMLDialogElement>();
   const filterNames = ['sort', 'from', 'to', 'pinned', 'assets'];
   $effect(() => {
@@ -90,6 +106,18 @@
   </div>
 {/if}
 
+{#if data.state === 'trash' && data.trashCount}
+  <button class="quiet danger-action" onclick={() => { clearError = ''; clearDialog?.showModal(); }}><Icon name="trash" size={17} />Очистить всё</button>
+  <dialog class="context-sheet" aria-label="Очистить корзину" bind:this={clearDialog}>
+    <header><h2>Очистить корзину?</h2></header>
+    <DeleteConfirmation label="Очистить всё" message={'Объектов в корзине: ' + data.trashCount + '. Удаление необратимо. Общие оригиналы сохранятся.'}
+      busy={clearing} onconfirm={clearTrash} oncancel={() => clearDialog?.close()} />
+    {#if clearError}<p role="alert">{clearError}</p>{/if}
+  </dialog>
+  {#if data.trashRoots.length}<section class="library-block"><h2>Темы и подтемы</h2><SectionRecovery items={data.trashRoots} /></section>{/if}
+{/if}
+{#if data.taskItems.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.taskItems} /></section>{/if}
+
 {#if data.section?.id !== 'notes'}
 {#if data.section?.id === 'materials'}
   <nav class="library-tabs" aria-label="Типы материалов">
@@ -148,6 +176,7 @@
   </section>
 {/if}
 
+{#if data.includedTasks.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.includedTasks} /></section>{/if}
 {#if data.included.length}
   <ul class="entry-list included-sections" aria-label="Включённые темы">
     {#each data.included as item (item.id)}
@@ -164,7 +193,7 @@
     </div>
     {#if data.period.length === 10}
       <EntryList items={data.results.items} sections={data.sections} editable />
-      <Pagination current={data.page} more={data.results.more} />
+      <Pagination current={data.page} more={data.results.more || data.taskMore} />
     {:else if data.periods.length}
       <ul class="entry-list">{#each data.periods as item (item.period)}
         <li><a href={'?mode=dates&date=' + item.period} class="entry-link"><strong>{periodLabel(item.period)}</strong><small>{item.count}</small></a></li>
@@ -192,7 +221,7 @@
     <EntryList items={data.results.items} sections={data.sections} catalogScope={data.topic ? data.section?.id : undefined} editable={data.state === 'active'}
       manual={data.state === 'active' && data.sort === 'manual' && data.mode === 'sections'}
       empty={data.state === 'trash' ? 'Корзина пуста.' : data.state === 'archive' ? 'Архив пуст.' : 'Записей пока нет.'} />
-    <Pagination current={data.page} more={data.results.more} />
+    <Pagination current={data.page} more={data.results.more || data.taskMore} />
   </section>
 {/if}
 

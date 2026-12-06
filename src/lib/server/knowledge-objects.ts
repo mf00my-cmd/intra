@@ -5,12 +5,13 @@ export class KnowledgeError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-export const objectKinds = ['section', 'entry'] as const;
+export const objectKinds = ['section', 'entry', 'task'] as const;
 
 export type ObjectState = 'active' | 'archive' | 'trash';
 const stateQueries: Record<ObjectRef['kind'], string> = {
-  section: "SELECT 'active' state FROM section WHERE id=?",
-  entry: 'SELECT state FROM entry WHERE id=?'
+  section: "SELECT CASE WHEN id NOT IN (SELECT id FROM live_section) THEN 'trash' ELSE 'active' END state FROM section WHERE id=?",
+  entry: "SELECT CASE WHEN id NOT IN (SELECT id FROM live_entry) THEN 'trash' ELSE state END state FROM entry WHERE id=?",
+  task: 'SELECT state FROM task WHERE id=?'
 };
 
 export function objectState(ref: ObjectRef): ObjectState | undefined {

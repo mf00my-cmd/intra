@@ -67,6 +67,7 @@
         <button class="quiet" type="button" onclick={() => menu?.close()}>Закрыть</button>
         <a class="menu-link" href="/pinned"><Icon name="pin" size={17} /> Закреплённое</a>
         <a class="menu-link" href="/archive"><Icon name="archive" size={17} /> Архив</a>
+        <a class="menu-link" href="/hidden"><Icon name="eyeOff" size={17} /> Скрытое</a>
         <a class="menu-link" href="/trash"><Icon name="trash" size={17} /> Корзина</a>
         <a class="menu-link" href="/root-notes"><Icon name="notes" size={17} /> Записи без темы</a>
         <a class="menu-link" href="/recent"><Icon name="notes" size={17} /> Недавние записи</a>

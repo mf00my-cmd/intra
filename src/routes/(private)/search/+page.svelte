@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TaskList from '../../../lib/components/TaskList.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import EntryList from '../../../lib/components/EntryList.svelte';
   import Pagination from '../../../lib/components/Pagination.svelte';
@@ -41,9 +42,10 @@
     {/each}</ul>
   </section>
 {/if}
+{#if data.tasks.items.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.tasks.items} /></section>{/if}
 {#if data.searched}
   <section class="library-block"><h2>Результаты</h2>
-    {#if data.results.items.length || !data.topics.length}<EntryList items={data.results.items} sections={data.sections} showPreview query={data.q} empty="Совпадений нет." />{/if}
-    <Pagination current={data.page} more={data.results.more || data.moreTopics} />
+    {#if data.results.items.length || (!data.topics.length && !data.tasks.items.length)}<EntryList items={data.results.items} sections={data.sections} showPreview query={data.q} empty="Совпадений нет." />{/if}
+    <Pagination current={data.page} more={data.results.more || data.moreTopics || data.tasks.more} />
   </section>
 {/if}

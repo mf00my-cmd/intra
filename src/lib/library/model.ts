@@ -14,6 +14,7 @@ export type Section = {
   position: number;
   pinned?: number;
   included_ids?: string;
+  visibility?: 'visible' | 'hidden' | 'trash';
   created_at?: number | null;
   activity_at?: number | null;
   note_count?: number;

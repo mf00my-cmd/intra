@@ -24,6 +24,9 @@
   type SortMode = typeof modes[number][0];
   const sortKey = 'intra-topic-sort';
   const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+  const plural = new Intl.PluralRules('ru');
+  const labelCount = (value: number, labels: [string,string,string]) =>
+    value + ' ' + labels[plural.select(value) === 'one' ? 0 : plural.select(value) === 'few' ? 1 : 2];
   let sortDialog = $state<HTMLDialogElement>();
   let sortMode = $state<SortMode>('manual');
   let descending = $state(false);
@@ -31,7 +34,7 @@
   let branches = $derived.by(() => {
     const groups = new Map<string, Section[]>();
     for (const section of sections) {
-      if (!section.parent_id) continue;
+      if (!section.parent_id || section.visibility === 'hidden' || section.visibility === 'trash') continue;
       const group = groups.get(section.parent_id) ?? [];
       group.push(section);
       groups.set(section.parent_id, group);
@@ -42,7 +45,7 @@
   function included(parent: string) {
     const ids = JSON.parse(sectionsById.get(parent)?.included_ids ?? '[]') as string[];
     return ids.map((id) => sectionsById.get(id))
-      .filter((item): item is Section => Boolean(item && item.parent_id !== parent));
+      .filter((item): item is Section => Boolean(item && (item.parent_id !== parent || item.visibility !== 'visible')));
   }
   const children = (id: string) => branches.get(id) ?? [];
   const visible = (item: Section): boolean => !pinnedOnly || Boolean(item.pinned) ||
@@ -89,7 +92,12 @@
   function readExpanded() {
     try { expanded = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}; } catch { expanded = {}; }
   }
-  onMount(() => { readExpanded(); readSort(); });
+  onMount(() => {
+    readExpanded();
+    readSort();
+    window.addEventListener('intra-topic-sort-changed', readSort);
+    return () => window.removeEventListener('intra-topic-sort-changed', readSort);
+  });
 
   function remember(values: Record<string, boolean>) {
     expanded = values;
@@ -188,21 +196,21 @@
   <ul class="topic-branches" class:tree-indented={depth > 0 && depth <= 7}>
     {#each sortedBranch(parent) as { item, alias } (item.id)}
       {#if alias}
-        <li class="topic-row topic-included">
+        <li class="topic-row topic-included" class:primary-topic={depth === 0}>
           <a href={sectionPath(item)} onclick={() => dialog?.close()} aria-label={item.name + ', включённая тема'}>
-            <Icon name="link" size={16} /><span>{item.name}</span>
+            <Icon name="link" size={depth === 0 ? 21 : 16} />{@render topicLabel(item)}
             {#if item.pinned}<Icon name="pin" size={13} />{/if}
           </a>
         </li>
       {:else}
       <li>
-        <div class="topic-row">
+        <div class="topic-row" class:primary-topic={depth === 0}>
           <button class="icon-button tree-toggle" aria-label={(reveals(item.id) ? 'Свернуть ' : 'Развернуть ') + item.name}
             aria-expanded={reveals(item.id)} disabled={pinnedOnly}
             onclick={() => remember({ ...expanded, [item.id]: !reveals(item.id) })}><Icon name="chevron" size={15} /></button>
-          <a href={sectionPath(item)} aria-current={current?.id === item.id ? 'page' : undefined}
+          <a href={sectionPath(item)} aria-label={item.name} aria-current={current?.id === item.id ? 'page' : undefined}
             onclick={(event) => visit(event, item)}>
-            <Icon name={item.icon} size={17} /><span>{item.name}</span>
+            <Icon name={item.icon} size={depth === 0 ? 23 : 17} />{@render topicLabel(item)}
             {#if item.pinned}<Icon name="pin" size={13} />{/if}
           </a>
           <SectionMenu {item} {sections} />
@@ -215,4 +223,12 @@
       <li class="tree-add"><NewSubsection {parent} tree /></li>
     {/if}
   </ul>
+{/snippet}
+
+{#snippet topicLabel(item: Section)}
+  <span class="topic-text"><span class="topic-name">{item.name}</span>
+    <small aria-label={'Подтем: ' + (item.topic_count ?? 0) + ', записей: ' + (item.note_count ?? 0)}>
+      {labelCount(item.topic_count ?? 0, ['подтема','подтемы','подтем'])} · {labelCount(item.note_count ?? 0, ['запись','записи','записей'])}
+    </small>
+  </span>
 {/snippet}

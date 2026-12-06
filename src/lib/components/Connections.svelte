@@ -89,7 +89,7 @@
   <div class="context-options">
     {#each items.filter((item) => !unavailable(item)) as item (item.kind + item.id)}
       <button disabled={busy} onclick={() => update(item, true, mode === 'semantic' ? 'semantic' : 'inclusion', mode === 'into')}>
-        <Icon name={item.kind === 'section' ? 'other' : 'notes'} size={18} />{item.title}
+        <Icon name={item.kind === 'section' ? 'other' : item.kind === 'task' ? 'tasks' : 'notes'} size={18} />{item.title}
       </button>
     {/each}
   </div>

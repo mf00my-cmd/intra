@@ -400,3 +400,45 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .topic-sort .context-options > button { justify-content: space-between; }
 .topic-sort .context-options > button[aria-pressed=true] { background: #1b1b1b; }
 .sort-direction.descending svg { transform: rotate(180deg); }
+
+input:focus, textarea:focus, select:focus { outline: none; box-shadow: none; border-color: #bcbcbc; }
+:where(input,textarea,select):focus-visible { outline: 1px solid #bcbcbc; outline-offset: -1px; border-color: transparent; box-shadow: none; }
+.password input:focus-visible { outline: none; }
+.password:focus-within { border-color: #bcbcbc; box-shadow: none; }
+.topic-index .topic-row { align-items: flex-start; }
+.topic-index .topic-row > a { align-items: flex-start; }
+.topic-index .topic-row > a > svg { margin-top: 2px; }
+.topic-text { display: grid; gap: 3px; flex: 1; }
+.topic-name { color: #dedede; font-size: .92rem; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.topic-text small { font-size: .72rem; color: #a7a7a7; line-height: 1.35; }
+.primary-topic { border-top: 1px solid #242424; }
+.primary-topic .topic-name { color: #fff; font-size: 1.12rem; font-weight: 650; }
+.topic-index .topic-branches.tree-indented { margin-inline-start: clamp(12px, 4vw, 22px); border-inline-start-color: #414141; }
+.tree-add .tree-create { color: #a7a7a7; font-size: .85rem; }
+.icon-down { display: grid; transform: rotate(180deg); }
+.context-options .danger-action, .danger-action { color: #ff8282; }
+.delete-warning { color: #ddd; overflow-wrap: anywhere; }
+.delete-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 18px; }
+.delete-actions .danger-action { border-color: #723638; }
+.recovery-title { display: flex; flex: 1; align-items: center; gap: 10px; min-height: 45px; overflow-wrap: anywhere; }
+.calendar-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 10px 4px; }
+.calendar-heading h2 { font-size: 1.05rem; text-transform: capitalize; }
+.icon-next { transform: rotate(180deg); }
+.task-calendar { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; text-align:center; }
+.task-calendar .weekday { font-size:.72rem; color:#aaa; padding: 5px 0; }
+.task-calendar a { position:relative; min-height:40px; display:grid; place-items:center; font-size:.92rem; }
+.task-calendar a span { width: 30px; height:30px; display:grid; place-items:center; border-radius:50%; }
+.task-calendar a.outside { color:#818181; }
+.task-calendar a[aria-current=date] span { background:#eee; color:#111; font-weight:700; }
+.task-calendar a.has-tasks::after { content:''; position:absolute; width:4px; height:4px; border-radius:50%; background:#aaa; bottom:1px; }
+.calendar-foot { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-block:12px; }
+.calendar-foot details { color:#aaa; font-size:.85rem; }
+.calendar-foot select { max-width:180px; }
+.warning-title { color:#ff8282; }
+.task-check span { width:17px; height:17px; border:1px solid #888; border-radius:50%; }
+.task-check[aria-pressed=true] { color:#fff; }
+.task-list strong svg { vertical-align: middle; margin-left:6px; }
+.task-description { white-space:pre-wrap; overflow-wrap:anywhere; margin:18px 0; line-height:1.55; }
+.task-meta { color:#aaa; margin-block:6px; }
+.task-status { max-width:260px; margin-block:12px; }
+.stack-form textarea { width:100%; min-width:0; border:1px solid #383838; border-radius:9px; background:#0c0c0c; color:#eee; padding:8px 10px; font:inherit; }
