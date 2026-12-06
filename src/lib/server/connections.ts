@@ -40,14 +40,15 @@ export function changeConnection(source: ObjectRef, target: ObjectRef, relation:
   db().prepare('INSERT INTO knowledge_connection VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING').run(...values);
 }
 
-const objectTitle = "CASE o.kind WHEN 'section' THEN s.name WHEN 'task' THEN t.title WHEN 'material' THEN m.title ELSE coalesce(nullif(trim(e.title),''),'Без заголовка') END";
+const objectTitle = "CASE o.kind WHEN 'section' THEN s.name WHEN 'task' THEN t.title WHEN 'material' THEN m.title WHEN 'vector' THEN v.title ELSE coalesce(nullif(trim(e.title),''),'Без заголовка') END";
 const objectColumns = `o.kind, o.object_id id, ${objectTitle} title,
-  CASE o.kind WHEN 'section' THEN '/' WHEN 'task' THEN '/tasks/' WHEN 'material' THEN '/materials/item/' ELSE '/entry/' END || o.object_id href`;
+  CASE o.kind WHEN 'section' THEN '/' WHEN 'task' THEN '/tasks/' WHEN 'material' THEN '/materials/item/' WHEN 'vector' THEN '/vector/item/' ELSE '/entry/' END || o.object_id href`;
 const joinObjects = `LEFT JOIN section s ON o.kind='section' AND s.id=o.object_id
   LEFT JOIN entry e ON o.kind='entry' AND e.id=o.object_id
   LEFT JOIN task t ON o.kind='task' AND t.id=o.object_id
-  LEFT JOIN material m ON o.kind='material' AND m.id=o.object_id`;
-const visible = "(s.id IN (SELECT id FROM visible_section) OR (e.state!='trash' AND e.id IN (SELECT id FROM visible_entry)) OR t.state!='trash' OR m.state='active')";
+  LEFT JOIN material m ON o.kind='material' AND m.id=o.object_id
+  LEFT JOIN vector_item v ON o.kind='vector' AND v.id=o.object_id AND v.merged_into IS NULL`;
+const visible = "(s.id IN (SELECT id FROM visible_section) OR (e.state!='trash' AND e.id IN (SELECT id FROM visible_entry)) OR t.state!='trash' OR m.state='active' OR v.id IS NOT NULL)";
 
 export function connectionsFor(ref: ObjectRef) {
   return db().prepare(`WITH edges(kind,id,relation,direction) AS (

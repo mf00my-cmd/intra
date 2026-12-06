@@ -1,0 +1,102 @@
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import { db } from '../../../lib/server/db';
+import { objectRef, LibraryError } from '../../../lib/server/library';
+import { ConnectionError } from '../../../lib/server/connections';
+import { KnowledgeError } from '../../../lib/server/knowledge-objects';
+import { analysisSpec, configuredPolicy, findVectorSources, settings, setPolicy, sourceRef, validMode, readVectorSource } from '../../../lib/server/vector/context';
+import { enqueue, previewJob, resumeJob, stopJob } from '../../../lib/server/vector/engine';
+import { compatibleProvider, faultText, meteredCall, providerSettings, VectorFault } from '../../../lib/server/vector/provider';
+import { changeMemoryState, promoteMemory, reorganiseProfile, saveOwnerItem } from '../../../lib/server/vector/memory';
+import { feedbackActions } from '../../../lib/library/vector';
+import type { RequestHandler } from './$types';
+
+const id = z.uuid();
+const title = z.string().trim().min(1).max(120);
+const command = z.discriminatedUnion('action',[
+  z.object({action:z.literal('settings'),external:z.boolean(),automatic:z.boolean(),paused:z.boolean()}),
+  z.object({action:z.literal('policy'),source:sourceRef,mode:validMode.nullable()}),
+  z.object({action:z.literal('preview'),spec:analysisSpec}),
+  z.object({action:z.literal('enqueue'),spec:analysisSpec,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
+  z.object({action:z.literal('cancel'),id}),
+  z.object({action:z.literal('resume'),id}),
+  z.object({action:z.literal('probe')}),
+  z.object({action:z.literal('feedback'),id,value:z.enum(feedbackActions),due:z.number().int().optional()}),
+  z.object({action:z.literal('save'),id:id.optional(),kind:z.enum(['profile','direction']),title,
+    summary:z.string().trim().max(8000),profileType:z.string().trim().max(80).optional()}),
+  z.object({action:z.literal('merge'),source:id,target:id,confirm:z.literal(true)}),
+  z.object({action:z.literal('split'),source:id,title,transfer:z.array(objectRef).min(1).max(100),confirm:z.literal(true)}),
+  z.object({action:z.literal('promote'),id,destination:z.enum(['entry','task','material','direction']),confirm:z.literal(true)})
+]);
+export const GET:RequestHandler = ({url}) => {
+  const ref = sourceRef.safeParse({kind:url.searchParams.get('kind'),id:url.searchParams.get('id')});
+  if (ref.success) {
+    const source = readVectorSource(ref.data);
+    if (!source) return json({message:'Источник не найден.'},{status:404});
+    return json({mode:configuredPolicy(ref.data) ?? null,effective:source.mode,title:source.title,text:source.text.slice(0,4000)});
+  }
+  return json({sources:findVectorSources((url.searchParams.get('q') ?? '').trim().slice(0,180))});
+};
+
+async function body(request:Request) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new KnowledgeError(400,'Пустой запрос.');
+  const decoder = new TextDecoder();
+  let total = 0;
+  let input = '';
+  for (;;) {
+    const result = await reader.read();
+    if (result.done) break;
+    total += result.value.byteLength;
+    if (total>16384) {
+      await reader.cancel();
+      throw new KnowledgeError(413,'Запрос слишком большой.');
+    }
+    input += decoder.decode(result.value,{stream:true});
+  }
+  try { return JSON.parse(input+decoder.decode()) as unknown; }
+  catch { throw new KnowledgeError(422,'Проверьте параметры запроса.'); }
+}
+export const POST:RequestHandler = async ({request,url}) => {
+  if (request.headers.get('origin')!==url.origin) return json({message:'Запрос отклонён.'},{status:403});
+  if (request.headers.get('content-type')?.split(';')[0]!=='application/json') return json({message:'Неверный формат.'},{status:415});
+  try {
+    const parsed = command.safeParse(await body(request));
+    if (!parsed.success) throw new KnowledgeError(422,'Проверьте параметры Вектора.');
+    const data = parsed.data;
+    switch (data.action) {
+      case 'settings':
+        db().prepare('UPDATE vector_settings SET external=?,automatic=?,paused=? WHERE id=1')
+          .run(Number(data.external),Number(data.external && data.automatic),Number(data.paused));
+        return json(settings());
+      case 'policy': setPolicy(data.source,data.mode); return json({});
+      case 'preview': return json(previewJob(data.spec));
+      case 'enqueue': return json(enqueue(data.spec,data.digest),{status:201});
+      case 'cancel': stopJob(data.id); return json({});
+      case 'resume': resumeJob(data.id); return json({});
+      case 'feedback': return json(changeMemoryState(data.id,data.value,data.due));
+      case 'save': return json(saveOwnerItem(data));
+      case 'merge': case 'split': return json(reorganiseProfile(data));
+      case 'promote': return json(promoteMemory(data.id,data.destination,url.origin));
+      case 'probe': {
+        const config = providerSettings();
+        try {
+          const result = await meteredCall(config,compatibleProvider(config),{role:'probe',model:config.models.probe,maxOutput:32,
+            system:'Connection check. Return JSON {"ok":true}.',data:{}},null,()=>undefined);
+          if (!z.object({ok:z.literal(true)}).safeParse(result).success) throw new VectorFault('response');
+          db().prepare("UPDATE vector_settings SET probe_status='ok',probe_at=? WHERE id=1").run(Date.now());
+          return json({ok:true});
+        } catch (reason) {
+          db().prepare('UPDATE vector_settings SET probe_status=?,probe_at=? WHERE id=1')
+            .run(reason instanceof VectorFault ? reason.code : 'provider',Date.now());
+          throw reason;
+        }
+      }
+    }
+  } catch (reason) {
+    if (reason instanceof KnowledgeError || reason instanceof LibraryError || reason instanceof ConnectionError)
+      return json({message:reason.message},{status:reason.status});
+    if (reason instanceof VectorFault) return json({message:faultText[reason.code] ?? faultText.provider},{status:409});
+    return json({message:'Действие не выполнено.'},{status:500});
+  }
+};
