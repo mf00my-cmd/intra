@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { openDatabase, transaction } from './database.mjs';
 import { hashPassword } from './password.mjs';
 
@@ -8,7 +7,16 @@ if (!['init', 'reset'].includes(command) || process.stdin.isTTY) {
   process.exit(1);
 }
 
-const password = readFileSync(0, 'utf8').replace(/\r?\n$/, '');
+let input = '';
+process.stdin.setEncoding('utf8');
+for await (const chunk of process.stdin) {
+  input += chunk;
+  if (Buffer.byteLength(input) > 1026) {
+    console.error('Пароль превышает 1024 байта.');
+    process.exit(1);
+  }
+}
+const password = input.replace(/\r?\n$/, '');
 if (Array.from(password).length < 14 || Buffer.byteLength(password) > 1024) {
   console.error('Нужно не менее 14 символов и не более 1024 байт.');
   process.exit(1);

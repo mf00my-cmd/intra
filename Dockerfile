@@ -13,7 +13,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY package.json ./
 COPY migrations ./migrations
 COPY scripts ./scripts
-RUN install -d -o node -g node -m 0700 /data
+RUN chmod -R a+rX /app && \
+    install -d -o node -g node -m 0700 /data
 USER node
 VOLUME ["/data"]
 EXPOSE 3000
