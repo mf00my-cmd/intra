@@ -1,28 +1,25 @@
 <script lang="ts">
   import Icon from '../../lib/components/Icon.svelte';
-  import EntryList from '../../lib/components/EntryList.svelte';
-  import SectionCards from '../../lib/components/SectionCards.svelte';
-  import { descriptions } from '../../lib/library/model';
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
 </script>
 
 <svelte:head><title>INTRA · Главная</title></svelte:head>
-<div class="page-heading">
-  <h1>Личное<br class="mobile-break" /> пространство</h1>
+<div class="home-identity">
+  <h1 class="brand">INTRA</h1>
+  <svg class="home-arc" viewBox="0 0 124 17" width="124" height="17" aria-hidden="true">
+    <path d="M4 3 Q62 23 120 3" fill="none" stroke="white" stroke-width="1" stroke-linecap="round" />
+  </svg>
 </div>
-
-<nav aria-label="Разделы">
-  <SectionCards items={data.roots} home />
-  <a class="archive" href="/archive">
-    <span class="card-icon"><Icon name="archive" size={22} /></span>
-    <div><h2>Архив</h2><p>{descriptions.archive}</p></div>
-    <span class="archive-arrow"><Icon name="chevron" size={18} /></span>
-  </a>
+<nav class="section-grid home-grid" aria-label="Разделы">
+  {#each data.roots as section (section.id)}
+    <a class="section-card home-tile" href={section.href}>
+      <Icon name={section.icon} size={29} />
+      <h2>{section.name}</h2>
+    </a>
+  {/each}
 </nav>
-{#if data.pins.length}
-  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pins} pinScope="" /></section>
-{/if}
-{#if data.recent.length}
-  <section class="library-block"><h2>Последние записи</h2><EntryList items={data.recent} /></section>
-{/if}
+
+<div class="home-pins">
+  <a class="icon-button" href="/pinned" aria-label="Закреплённое"><Icon name="pin" /></a>
+</div>

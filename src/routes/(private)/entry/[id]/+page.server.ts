@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { error } from '@sveltejs/kit';
-import { getEntry, getVersion, pageNumber, pinScopes, related, sectionsList, versions } from '../../../../lib/server/library';
+import { getEntry, getVersion, linkedTopics, pageNumber, pinScopes, related, sectionsList, versions } from '../../../../lib/server/library';
 import { sessionCookie } from '../../../../lib/server/auth';
 import type { PageServerLoad } from './$types';
 
@@ -15,8 +15,10 @@ export const load: PageServerLoad = ({ params, url, cookies }) => {
   if (!token) error(401, 'Требуется вход.');
   const draftKey = createHash('sha256').update('intra:local-draft:' + token).digest('hex');
   return {
-    entry, sections: sectionsList(), scopes: pinScopes(entry.id), related: related(entry.id),
+    entry, sections: sectionsList(), scopes: pinScopes(entry.id), related: related(entry.id), linkedTopics: linkedTopics(entry.id),
     versions: allVersions, version, historyPage, hasVersions: historyPage > 1 || allVersions.items.length > 0,
+    from: url.searchParams.get('from') ?? '',
+    find: (url.searchParams.get('find') ?? '').trim().slice(0, 120),
     draftKey, edit: url.searchParams.get('edit') === '1', history: url.searchParams.get('history') === '1'
   };
 };

@@ -1,5 +1,6 @@
 import { getSchema } from '@tiptap/core';
 import { z } from 'zod';
+import { assetId } from './attachments';
 import { editorExtensions, entryLinkPattern, safeLink } from '../library/editor';
 
 const schema = getSchema(editorExtensions);
@@ -10,7 +11,7 @@ const mark = z.strictObject({
 const nodeSchema = z.strictObject({
   type: z.string().max(40), attrs: z.record(z.string(), z.unknown()).optional(),
   marks: z.array(mark).max(10).optional(), text: z.string().max(260_000).optional(),
-  content: z.array(z.unknown()).max(6000).optional()
+  content: z.array(z.unknown()).optional()
 });
 type DocumentNode = {
   type: string;
@@ -21,11 +22,19 @@ type DocumentNode = {
 };
 
 function normalize(raw: unknown, depth: number, budget: { left: number }): DocumentNode {
-  if (depth > 40 || --budget.left < 0) throw new Error('Слишком сложная структура записи.');
+  if (depth > 40) throw new Error('Слишком сложная структура записи.');
   const node = nodeSchema.parse(raw);
+  if (node.type !== 'attachment' && !(node.type === 'paragraph' && !node.content?.length) && --budget.left < 0) {
+    throw new Error('Слишком сложная структура записи.');
+  }
   if (!schema.nodes[node.type]) throw new Error('Неизвестный тип блока.');
   const attrs = node.attrs ?? {};
   const safeAttrs: Record<string, unknown> = {};
+  if (node.type === 'attachment') {
+    safeAttrs.id = z.string().regex(assetId).parse(attrs.id);
+    safeAttrs.kind = z.enum(['image','video']).parse(attrs.kind);
+    safeAttrs.label = z.string().max(120).parse(attrs.label);
+  }
   if (node.type === 'heading') safeAttrs.level = attrs.level === 2 || attrs.level === 3 ? attrs.level : 1;
   if (node.type === 'taskItem') safeAttrs.checked = attrs.checked === true;
   if (node.type === 'details') safeAttrs.open = attrs.open === true;
@@ -55,13 +64,19 @@ export function prepareDocument(raw: unknown) {
   const node = schema.nodeFromJSON(clean);
   node.check();
   const links = new Set<string>();
+  const attachments = new Map<string, string>();
   node.descendants((child) => {
+    if (child.type.name === 'attachment') {
+      const previous = attachments.get(child.attrs.id);
+      if (previous && previous !== child.attrs.kind) throw new Error('Неверный формат вложения.');
+      attachments.set(child.attrs.id, child.attrs.kind);
+    }
     for (const mark of child.marks) {
       const match = mark.type.name === 'link' && entryLinkPattern.exec(mark.attrs.href);
       if (match) links.add(match[1]);
     }
   });
   const document = JSON.stringify(node.toJSON());
-  if (Buffer.byteLength(document) > 400_000) throw new Error('Запись слишком большая.');
-  return { document, plain: node.textBetween(0, node.content.size, '\n'), links };
+  if (Buffer.byteLength(document) > 8_000_000) throw new Error('Запись слишком большая.');
+  return { document, plain: node.textBetween(0, node.content.size, '\n'), links, attachments };
 }

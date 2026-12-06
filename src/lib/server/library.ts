@@ -5,11 +5,13 @@ import { transaction } from '../../../scripts/database.mjs';
 import { db } from './db';
 import { sectionIcons } from '../library/model';
 import type { EntryState, EntrySummary, Section } from '../library/model';
+import { copyAttachmentLinks, retireUnlinked, syncAttachments } from './attachments';
 import { prepareDocument } from './document';
 
 const pageSize = 20;
 const versionWindow = 5 * 60 * 1000;
-const columns = 'e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at';
+const columns = "e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at,e.version_at,(SELECT json_group_array(scope) FROM entry_pin WHERE entry_id=e.id) pin_scopes";
+const compactColumns = columns.replace('substr(e.plain,1,160) preview', "'' preview");
 const branch = 'WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT s.id FROM section s JOIN tree t ON s.parent_id=t.id)';
 
 export type Entry = EntrySummary & {
@@ -27,7 +29,16 @@ function required<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-export const sectionsList = () => db().prepare('SELECT * FROM section ORDER BY position,id').all() as Section[];
+export const sectionsList = () => db().prepare('SELECT s.*, EXISTS(SELECT 1 FROM section_pin sp WHERE sp.section_id=s.id) pinned FROM section s ORDER BY position,id').all() as Section[];
+export function childCounts(parent: string) {
+  const rows = db().prepare(`WITH RECURSIVE tree(root,id) AS (
+    SELECT id,id FROM section WHERE parent_id=?
+    UNION ALL SELECT tree.root,s.id FROM tree JOIN section s ON s.parent_id=tree.id
+  ) SELECT tree.root,count(e.id) n FROM tree LEFT JOIN entry e
+    ON e.section_id=tree.id AND e.state='active' GROUP BY tree.root`).all(parent);
+  return Object.fromEntries(rows.map((row) => [String(row.root), Number(row.n)]));
+}
+
 export const getSection = (id: string) => db().prepare('SELECT * FROM section WHERE id=?').get(id) as Section | undefined;
 const requireSection = (id: string) => required(getSection(id), 'Раздел не найден.');
 export const getEntry = (id: string) => db().prepare('SELECT *,substr(plain,1,160) preview FROM entry WHERE id=?').get(id) as Entry | undefined;
@@ -35,7 +46,7 @@ const requireEntry = (id: string) => required(getEntry(id), 'Запись не �
 const entries = (sql: string, ...args: SQLInputValue[]) => db().prepare(sql).all(...args) as EntrySummary[];
 
 export function pins(scope: string) {
-  return entries(`SELECT ${columns} FROM entry_pin p JOIN entry e ON e.id=p.entry_id
+  return entries(`SELECT ${compactColumns} FROM entry_pin p JOIN entry e ON e.id=p.entry_id
     WHERE p.scope=? AND e.state='active' ORDER BY p.position,p.entry_id`, scope);
 }
 
@@ -50,8 +61,21 @@ export const recent = (viewed = false) => entries(
 
 export function related(id: string) {
   return entries(`SELECT ${columns} FROM entry e WHERE e.state!='trash' AND (
-    e.id IN (SELECT target FROM entry_link WHERE source=?) OR e.id IN (SELECT source FROM entry_link WHERE target=?))
-    ORDER BY e.updated_at DESC LIMIT 50`, id, id);
+    e.id IN (SELECT target FROM entry_link WHERE source=?) OR e.id IN (SELECT source FROM entry_link WHERE target=?) OR
+    e.id IN (SELECT target FROM entry_manual_link WHERE source=?) OR
+    e.id IN (SELECT source FROM entry_manual_link WHERE target=?))
+    ORDER BY e.updated_at DESC LIMIT 50`, id, id, id, id);
+}
+
+export function manualNotes(id: string) {
+  return entries(`SELECT ${compactColumns} FROM entry e JOIN entry_manual_link l
+    ON (l.source=? AND l.target=e.id) OR (l.target=? AND l.source=e.id)
+    WHERE e.state!='trash' ORDER BY e.updated_at DESC,e.id`, id, id);
+}
+
+export function linkedTopics(id: string) {
+  return db().prepare('SELECT s.* FROM entry_section_link l JOIN section s ON s.id=l.section_id WHERE l.entry_id=? ORDER BY s.position,s.id')
+    .all(id) as Section[];
 }
 
 export function versions(id: string, page: number) {
@@ -85,7 +109,7 @@ export function calendarBounds(value: string) {
 type Filter = {
   section?: string; nested?: boolean; state?: EntryState | 'searchable';
   date?: string; from?: string; to?: string; sort?: string; page: number;
-  query?: string; skipPins?: boolean;
+  query?: string; skipPins?: boolean; pinFirst?: boolean; onlyPinned?: boolean; withAssets?: boolean;
 };
 
 function conditions(filter: Filter) {
@@ -102,16 +126,20 @@ function conditions(filter: Filter) {
     args.push(filter.state ?? 'active');
   }
   if (filter.section) {
-    if (filter.nested) predicates.push('e.section_id IN (SELECT id FROM tree)');
+    if (filter.nested) predicates.push('(e.section_id IN (SELECT id FROM tree) OR EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id IN (SELECT id FROM tree)))');
     else {
-      predicates.push('e.section_id=?');
-      args.push(filter.section);
+      const pinnedHere = filter.pinFirst ? ' OR EXISTS(SELECT 1 FROM entry_pin ep WHERE ep.entry_id=e.id AND ep.scope=?)' : '';
+      predicates.push('(e.section_id=? OR EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id=?)' + pinnedHere + ')');
+      args.push(filter.section, filter.section);
+      if (filter.pinFirst) args.push(filter.section);
     }
     if (filter.skipPins) {
       predicates.push('NOT EXISTS(SELECT 1 FROM entry_pin p WHERE p.entry_id=e.id AND p.scope=?)');
       args.push(filter.section);
     }
   }
+  if (filter.onlyPinned) predicates.push('EXISTS(SELECT 1 FROM entry_pin ep WHERE ep.entry_id=e.id)');
+  if (filter.withAssets) predicates.push('EXISTS(SELECT 1 FROM entry_attachment ea WHERE ea.entry_id=e.id)');
   for (const [value, lower] of [[filter.date || filter.from, true], [filter.date || filter.to, false]] as const) {
     const bounds = value && calendarBounds(value);
     if (bounds) {
@@ -131,12 +159,17 @@ export function catalog(filter: Filter) {
     args.push(terms.map((term) => '"' + term + '"*').join(' AND '));
   }
   const sorting = filter.sort === 'old' ? 'e.created_at ASC' :
+    filter.sort === 'title' ? 'intra_fold(e.title) ASC' :
     filter.sort === 'manual' ? 'e.position ASC' :
     filter.sort === 'updated' ? 'e.updated_at DESC' :
     filter.sort === 'relevance' && terms?.length ? 'bm25(entry_fts,5,1)' : 'e.created_at DESC';
+  const pinOrder = filter.pinFirst && filter.section
+    ? 'COALESCE((SELECT position FROM entry_pin WHERE scope=? AND entry_id=e.id), 9223372036854775807),'
+    : '';
+  if (pinOrder && filter.section) args.push(filter.section);
   const items = entries(`${prefix} SELECT ${columns} FROM entry e
     ${terms?.length ? 'JOIN entry_fts ON entry_fts.rowid=e.rowid' : ''}
-    WHERE ${predicates.join(' AND ')} ORDER BY ${sorting},e.id LIMIT ? OFFSET ?`,
+    WHERE ${predicates.join(' AND ')} ORDER BY ${pinOrder}${sorting},e.id LIMIT ? OFFSET ?`,
   ...args, pageSize + 1, (filter.page - 1) * pageSize);
   return { items: items.slice(0, pageSize), more: items.length > pageSize };
 }
@@ -178,18 +211,19 @@ function nextEntry(section: string) {
 }
 
 function writeVersion(entry: Entry, now: number) {
-  db().prepare('INSERT INTO entry_version(entry_id,title,document,plain,saved_at) VALUES(?,?,?,?,?)')
+  const version = db().prepare('INSERT INTO entry_version(entry_id,title,document,plain,saved_at) VALUES(?,?,?,?,?)')
     .run(entry.id, entry.title, entry.document, entry.plain, now);
+  copyAttachmentLinks(entry.id, version.lastInsertRowid);
 }
 
 function applyDocument(entry: Entry, title: string, raw: unknown, restore = false, finish = false) {
   if (entry.state === 'trash') throw new LibraryError(409, 'Сначала восстановите запись из корзины.');
   let prepared: ReturnType<typeof prepareDocument>;
   try { prepared = prepareDocument(raw); } catch { throw new LibraryError(422, 'Не удалось сохранить структуру записи.'); }
-  const { document, plain, links } = prepared;
+  const { document, plain, links, attachments } = prepared;
   const changed = entry.title !== title || entry.document !== document;
-  if (finish && !title.trim() && !plain.trim()) throw new LibraryError(422, 'Добавьте заголовок или текст.');
-  if (!changed && (!finish || !entry.draft)) return { revision: entry.revision };
+  if (finish && !title.trim() && !plain.trim() && !attachments.size) throw new LibraryError(422, 'Добавьте заголовок или текст.');
+  if (!changed && (!finish || !entry.draft)) return { revision: entry.revision, edited: entry.version_at > 0 };
   const now = Date.now();
   const snapshot = changed && (restore || (!entry.draft && now - entry.version_at >= versionWindow));
   if (snapshot) writeVersion(entry, now);
@@ -199,7 +233,8 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
   db().prepare('DELETE FROM entry_link WHERE source=?').run(entry.id);
   const link = db().prepare('INSERT OR IGNORE INTO entry_link SELECT ?,id FROM entry WHERE id=? AND id!=?');
   for (const target of links) link.run(entry.id, target, entry.id);
-  return { revision: entry.revision + 1 };
+  syncAttachments(entry.id, attachments);
+  return { revision: entry.revision + 1, edited: snapshot || entry.version_at > 0 };
 }
 
 const id = z.string().regex(/^[a-z0-9-]{1,48}$/);
@@ -209,6 +244,8 @@ const icon = z.enum(sectionIcons.map(([name]) => name));
 const revision = z.number().int().nonnegative();
 export const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('section'), id: id.optional(), parent: id.nullable(), name: z.string().trim().min(1).max(80), icon }),
+  z.object({ action: z.literal('sectionPin'), id, pinned: z.boolean() }),
+  z.object({ action: z.literal('link'), id, target: id, kind: z.enum(['note', 'topic']), linked: z.boolean() }),
   z.object({ action: z.literal('sectionOrder'), id, direction }),
   z.object({ action: z.literal('sectionDelete'), id }),
   z.object({ action: z.literal('create'), section: id.optional(),
@@ -219,6 +256,7 @@ export const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('move'), ids, section: id }),
   z.object({ action: z.literal('entryOrder'), id, direction }),
   z.object({ action: z.literal('pin'), id, scope: z.union([id, z.literal('')]), pinned: z.boolean() }),
+  z.object({ action: z.literal('pinSet'), id, changes: z.array(z.object({ scope: z.union([id, z.literal('')]), pinned: z.boolean() })).min(1).max(10) }),
   z.object({ action: z.literal('pinOrder'), id, scope: z.union([id, z.literal('')]), direction }),
   z.object({ action: z.literal('state'), ids, state: z.enum(['active', 'archive', 'trash']), section: id.optional() }),
   z.object({ action: z.literal('erase'), id, confirm: z.literal(true) })
@@ -232,6 +270,9 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         if (parent) requireSection(parent);
         if (id) {
           const section = requireSection(id);
+          if (parent && section.parent_id !== parent && ['notes', 'tasks', 'materials'].includes(id)) {
+            throw new LibraryError(409, 'Основной раздел остаётся на главной.');
+          }
           if (parent && db().prepare(`${branch} SELECT 1 FROM tree WHERE id=?`).get(id, parent)) {
             throw new LibraryError(409, 'Раздел нельзя переместить внутрь него самого или его подраздела.');
           }
@@ -243,13 +284,38 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         db().prepare('INSERT INTO section VALUES(?,?,?,?,?)').run(key, parent, name, icon, nextSection(parent));
         return { id: key };
       }
+      case 'sectionPin':
+        requireSection(command.id);
+        if (command.pinned) db().prepare('INSERT OR IGNORE INTO section_pin VALUES(?)').run(command.id);
+        else db().prepare('DELETE FROM section_pin WHERE section_id=?').run(command.id);
+        break;
+      case 'link': {
+        const { id, target, kind, linked } = command;
+        requireEntry(id);
+        if (kind === 'topic') {
+          requireSection(target);
+          if (linked) db().prepare('INSERT OR IGNORE INTO entry_section_link VALUES(?,?)').run(id, target);
+          else db().prepare('DELETE FROM entry_section_link WHERE entry_id=? AND section_id=?').run(id, target);
+        } else {
+          requireEntry(target);
+          if (id === target) throw new LibraryError(422, 'Выберите другую запись.');
+          const pair = [id, target].sort();
+          if (linked) db().prepare('INSERT OR IGNORE INTO entry_manual_link VALUES(?,?)').run(...pair);
+          else db().prepare('DELETE FROM entry_manual_link WHERE source=? AND target=?').run(...pair);
+        }
+        break;
+      }
       case 'sectionOrder':
         sectionOrder(command.id, command.direction);
         break;
       case 'sectionDelete': {
         requireSection(command.id);
+        if (['notes', 'tasks', 'materials'].includes(command.id)) {
+          throw new LibraryError(409, 'Основной раздел нельзя удалить.');
+        }
         if (db().prepare('SELECT 1 FROM section WHERE parent_id=?').get(command.id) ||
-            db().prepare('SELECT 1 FROM entry WHERE section_id=?').get(command.id)) {
+            db().prepare('SELECT 1 FROM entry WHERE section_id=?').get(command.id) ||
+            db().prepare('SELECT 1 FROM entry_section_link WHERE section_id=?').get(command.id)) {
           throw new LibraryError(409, 'Сначала переместите подразделы и записи, включая архив и корзину.');
         }
         db().prepare('DELETE FROM entry_pin WHERE scope=?').run(command.id);
@@ -297,6 +363,16 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         reorder(order, command.id, command.direction, (id, position) => db().prepare('UPDATE entry SET position=? WHERE id=?').run(position, id));
         break;
       }
+      case 'pinSet': {
+        if (requireEntry(command.id).state !== 'active') throw new LibraryError(409, 'Сначала восстановите запись.');
+        for (const { scope, pinned } of command.changes) {
+          if (scope) requireSection(scope);
+          if (pinned) db().prepare('INSERT OR IGNORE INTO entry_pin SELECT ?,?,coalesce(max(position),0)+1 FROM entry_pin WHERE scope=?')
+            .run(scope, command.id, scope);
+          else db().prepare('DELETE FROM entry_pin WHERE scope=? AND entry_id=?').run(scope, command.id);
+        }
+        break;
+      }
       case 'pin':
       case 'pinOrder': {
         const { scope, id } = command;
@@ -332,6 +408,7 @@ export function mutate(command: z.infer<typeof commandSchema>) {
       case 'erase':
         if (requireEntry(command.id).state !== 'trash') throw new LibraryError(409, 'Сначала переместите запись в корзину.');
         db().prepare('DELETE FROM entry WHERE id=?').run(command.id);
+        retireUnlinked();
         break;
     }
     return {};

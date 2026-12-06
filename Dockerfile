@@ -9,10 +9,10 @@ RUN npm run build && npm prune --omit=dev && \
 
 FROM node:24-bookworm-slim
 WORKDIR /app
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 INTRA_DB=/data/intra.sqlite
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 INTRA_DB=/data/intra.sqlite INTRA_MEDIA_DIR=/media BODY_SIZE_LIMIT=200M
 COPY --from=build /runtime/ ./
-RUN install -d -o node -g node -m 0700 /data
+RUN install -d -o node -g node -m 0700 /data /media
 USER node
-VOLUME ["/data"]
+VOLUME ["/data", "/media"]
 EXPOSE 3000
 CMD ["node", "build"]

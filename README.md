@@ -35,11 +35,12 @@ npm test
 ```bash
 docker build -t intra .
 docker volume create intra-data
+docker volume create intra-media
 read -rsp 'Пароль владельца (от 14 символов): ' intra_password
 printf '\n'
 printf '%s' "$intra_password" | docker run --rm -i -v intra-data:/data intra node scripts/owner.mjs init
 unset intra_password
-docker run --rm -p 127.0.0.1:3000:3000 -v intra-data:/data \
+docker run --rm -p 127.0.0.1:3000:3000 -v intra-data:/data -v intra-media:/media \
   -e ORIGIN=https://intra.example.org intra
 ```
 

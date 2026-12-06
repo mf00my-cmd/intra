@@ -8,7 +8,17 @@ export const load: PageServerLoad = ({ locals }) => {
 
 export const actions: Actions = {
   default: async ({ request, cookies, url }) => {
-    const password = (await request.formData()).get('password');
+    let size = 0;
+    const body = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > 16384) controller.error(new Error('Form exceeds limit'));
+        else controller.enqueue(chunk);
+      }
+    }));
+    const contentType = request.headers.get('content-type') ?? '';
+    const fields = await new Response(body, { headers: { 'content-type': contentType } }).formData().catch(() => undefined);
+    const password = fields?.get('password');
     if (typeof password !== 'string' || !password || Buffer.byteLength(password) > 1024) {
       return fail(400, { message: 'Введите пароль владельца.' });
     }

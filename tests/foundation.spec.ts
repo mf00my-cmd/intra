@@ -45,7 +45,7 @@ test('неверный пароль, заставка после входа и �
 
   await login(page);
   await expect(page.getByRole('status', { name: 'Вход выполнен' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Личное пространство' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
 
   const cards = page.locator('.section-card');
@@ -56,10 +56,11 @@ test('неверный пароль, заставка после входа и �
   expect(a?.y).toBe(b?.y);
   expect(a?.x).toBe(c?.x);
   expect(a!.y).toBeLessThan(c!.y);
-  for (const label of ['Записи', 'Задачи', 'Материалы', 'Прочее', 'Архив']) {
+  for (const label of ['Темы', 'Задачи', 'Материалы', 'Вектор', 'Архив']) {
+    if (label === 'Архив') await page.getByRole('button', { name: 'Меню' }).click();
     await page.getByRole('link', { name: new RegExp('^' + label) }).click();
     await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: /Режим библиотеки|Хранилище/ })).toBeVisible();
+    if (label === 'Архив') await expect(page.getByRole('navigation', { name: 'Хранилище' })).toBeVisible();
     await page.getByRole('link', { name: 'Главная', exact: true }).click();
   }
   await page.getByRole('button', { name: 'Меню' }).click();
@@ -81,6 +82,7 @@ test('настройки входа сохраняются и reduced motion о�
   await expect(page).toHaveURL('/');
   await expect(page.getByRole('status', { name: 'Вход выполнен' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Меню' }).click();
+  await page.getByText('Настройки', { exact: true }).click();
   await page.getByLabel('Заставка', { exact: true }).check();
   await page.getByRole('button', { name: 'Заблокировать' }).click();
   await expect(page).toHaveURL('/login');

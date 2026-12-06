@@ -1,14 +1,44 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import Icon from '../../../lib/components/Icon.svelte';
   import EntryList from '../../../lib/components/EntryList.svelte';
   import SectionCards from '../../../lib/components/SectionCards.svelte';
-  import Pagination from '../../../lib/components/Pagination.svelte';
   import NewEntry from '../../../lib/components/NewEntry.svelte';
+  import NewSubsection from '../../../lib/components/NewSubsection.svelte';
+  import TopicTree from '../../../lib/components/TopicTree.svelte';
+  import Pagination from '../../../lib/components/Pagination.svelte';
   import { sectionPath } from '../../../lib/library/model';
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
   let title = $derived(data.section?.name ?? (data.state === 'archive' ? 'Архив' : 'Корзина'));
-  let returnTo = $derived(data.path.at(-1));
+  let filters = $state<HTMLDialogElement>();
+  const filterNames = ['sort', 'from', 'to', 'pinned', 'assets'];
+  $effect(() => {
+    const section = data.section;
+    if (!data.topic || !section) return;
+    try {
+      localStorage.setItem('intra-topic-last:' + data.topic.id, section.id);
+      if (filterNames.some((name) => page.url.searchParams.has(name))) {
+        const saved = new URLSearchParams();
+        for (const name of filterNames) {
+          const value = page.url.searchParams.get(name);
+          if (value) saved.set(name, value);
+        }
+        localStorage.setItem('intra-topic-filter:' + section.id, saved.toString());
+      } else {
+        const saved = localStorage.getItem('intra-topic-filter:' + section.id);
+        if (saved && !page.url.search) void goto('?' + saved, { replace: true, reset: false });
+      }
+    } catch { /* Navigation remains available without local preferences. */ }
+  });
+  async function applyFilters(event: Event) {
+    const form = event.currentTarget as HTMLFormElement;
+    const params = new URLSearchParams();
+    for (const [key, value] of new FormData(form)) if (typeof value === 'string' && value) params.set(key, value);
+    await goto('?' + params.toString(), { replace: true, reset: false });
+  }
+  let sortValue = $derived(data.sort);
   let periodUp = $derived(data.period.split('-').slice(0, -1).join('-'));
   function periodLabel(period: string) {
     if (period.length === 4) return period;
@@ -20,19 +50,79 @@
 </script>
 
 <svelte:head><title>INTRA · {title}</title></svelte:head>
-<a class="back" href={returnTo ? sectionPath(returnTo) : '/'}><Icon name="back" size={19} />{returnTo?.name ?? 'Главная'}</a>
+{#if data.path.length}
+  <nav class="crumbs" aria-label="Путь к разделу"><a href="/">Главная</a>
+    {#each data.path as ancestor (ancestor.id)}<span aria-hidden="true">/</span><a href={sectionPath(ancestor)}>{ancestor.name}</a>{/each}
+  </nav>
+{:else}
+  <a class="back" href="/"><Icon name="back" size={19} />Главная</a>
+{/if}
+{#if data.topic && data.section}
+  <div class="topic-toolbar">
+    <TopicTree root={data.topic} current={data.section} path={data.path} sections={data.sections} />
+    <span class="topic-label">{data.topic.id === data.section.id ? '' : data.topic.name}</span>
+    <a class="icon-button" href={'/search?section=' + data.topic.id} aria-label="Поиск в теме"><Icon name="search" /></a>
+    <button class="icon-button" aria-label="Фильтры каталога" onclick={() => filters?.showModal()}><Icon name="sort" /></button>
+  </div>
+  <dialog class="context-sheet" bind:this={filters} aria-label="Фильтры каталога">
+    <header><h2>Фильтры</h2><button class="quiet" onclick={() => filters?.close()}>Готово</button></header>
+    <form class="catalog-filters" onchange={applyFilters} onsubmit={(event) => event.preventDefault()}>
+      <label>Сортировка <select name="sort" value={data.sort}>
+        <option value="new">Сначала новые</option><option value="old">Сначала старые</option>
+        <option value="title">По названию</option><option value="updated">По изменению</option>
+        <option value="manual">Вручную</option>
+      </select></label>
+      <label><span><input type="checkbox" name="pinned" value="1" checked={data.onlyPinned} /> Только закреплённые</span></label>
+      <label><span><input type="checkbox" name="assets" value="1" checked={data.withAssets} /> С вложениями</span></label>
+      <label>Созданы с <input type="date" name="from" value={data.from} /></label>
+      <label>Созданы по <input type="date" name="to" value={data.to} /></label>
+    </form>
+  </dialog>
+{/if}
 <div class="page-heading section-heading library-heading">
   <h1>{title}</h1>
-  {#if data.section}<NewEntry section={data.section.id} />{/if}
 </div>
 
-{#if data.state === 'active'}
+{#if data.section?.id === 'materials'}
+  <nav class="library-tabs" aria-label="Типы материалов">
+    {#each [['photo','Фото'],['video','Видео'],['gif','GIF']] as [kind, label]}
+      <a href={'?kind=' + kind} aria-current={data.mediaKind === kind ? 'page' : undefined}>{label}</a>
+    {/each}
+  </nav>
+  {#if data.media}
+    {#if data.media.items.length}
+      <ul class="material-grid">{#each data.media.items as asset (asset.id)}
+        <li>
+          {#if asset.kind === 'image'}
+            <a href={'/media/' + asset.id}><img loading="lazy" src={'/media/' + asset.id} alt={asset.filename} /></a>
+          {:else}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video controls playsinline preload="none" src={'/media/' + asset.id} aria-label={asset.filename}></video>
+          {/if}
+          <small>{asset.filename}</small>
+        </li>
+      {/each}</ul>
+      <Pagination current={data.page} more={data.media.more} />
+    {:else}<p class="library-empty">Файлов пока нет.</p>{/if}
+  {/if}
+{/if}
+{#if data.section?.id === 'tasks' && !data.results.items.length && !data.children.length && !data.pinned.length}
+  <p class="library-empty">Календарь в разработке.</p>
+{:else if data.section?.id !== 'materials' || (!data.media && (data.results.items.length || data.children.length || data.pinned.length))}
+{#if data.section && data.state === 'active'}
+  <div class="library-utilities">
+    <NewEntry section={data.section.id} />
+    {#if !data.topic}<NewSubsection parent={data.section.id} />{/if}
+  </div>
+{/if}
+
+{#if data.state === 'active' && !data.topic && data.section?.id !== 'notes'}
   <nav class="library-tabs" aria-label="Режим библиотеки">
-    {#each [['sections','Разделы'],['all','Все записи'],['dates','По датам'],['recent','Недавние']] as [id, label]}
+    {#each [['sections','Разделы'],['all','Все записи'],['dates','По датам']] as [id, label]}
       <a href={'?mode=' + id} aria-current={data.mode === id ? 'page' : undefined}>{label}</a>
     {/each}
   </nav>
-{:else}
+{:else if data.state !== 'active'}
   <nav class="library-tabs" aria-label="Хранилище">
     <a href="/archive" aria-current={data.state === 'archive' ? 'page' : undefined}>Архив</a>
     <a href="/trash" aria-current={data.state === 'trash' ? 'page' : undefined}>Корзина</a>
@@ -40,12 +130,12 @@
 {/if}
 
 {#if data.pinned.length && data.section}
-  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pinned} pinScope={data.section.id} /></section>
+  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pinned} sections={data.sections} pinScope={data.section.id} /></section>
 {/if}
-{#if data.section && data.mode === 'sections'}
+{#if data.section && data.mode === 'sections' && data.children.length && !data.topic}
   <section class="library-block">
-    <div class="library-heading"><h2>Подразделы</h2><a class="quiet" href={'/library?parent=' + data.section.id}>Управление</a></div>
-    {#if data.children.length}<SectionCards items={data.children} />{:else}<p class="library-empty">Подразделов пока нет.</p>{/if}
+    <h2>{data.section.id === 'notes' ? 'Темы владельца' : 'Подразделы'}</h2>
+    <SectionCards items={data.children} counts={data.counts} sections={data.sections} />
   </section>
 {/if}
 
@@ -65,26 +155,28 @@
     {:else}<p class="library-empty">Записей пока нет.</p>{/if}
   </section>
 {:else if data.mode === 'recent'}
-  <section class="library-block"><h2>Недавние просмотры</h2><EntryList items={data.recent} empty="Открытые записи появятся здесь." /></section>
+  <section class="library-block"><h2>Недавние просмотры</h2><EntryList items={data.recent} sections={data.sections} empty="Открытые записи появятся здесь." /></section>
 {:else}
   <section class="library-block">
-    <div class="library-heading">
+    {#if !data.topic}<div class="library-heading">
       <h2>{data.state === 'trash' ? 'Удалённые записи' : 'Каталог'}</h2>
-      {#if data.mode === 'all' || data.mode === 'sections'}
-        <form method="GET" class="library-filter">
+      {#if data.section && !data.topic && data.results.items.length}
+        <form class="catalog-sort" method="GET" action={sectionPath(data.section)}>
           <input type="hidden" name="mode" value={data.mode} />
           <label class="sr-only" for="sort">Сортировка</label>
-          <select id="sort" name="sort" value={data.sort}>
+          <select id="sort" name="sort" bind:value={sortValue}
+            onchange={(event) => event.currentTarget.form?.requestSubmit()}>
             <option value="new">Сначала новые</option><option value="old">Сначала старые</option>
-            <option value="updated">По изменению</option><option value="manual">Вручную</option>
+            <option value="updated">По изменению</option>{#if data.mode === "sections"}<option value="manual">Вручную</option>{/if}
           </select>
-          <button class="quiet" type="submit">Применить</button>
         </form>
       {/if}
-    </div>
-    <EntryList items={data.results.items} sections={data.sections} editable={data.state === 'active'}
+    </div>{/if}
+    <EntryList items={data.results.items} sections={data.sections} catalogScope={data.topic ? data.section?.id : undefined} editable={data.state === 'active'}
       manual={data.state === 'active' && data.sort === 'manual' && data.mode === 'sections'}
       empty={data.state === 'trash' ? 'Корзина пуста.' : data.state === 'archive' ? 'Архив пуст.' : 'Записей пока нет.'} />
     <Pagination current={data.page} more={data.results.more} />
   </section>
+{/if}
+
 {/if}

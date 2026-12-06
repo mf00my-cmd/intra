@@ -1,3 +1,4 @@
+import { AttachmentNode } from './attachment-node';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
@@ -33,5 +34,5 @@ export const editorExtensions = [
       element.setAttribute('aria-expanded', String(isOpen));
     }
   }),
-  DetailsContent, DetailsSummary, Highlight
+  DetailsContent, DetailsSummary, Highlight, AttachmentNode
 ];

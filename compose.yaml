@@ -6,8 +6,11 @@ services:
     environment:
       ORIGIN: https://${INTRA_DOMAIN:?Укажите INTRA_DOMAIN}
       INTRA_DB: /data/intra.sqlite
+      INTRA_MEDIA_DIR: /media
+      BODY_SIZE_LIMIT: "200M"
     volumes:
       - intra-data:/data
+      - intra-media:/media
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 5s
@@ -33,5 +36,6 @@ services:
 
 volumes:
   intra-data:
+  intra-media:
   caddy-data:
   caddy-config:

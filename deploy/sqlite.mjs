@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-const command = process.argv[1];
+const command = process.argv.at(-1);
 const livePath = process.env.INTRA_DB || '/data/intra.sqlite';
 const directory = await mkdtemp(join(tmpdir(), 'intra-backup-'));
 const snapshot = join(directory, 'snapshot.sqlite');
@@ -31,16 +31,23 @@ try {
     finally { live.close(); }
     readChecked(snapshot).close();
     await pipeline(createReadStream(snapshot), process.stdout);
-  } else if (command === 'verify' || command === 'restore') {
+  } else if (command === 'verify' || command === 'restore' || command === 'inventory') {
     await pipeline(process.stdin, createWriteStream(snapshot, { mode: 0o600 }));
     const saved = readChecked(snapshot);
     try {
+      if (command === 'inventory' && saved.prepare("SELECT 1 FROM sqlite_schema WHERE name='attachment'").get()) {
+        const rows = saved.prepare(`SELECT id,size FROM attachment
+          WHERE EXISTS(SELECT 1 FROM entry_attachment WHERE attachment_id=attachment.id)
+             OR EXISTS(SELECT 1 FROM version_attachment WHERE attachment_id=attachment.id)
+          ORDER BY id`).all();
+        for (const { id, size } of rows) console.log(id + ' ' + size);
+      }
       if (command === 'restore') {
         await backup(saved, livePath);
         readChecked(livePath).close();
       }
     } finally { saved.close(); }
-    console.log(command === 'restore' ? 'База восстановлена.' : 'Резервная копия SQLite проверена.');
+    if (command !== 'inventory') console.log(command === 'restore' ? 'База восстановлена.' : 'Резервная копия SQLite проверена.');
   } else {
     throw new Error('Неизвестная операция с базой.');
   }

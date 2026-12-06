@@ -90,7 +90,7 @@ test('дерево защищено от циклов и удаления сод
   await change(request, { action: 'pinOrder', id: second, scope: child, direction: 'up' });
   const html = await (await request.get('/' + child)).text();
   expect(html.indexOf('Северное окно')).toBeLessThan(html.indexOf('Полярная звезда'));
-  for (const path of ['/', '/' + parent, '/' + child]) {
+  for (const path of ['/pinned', '/' + parent, '/' + child]) {
     expect(await (await request.get(path)).text()).toContain('Закреплённые');
   }
   expect((await call(request, { action: 'sectionDelete', id: child })).status()).toBe(409);
@@ -141,8 +141,8 @@ test('словоформы по префиксам, архив, корзина, 
 
 test('мобильный редактор, локальный черновик после сбоя, публикация и поиск внутри', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: /^Записи/ }).click();
-  await page.locator('main').getByRole('button', { name: 'Новая запись' }).click();
+  await page.getByRole('link', { name: /^Темы/ }).click();
+  await page.getByRole('button', { name: 'Новая запись' }).click();
   const field = page.locator('.tiptap[contenteditable=true]');
   await expect(field).toBeVisible();
   await page.getByLabel('Заголовок записи').fill('Дневник на побережье');
@@ -175,7 +175,8 @@ test('мобильный редактор, локальный черновик �
   await screenshot(page, 'editor');
   await page.getByRole('button', { name: 'Готово' }).click();
   await expect(page.getByRole('heading', { name: 'Дневник на побережье' })).toBeVisible();
-  await page.getByText('Поиск в записи', { exact: true }).click();
+  await page.getByRole('button', { name: /^Действия «Дневник/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Поиск в записи' }).click();
   await page.getByRole('searchbox', { name: 'Поиск в записи' }).fill('маяка');
   await expect(page.getByText('Совпадения в блоках: 1')).toBeVisible();
   await page.getByRole('button', { name: 'Следующее' }).click();
@@ -184,7 +185,8 @@ test('мобильный редактор, локальный черновик �
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
 
   await page.getByRole('link', { name: 'INTRA — главная' }).click();
-  await expect(page.getByRole('heading', { name: 'Личное пространство' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
+  await expect(page.getByText('Дневник на побережье', { exact: true })).toHaveCount(0);
   await screenshot(page, 'home');
   await page.getByRole('link', { name: 'Поиск', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Что найти' }).fill('маяк');
@@ -196,16 +198,17 @@ test('мобильный редактор, локальный черновик �
 test('мобильное управление разделами и просмотр истории с восстановлением', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: 'Меню' }).click();
+  await page.getByText('Настройки', { exact: true }).click();
   await page.getByRole('link', { name: 'Управление разделами' }).click();
   await page.getByLabel('Название').fill('Личные материалы');
   await page.getByRole('button', { name: 'Создать раздел' }).click();
   await expect(page.getByRole('link', { name: 'Личные материалы' })).toBeVisible();
-  await page.getByLabel('Название').fill('Темы');
+  await page.getByLabel('Название').fill('Конспекты');
   await page.getByLabel('Расположение').selectOption({ label: 'Личные материалы' });
   await page.getByRole('button', { name: 'Создать раздел' }).click();
-  await expect(page.getByRole('link', { name: 'Темы' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Конспекты' })).toBeVisible();
   await page.getByRole('button', { name: 'Свернуть Личные материалы' }).click();
-  await expect(page.getByRole('link', { name: 'Темы' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Конспекты' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Развернуть Личные материалы' }).click();
   await screenshot(page, 'sections');
 

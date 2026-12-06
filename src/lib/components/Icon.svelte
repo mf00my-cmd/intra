@@ -2,6 +2,15 @@
   let { name, size = 22 }: { name: string; size?: number } = $props();
 
   const paths: Record<string, string> = {
+    vector: 'M4 20h16 M4 20V4 M7 16l5-5 3 2 5-7 M15 6h5v5',
+    clip: 'M8 13l6-6a2 2 0 1 1 3 3l-8 8a4 4 0 0 1-6-6l9-9a5 5 0 0 1 7 7l-9 9',
+    trash: 'M4 6h16 M9 6V4h6v2 M6 6l1 14h10l1-14 M10 10v6 M14 10v6',
+    focus: 'M8 4H4v4 M16 4h4v4 M20 16v4h-4 M4 16v4h4',
+    pin: 'M9 4h6l-1 6 3 3v2H7v-2l3-3z M12 15v6',
+    more: 'M5 12h.1 M12 12h.1 M19 12h.1',
+    edit: 'm4 20 4-.8L20 7l-3-3L5 16z M14.5 6.5l3 3',
+    sort: 'M5 6h14 M5 12h10 M5 18h6',
+    link: 'M10 14l4-4 M8 16l-2 2a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0 M16 8l2-2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0',
     notes: 'M6 3.5h8l4 4v13H6z M14 3.5v4h4 M9 12h6 M9 16h6',
     tasks: 'M4 6h16v14H4z M4 10h16 M8 4v4 M16 4v4 M8 15l2 2 5-5',
     materials: 'M4 5h16v14H4z M4 17l5-5 4 4 2-2 5 5 M15 9h.01',
