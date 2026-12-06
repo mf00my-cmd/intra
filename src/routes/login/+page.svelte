@@ -15,8 +15,8 @@
   let intro = $state(false);
   onMount(() => { options = preferences(); });
 
-  const login: SubmitFunction = ({ cancel }) => {
-    if (busy) {
+  const login: SubmitFunction = ({ action, cancel }) => {
+    if (busy || action.href !== new URL('/login', window.location.origin).href) {
       cancel();
       return;
     }
@@ -58,7 +58,7 @@
       <p>Личное пространство</p>
     </div>
 
-    <form method="POST" use:enhance={login} aria-busy={busy}>
+    <form method="POST" action="/login" use:enhance={login} aria-busy={busy}>
       <h1>Вход</h1>
       <label for="password">Пароль владельца</label>
       <div class="password">

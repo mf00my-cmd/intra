@@ -3,6 +3,7 @@ import adapter from '@sveltejs/adapter-node';
 export default {
   kit: {
     adapter: adapter(),
+    experimental: { remoteFunctions: false },
     serviceWorker: { register: false },
     csp: {
       directives: {
