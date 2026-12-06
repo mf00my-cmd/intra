@@ -43,7 +43,7 @@
 {#if items.length}
   {#if editable}
     <details class="catalog-menu">
-      <summary>Управление каталогом</summary>
+      <summary class="icon-button" aria-label="Действия с записями" title="Действия с записями"><Icon name="more" size={20} /></summary>
       <button class="quiet" type="button" onclick={(event) => {
         selecting = !selecting;
         selected = [];

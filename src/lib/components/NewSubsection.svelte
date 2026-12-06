@@ -3,7 +3,7 @@
   import { invalidateAll } from '$app/navigation';
   import { change } from '../library/client';
   import Icon from './Icon.svelte';
-  let { parent }: { parent: string } = $props();
+  let { parent, tree = false }: { parent: string; tree?: boolean } = $props();
   let label = $derived(parent === 'notes' ? 'Новая тема' : 'Новая подтема');
   let title = $state('');
   let busy = $state(false);
@@ -32,7 +32,7 @@
   }
 </script>
 
-<button class="quiet" type="button" onclick={open}><Icon name="plus" size={17} />{label}</button>
+<button class={tree ? "tree-create" : "quiet"} type="button" onclick={open}><Icon name="plus" size={17} />{label}</button>
 <dialog class="context-popup" bind:this={dialog} aria-label={label}>
   <form class="stack-form" onsubmit={submit}>
     <h2>{label}</h2>

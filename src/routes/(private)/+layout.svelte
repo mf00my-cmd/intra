@@ -3,6 +3,8 @@
   import { clearDrafts } from '../../lib/library/drafts';
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
+  import BrandHorizon from '../../lib/components/BrandHorizon.svelte';
+  import TopicTree from '../../lib/components/TopicTree.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaults, preferences, savePreferences } from '../../lib/preferences';
   import type { LayoutProps } from './$types';
@@ -44,10 +46,16 @@
     {#if home}
       <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
     {:else}
-      <a class="brand" href="/" aria-label="INTRA — главная">INTRA</a>
+      <div class="top-leading">
+        {#if page.data.topic}
+          <TopicTree drawer current={page.data.section} path={page.data.path} sections={page.data.sections} />
+        {/if}
+      </div>
+      <a class="brand internal-brand" href="/" aria-label="INTRA — главная">INTRA<BrandHorizon compact /></a>
     {/if}
     <div class="top-actions">
-        <a class="icon-button" href="/search" aria-label="Поиск"><Icon name="search" /></a>
+        <a class="icon-button" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'}
+          aria-label={page.data.topic ? 'Поиск в теме' : 'Поиск'}><Icon name="search" /></a>
       <button class="icon-button menu-button" type="button" aria-label="Меню" aria-haspopup="dialog"
         onclick={() => menu?.showModal()}><Icon name="menu" /></button>
     </div>

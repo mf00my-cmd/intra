@@ -58,12 +58,6 @@
   <a class="back" href="/"><Icon name="back" size={19} />Главная</a>
 {/if}
 {#if data.topic && data.section}
-  <div class="topic-toolbar">
-    <TopicTree root={data.topic} current={data.section} path={data.path} sections={data.sections} />
-    <span class="topic-label">{data.topic.id === data.section.id ? '' : data.topic.name}</span>
-    <a class="icon-button" href={'/search?section=' + data.topic.id} aria-label="Поиск в теме"><Icon name="search" /></a>
-    <button class="icon-button" aria-label="Фильтры каталога" onclick={() => filters?.showModal()}><Icon name="sort" /></button>
-  </div>
   <dialog class="context-sheet" bind:this={filters} aria-label="Фильтры каталога">
     <header><h2>Фильтры</h2><button class="quiet" onclick={() => filters?.close()}>Готово</button></header>
     <form class="catalog-filters" onchange={applyFilters} onsubmit={(event) => event.preventDefault()}>
@@ -79,9 +73,20 @@
     </form>
   </dialog>
 {/if}
-<div class="page-heading section-heading library-heading">
-  <h1>{title}</h1>
-</div>
+{#if data.section?.id === 'notes'}
+  <h1 class="sr-only">{title}</h1>
+  <TopicTree sections={data.sections} />
+{:else}
+  <div class="page-heading section-heading library-heading">
+    <h1>{title}</h1>
+    {#if data.topic && data.section}
+      <div class="library-utilities">
+        <button class="icon-button" aria-label="Фильтры каталога" onclick={() => filters?.showModal()}><Icon name="sort" /></button>
+        <NewEntry section={data.section.id} />
+      </div>
+    {/if}
+  </div>
+{/if}
 
 {#if data.section?.id === 'materials'}
   <nav class="library-tabs" aria-label="Типы материалов">
@@ -109,10 +114,10 @@
 {#if data.section?.id === 'tasks' && !data.results.items.length && !data.children.length && !data.pinned.length}
   <p class="library-empty">Календарь в разработке.</p>
 {:else if data.section?.id !== 'materials' || (!data.media && (data.results.items.length || data.children.length || data.pinned.length))}
-{#if data.section && data.state === 'active'}
+{#if data.section && data.state === 'active' && !data.topic}
   <div class="library-utilities">
     <NewEntry section={data.section.id} />
-    {#if !data.topic}<NewSubsection parent={data.section.id} />{/if}
+    {#if data.section.id !== 'notes'}<NewSubsection parent={data.section.id} />{/if}
   </div>
 {/if}
 
@@ -132,9 +137,9 @@
 {#if data.pinned.length && data.section}
   <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pinned} sections={data.sections} pinScope={data.section.id} /></section>
 {/if}
-{#if data.section && data.mode === 'sections' && data.children.length && !data.topic}
+{#if data.section && data.mode === 'sections' && data.children.length && !data.topic && data.section.id !== 'notes'}
   <section class="library-block">
-    <h2>{data.section.id === 'notes' ? 'Темы владельца' : 'Подразделы'}</h2>
+    <h2>Подразделы</h2>
     <SectionCards items={data.children} counts={data.counts} sections={data.sections} />
   </section>
 {/if}
@@ -159,7 +164,7 @@
 {:else}
   <section class="library-block">
     {#if !data.topic}<div class="library-heading">
-      <h2>{data.state === 'trash' ? 'Удалённые записи' : 'Каталог'}</h2>
+      {#if data.state === 'trash'}<h2>Удалённые записи</h2>{/if}
       {#if data.section && !data.topic && data.results.items.length}
         <form class="catalog-sort" method="GET" action={sectionPath(data.section)}>
           <input type="hidden" name="mode" value={data.mode} />
