@@ -1,6 +1,9 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      labels:
+        org.opencontainers.image.revision: ${INTRA_BUILD_SHA:-unknown}
     image: intra-local:current
     restart: unless-stopped
     environment:

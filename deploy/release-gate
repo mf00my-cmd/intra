@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${SSH_ORIGINAL_COMMAND:-}" =~ ^deploy\ ([a-f0-9]{40})$ ]] || exit 64
-printf '%s\n' "${BASH_REMATCH[1]}" | sudo -n -u "$(cat /etc/intra/deploy-user)" /usr/local/libexec/intra-release
+target=${BASH_REMATCH[1]}
+IFS= read -r deploy_user < /etc/intra/deploy-user
+[[ "$deploy_user" =~ ^[a-z_][a-z0-9_-]*$ && "$deploy_user" != root && "$deploy_user" != intra-release ]] || exit 78
+[[ "$(id -u "$deploy_user")" != 0 ]] || exit 78
+printf '%s\n' "$target" | sudo -n -u "$deploy_user" /usr/local/libexec/intra-release

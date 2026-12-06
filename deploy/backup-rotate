@@ -25,13 +25,7 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
-available=$(df -Pk -- "$storage" | awk 'END {print $4}')
-used=$("${compose[@]}" exec -T app du -sk /data /media | awk '{n+=$1} END {print n}')
-[[ "$available" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
-if (( available < used + 524288 )); then
-  printf '%s\n' 'Недостаточно места для резервной копии и резерва в 512 МиБ.' >&2
-  exit 1
-fi
+bash deploy/preflight backup "$storage"
 stopped=true
 "${compose[@]}" stop app
 bash deploy/intra backup "$pending" --stopped

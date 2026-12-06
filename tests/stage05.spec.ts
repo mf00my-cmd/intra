@@ -17,6 +17,32 @@ async function enter(request:APIRequestContext) {
   };
 }
 
+test('сигил Затмение сохраняет геометрию и размеры плитки', async ({page}) => {
+  await page.setViewportSize({width:393,height:820});
+  await enter(page.request);
+  await page.goto('/');
+  const tile = page.getByRole('link',{name:'Вектор',exact:true});
+  const svg = tile.locator('svg');
+  await expect(svg).toHaveAttribute('viewBox','0 0 120 120');
+  await expect(svg).toHaveAttribute('width','29');
+  await expect(svg.locator('path[d="M60 41 V45"]')).toHaveCount(16);
+  await expect(svg.locator('circle[cx="60"][cy="15"][r="1.6"]')).toHaveCount(5);
+  await expect(svg.locator('path[d="M60 102 L35.3 26 L99.9 47 L20.1 47 L84.7 26Z"]')).toHaveCount(1);
+  const fill = await svg.locator('circle[cy="25"]').evaluate((shape) => getComputedStyle(shape).fill);
+  expect(fill).toBe(await tile.evaluate((element) => getComputedStyle(element).backgroundColor));
+  if (process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-eclipse.png'),scale:'css'});
+});
+
+test('приватные материалы и Web Push закрыты без сессии', async ({request}) => {
+  expect((await request.get('/materials',{maxRedirects:0})).status()).toBe(303);
+  expect((await request.get('/materials/item/private',{maxRedirects:0})).status()).toBe(303);
+  expect((await request.get('/media/9279fe84-6b59-4c62-9ea1-a6618a438639')).status()).toBe(401);
+  expect((await request.get('/api/push')).status()).toBe(401);
+  expect((await request.post('/api/push',{headers,data:{action:'disable'}})).status()).toBe(401);
+  await enter(request);
+  expect((await request.post('/api/push',{headers:{origin:'https://example.org'},data:{action:'disable'}})).status()).toBe(403);
+});
+
 for (const width of [360,393,412]) {
   test('мобильная библиотека и задача без срока · '+width, async ({page}) => {
     await page.setViewportSize({width,height:820});
@@ -90,6 +116,14 @@ test('библиотека сохраняет один оригинал при �
   await expect(page.getByRole('dialog',{name:'Тестовый GIF'})).toBeVisible();
   expect(await (await page.request.get('/media/' + asset.id)).body()).toEqual(bytes);
   expect(await (await page.request.get('/search?q=' + encodeURIComponent('Тестовый'))).text()).toContain('/materials/item/' + saved.id);
+  const note = await call({action:'create',section:'notes'});
+  const document = {type:'doc',content:[{type:'attachment',attrs:{id:asset.id,kind:'image',label:'shared.gif'}}]};
+  await call({action:'save',id:note.id,revision:0,title:'Общий оригинал в истории',document,finish:true});
+  await call({action:'save',id:note.id,revision:1,title:'Новая редакция',document:{type:'doc',content:[{type:'paragraph'}]}});
+  await call({action:'materialState',id:saved.id,state:'trash'});
+  await call({action:'materialErase',id:saved.id,confirm:true});
+  expect((await page.request.get('/materials/item/' + saved.id)).status()).toBe(404);
+  expect(await (await page.request.get('/media/' + asset.id)).body()).toEqual(bytes);
 });
 
 test('выделение темы и авторизованная подписка Web Push', async ({page}) => {

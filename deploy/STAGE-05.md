@@ -6,26 +6,39 @@
 
 ```bash
 cd /opt/intra
-previous=$(git rev-parse HEAD)
+git fetch origin main &&
+previous=$(git rev-parse HEAD) &&
+target=$(git rev-parse FETCH_HEAD) &&
+git merge-base --is-ancestor "$previous" "$target" &&
+printf 'Текущий: %s\nЦелевой: %s\n' "$previous" "$target"
+```
+
+Сверьте целевой SHA с одобренным коммитом GitHub. Блок ниже сначала проверяет место, затем создаёт и проверяет копию действующей Stage 04.
+
+```bash
+set -o pipefail
 backup="$HOME/intra-before-05-$(date -u +%Y%m%dT%H%M%SZ)"
+git show "$target:deploy/preflight" | bash -s -- release "$HOME" &&
 bash deploy/intra backup "$backup" &&
 bash deploy/intra verify "$backup" &&
 printf '%s\n%s\n' "$previous" "$backup" > "$HOME/intra-stage05.rollback"
 ```
 
+Только после успешной проверки копии соберите и запустите ровно проверенный SHA:
+
 ```bash
-git fetch origin main
-git switch main
-git merge --ff-only origin/main
-bash deploy/intra update
+git switch --detach "$target" &&
+bash deploy/preflight build &&
+INTRA_BUILD_SHA="$target" docker compose --project-name intra --env-file .env.production build --pull app &&
+docker compose --project-name intra --env-file .env.production up -d --wait --wait-timeout 120 app &&
 bash deploy/intra status
 ```
 
-Миграции 009 и 010 применяются приложением в одной транзакции. Проверьте прежний пароль, запись с вложением, библиотеку и задачи. Команда обновления может однократно пересобрать Caddy и приложение. Сертификаты и данные хранятся в действующих томах.
+Миграции 009 и 010 применяются приложением в одной транзакции. Проверьте прежний пароль, запись с вложением, библиотеку и задачи. Команда обновления пересобирает приложение. Caddy продолжает работать. Сертификаты и данные хранятся в действующих томах.
 
 ## Одноразовая настройка ручного GitHub Actions
 
-Механизм предназначен для обновлений **после** первого развёртывания Stage 05. Убедитесь, что пользователь установки может выполнять `docker info` без интерактивного sudo и получать приватный репозиторий через прежний Deploy Key. SSH-пользователь Actions не входит в группу Docker, не получает оболочку по своему ключу и может запросить единственную операцию: запуск проверенного текущего коммита `main`.
+Механизм предназначен для обновлений **после** первого развёртывания Stage 05. Используйте обычную учётную запись установки с UID, отличным от 0. Убедитесь, что она может выполнять `docker info` без интерактивного sudo и получать приватный репозиторий через прежний Deploy Key. SSH-пользователь Actions не входит в группу Docker, не получает оболочку по своему ключу и может запросить единственную операцию: запуск проверенного текущего коммита `main`.
 
 Выполните из существующей установки и **от имени пользователя установки**:
 
@@ -51,11 +64,28 @@ ssh-keygen -t ed25519 -N '' -f ./intra-actions
 
 ```bash
 sudo adduser --disabled-password --gecos '' intra-release
-sudo install -d -m 700 -o intra-release -g intra-release /home/intra-release/.ssh
+sudo install -d -m 755 -o root -g root /etc/intra/keys
 printf '%s\n' 'restrict,command="/usr/local/libexec/intra-release-gate" PUBLIC_KEY_LINE' |
-  sudo tee /home/intra-release/.ssh/authorized_keys >/dev/null
-sudo chown intra-release:intra-release /home/intra-release/.ssh/authorized_keys
-sudo chmod 600 /home/intra-release/.ssh/authorized_keys
+  sudo tee /etc/intra/keys/intra-release >/dev/null
+sudo chown root:root /etc/intra/keys/intra-release
+sudo chmod 644 /etc/intra/keys/intra-release
+```
+
+Создайте файл `/etc/ssh/sshd_config.d/60-intra-release.conf` с таким содержимым. Проверьте конфигурацию перед перезагрузкой SSH, оставив текущий сеанс открытым.
+
+```sshconfig
+Match User intra-release
+    AuthorizedKeysFile /etc/intra/keys/intra-release
+    AuthenticationMethods publickey
+    ForceCommand /usr/local/libexec/intra-release-gate
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
+Match all
+```
+
+```bash
+sudo sshd -t && sudo systemctl reload ssh
 ```
 
 Откройте `sudo visudo -f /etc/sudoers.d/intra-release`, вставьте строку ниже и замените `DEPLOY_USER` именем пользователя установки, которое показала команда `id -un`. Две кавычки ограничивают команду вызовом без аргументов.
@@ -78,11 +108,11 @@ sudo cat /etc/ssh/ssh_host_ed25519_key.pub
 | `INTRA_DEPLOY_KEY` | Полное содержимое приватного файла `intra-actions` |
 | `INTRA_DEPLOY_KNOWN_HOSTS` | Строка из адреса, типа ключа SSH-сервера и его публичной части |
 
-Ограничьте обновления `main` проверенными PR. При будущем обновлении скриптов в `/usr/local/libexec` установите их вручную после ревью. Запустите **Actions → Deploy INTRA → Run workflow** из `main`, подставив полный текущий SHA. Сервер сверяет SHA с GitHub и принимает только движение вперёд. На период обновления приложение приостанавливается, чтобы снимок и вложения были согласованы. Копии перед обновлением хранятся отдельно от ежедневных. Точка отката записывается в `/var/lib/intra-ops/rollback`. При ошибке workflow покажет этап сбоя. Проверьте локальный статус, прежде чем возобновлять работу или откатываться. Автоматического восстановления базы нет.
+Ограничьте обновления `main` проверенными PR. При будущем обновлении скриптов в `/usr/local/libexec` установите их вручную после ревью. Запустите **Actions → Deploy INTRA → Run workflow** из `main`, подставив полный текущий SHA. Сервер сверяет SHA с GitHub и проверяет метку коммита фактически запущенного образа. Допускается только переход вперёд. На период обновления приложение приостанавливается, чтобы снимок и вложения были согласованы. Копии перед обновлением хранятся отдельно от ежедневных. Точка отката записывается в `/var/lib/intra-ops/rollback`. При ошибке workflow покажет этап сбоя. Проверьте локальный статус, прежде чем возобновлять работу или откатываться. Автоматического восстановления базы нет. Маркер `/var/lib/intra-ops/pending` блокирует повторный запуск после сбоя сборки или проверки. Снимите его вручную после подтверждённого успешного запуска либо завершённого отката.
 
 ## Ежедневные резервные копии
 
-Установите службу от имени пользователя установки. Она запускается около 03:15 по времени сервера, сверяет контрольные суммы, целостность SQLite и наличие файлов, сохраняет 14 дней ежедневных проверенных копий и использует общую блокировку с развёртыванием. На время копирования приложение приостанавливается, Caddy продолжает работать. Снимки перед обновлением не ротируются. Проверьте свободное место перед включением и после заметного роста медиатеки.
+Установите службу от имени пользователя установки. Она запускается около 03:15 по времени сервера, сверяет контрольные суммы, целостность SQLite и наличие файлов, сохраняет 14 дней ежедневных проверенных копий и использует общую блокировку с развёртыванием. На время копирования приложение приостанавливается, Caddy продолжает работать. Снимки перед обновлением не ротируются. Предварительная проверка оценивает объём SQLite, медиа и Caddy, доступные блоки и inode. Сборка требует дополнительного запаса 2 ГиБ. При нехватке места скрипты прекращают операцию. Для 30 ГБ контролируйте суммарный объём ежедневных копий и старых образов. Действующие тома и проверенные копии скрипты обновления не очищают.
 
 ```bash
 cd /opt/intra
@@ -123,6 +153,7 @@ tar -C /var/lib/intra-ops/backups -cf - ИМЯ_ПРОВЕРЕННОЙ_КОПИИ
 ```bash
 cd /opt/intra
 bash deploy/intra verify ПУТЬ_КОПИИ_ДО_ОБНОВЛЕНИЯ
+bash deploy/preflight build
 git switch --detach ПРЕЖНИЙ_SHA
 docker compose --project-name intra --env-file .env.production build app
 bash deploy/intra restore ПУТЬ_КОПИИ_ДО_ОБНОВЛЕНИЯ --confirm
