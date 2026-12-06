@@ -52,7 +52,7 @@
           <TopicTree drawer current={topicNavigation.current} path={topicNavigation.path} sections={topicNavigation.sections} />
         {/if}
       </div>
-      <a class="brand internal-brand" href="/" aria-label="INTRA — главная">INTRA<BrandHorizon compact /></a>
+      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span><BrandHorizon compact /></a>
     {/if}
     <div class="top-actions">
         <a class="icon-button" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'}

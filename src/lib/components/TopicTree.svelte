@@ -29,10 +29,17 @@
     for (const group of groups.values()) group.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     return groups;
   });
+  let sectionsById = $derived(new Map(sections.map((section) => [section.id, section])));
+  function included(parent: string) {
+    const ids = JSON.parse(sectionsById.get(parent)?.included_ids ?? '[]') as string[];
+    return ids.map((id) => sectionsById.get(id))
+      .filter((item): item is Section => Boolean(item && item.parent_id !== parent));
+  }
   const children = (id: string) => branches.get(id) ?? [];
   const visible = (item: Section): boolean => !filtering ||
     ((!pinnedOnly || Boolean(item.pinned)) && item.name.toLocaleLowerCase('ru').includes(term)) ||
-    children(item.id).some(visible);
+    children(item.id).some(visible) || included(item.id).some((link) =>
+      (!pinnedOnly || Boolean(link.pinned)) && link.name.toLocaleLowerCase('ru').includes(term));
   const reveals = (id: string) => filtering || (expanded[id] ?? (id === current?.id || path.some((item) => item.id === id)));
 
   function readExpanded() {
@@ -97,6 +104,16 @@
   <nav class="topic-index" aria-label="Каталог тем">{@render tree()}</nav>
 {/if}
 
+<dialog class="context-popup" bind:this={filterDialog} aria-label="Фильтр тем">
+    <div class="stack-form">
+      <label>Название темы<input type="search" bind:value={query} /></label>
+      <div class="library-utilities popup-buttons">
+        {#if query}<button class="quiet" onclick={() => query = ''}>Сбросить</button>{/if}
+        <button class="quiet" onclick={() => filterDialog?.close()}>Готово</button>
+      </div>
+    </div>
+  </dialog>
+
 {#snippet tree()}
   <div class="tree-controls">
     <NewSubsection parent="notes" tree />
@@ -106,19 +123,10 @@
       <button class="icon-button tree-control" class:reversed={allExpanded} aria-label={allExpanded ? 'Свернуть всё' : 'Развернуть всё'}
         title={allExpanded ? 'Свернуть всё' : 'Развернуть всё'} disabled={filtering || !hasTopics}
         onclick={toggleAll}><Icon name="double" size={18} /></button>
-      <button class="icon-button tree-control" aria-haspopup="dialog" aria-label="Фильтр тем" title="Фильтр тем"
+      <button type="button" class="icon-button tree-control" aria-haspopup="dialog" aria-label="Фильтр тем" title="Фильтр тем"
         class:filter-active={Boolean(term)} onclick={() => filterDialog?.showModal()}><Icon name="sort" size={18} /></button>
     </div>
   </div>
-  <dialog class="context-popup" bind:this={filterDialog} aria-label="Фильтр тем">
-    <div class="stack-form">
-      <label>Название темы<input type="search" bind:value={query} /></label>
-      <div class="library-utilities popup-buttons">
-        {#if query}<button class="quiet" onclick={() => query = ''}>Сбросить</button>{/if}
-        <button class="quiet" onclick={() => filterDialog?.close()}>Готово</button>
-      </div>
-    </div>
-  </dialog>
   {@render branch('notes', 0)}
 {/snippet}
 
@@ -138,6 +146,13 @@
           <SectionMenu {item} {sections} />
         </div>
         {#if reveals(item.id)}{@render branch(item.id, depth + 1)}{/if}
+      </li>
+    {/each}
+    {#each included(parent).filter((link) => (!pinnedOnly || Boolean(link.pinned)) && link.name.toLocaleLowerCase('ru').includes(term)) as link (link.id)}
+      <li class="topic-row topic-included">
+        <a href={sectionPath(link)} onclick={() => dialog?.close()} aria-label={link.name + ', включённая тема'}>
+          <Icon name="link" size={16} /><span>{link.name}</span>
+        </a>
       </li>
     {/each}
     {#if parent !== 'notes' && !filtering}

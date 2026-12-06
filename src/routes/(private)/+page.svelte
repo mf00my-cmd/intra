@@ -7,8 +7,7 @@
 
 <svelte:head><title>INTRA · Главная</title></svelte:head>
 <div class="home-identity">
-  <h1 class="brand">INTRA</h1>
-  <BrandHorizon />
+  <div class="brand-lockup"><h1 class="brand">INTRA</h1><BrandHorizon /></div>
 </div>
 <nav class="section-grid home-grid" aria-label="Разделы">
   {#each data.roots as section (section.id)}

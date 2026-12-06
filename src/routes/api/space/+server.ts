@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { AttachmentError } from '../../../lib/server/attachments';
-import { catalog, commandSchema, LibraryError, linkedTopics, manualNotes, mutate } from '../../../lib/server/library';
+import { ConnectionError, connectionsFor, searchConnectionObjects } from '../../../lib/server/connections';
+import { catalog, commandSchema, LibraryError, linkedTopics, manualNotes, mutate, objectRef } from '../../../lib/server/library';
 
 export const POST: RequestHandler = async ({ request, url }) => {
   if (request.headers.get('origin') !== url.origin) return json({ message: 'Запрос отклонён.' }, { status: 403 });
@@ -32,12 +33,18 @@ export const POST: RequestHandler = async ({ request, url }) => {
   try {
     return json(mutate(command.data));
   } catch (error) {
-    if (error instanceof LibraryError || error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
+    if (error instanceof LibraryError || error instanceof ConnectionError || error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
     return json({ message: 'Не удалось сохранить изменения. Повторите попытку.' }, { status: 500 });
   }
 };
 
 export const GET: RequestHandler = ({ url }) => {
+  if (url.searchParams.has('object')) {
+    const source = objectRef.safeParse({ id: url.searchParams.get('object'), kind: url.searchParams.get('kind') });
+    if (!source.success) return json({ message: 'Неизвестный объект.' }, { status: 422 });
+    const query = url.searchParams.get('q')?.trim().slice(0, 180);
+    return json({ edges: connectionsFor(source.data), items: query ? searchConnectionObjects(source.data, query) : [] });
+  }
   const entry = url.searchParams.get('links');
   if (entry && /^[a-z0-9-]{1,48}$/.test(entry)) return json({ topics: linkedTopics(entry), notes: manualNotes(entry) });
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 180);
