@@ -1,3 +1,4 @@
+import { listAttachments } from '../../../lib/server/attachments';
 import { error } from '@sveltejs/kit';
 import { calendar, calendarBounds, catalog, childCounts, getSection, pageNumber, pins, recent, sectionsList } from '../../../lib/server/library';
 import type { EntryState } from '../../../lib/library/model';
@@ -14,9 +15,11 @@ export const load: PageServerLoad = ({ params, url }) => {
   const period = calendarBounds(date) ? date : '';
   const page = pageNumber(url.searchParams.get('p'));
   const sort = url.searchParams.get('sort') || (section && mode === 'sections' ? 'manual' : 'new');
+  const from = url.searchParams.get('from') ?? '';
+  const to = url.searchParams.get('to') ?? '';
+  const onlyPinned = url.searchParams.get('pinned') === '1';
+  const withAssets = url.searchParams.get('assets') === '1';
   const globalCatalog = section?.id === 'notes' && (mode === 'all' || mode === 'dates');
-  const filter = { section: globalCatalog ? undefined : section?.id, state, page, date: period, sort,
-    nested: mode === 'all' || mode === 'dates', skipPins: mode === 'sections' };
   const path = [];
   let parent = section?.parent_id;
   while (parent && path.length < sections.length) {
@@ -26,11 +29,19 @@ export const load: PageServerLoad = ({ params, url }) => {
     parent = item.parent_id;
   }
 
+  const topic = path[0]?.id === 'notes' ? path[1] ?? section : undefined;
+  const mediaKind = url.searchParams.get('kind');
+  const media = section?.id === 'materials' && (mediaKind === 'photo' || mediaKind === 'gif' || mediaKind === 'video')
+    ? listAttachments(mediaKind, page) : undefined;
+  const filter = { section: globalCatalog ? undefined : section?.id, state, page, date: period, sort,
+    nested: mode === 'all' || mode === 'dates', skipPins: mode === 'sections' && !topic,
+    pinFirst: Boolean(topic), from, to, onlyPinned, withAssets };
   return {
+    topic, from, to, onlyPinned, withAssets, media, mediaKind,
     section, sections, state, path, mode, period, page, sort,
     counts: section ? childCounts(section.id) : {},
     children: section ? sections.filter((item) => item.parent_id === section.id) : [],
-    pinned: section && mode === 'sections' ? pins(section.id) : [],
+    pinned: section && !topic && mode === 'sections' ? pins(section.id) : [],
     results: mode === 'dates' && period.length !== 10 ? { items: [], more: false } : catalog(filter),
     periods: mode === 'dates' && period.length !== 10 ? calendar(filter) : [],
     recent: mode === 'recent' ? recent(true) : []

@@ -1,11 +1,10 @@
-import { pins, recent, sectionsList } from '../../lib/server/library';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = () => {
-  const pinned = pins('');
-  const ids = new Set(pinned.map(({ id }) => id));
-  return {
-    sections: sectionsList(), roots: sectionsList().filter(({ parent_id }) => parent_id === null),
-    pins: pinned, recent: recent().filter(({ id }) => !ids.has(id))
-  };
-};
+export const load: PageServerLoad = () => ({
+  roots: [
+    { id: 'notes', href: '/notes', name: 'Темы', icon: 'notes' },
+    { id: 'tasks', href: '/tasks', name: 'Задачи', icon: 'tasks' },
+    { id: 'materials', href: '/materials', name: 'Материалы', icon: 'materials' },
+    { id: 'vector', href: '/vector', name: 'Вектор', icon: 'vector' }
+  ]
+});

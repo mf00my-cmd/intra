@@ -3,20 +3,13 @@ export const sectionIcons = [
   ['other', 'Папка'], ['archive', 'Коробка'], ['sparkle', 'Звезда']
 ] as const;
 
-export const descriptions: Record<string, string> = {
-  notes: 'Мысли, статьи и знания',
-  tasks: 'Календарь и планы',
-  materials: 'Ссылки, фото и видео',
-  other: 'Для всего остального',
-  archive: 'Записи и материалы в архиве'
-};
-
 export type Section = {
   id: string;
   parent_id: string | null;
   name: string;
   icon: string;
   position: number;
+  pinned?: number;
 };
 
 export type EntryState = 'active' | 'archive' | 'trash';
@@ -29,6 +22,7 @@ export type EntrySummary = {
   state: EntryState;
   draft: number;
   pin_scopes?: string;
+  version_at?: number;
   created_at: number;
   updated_at: number;
 };

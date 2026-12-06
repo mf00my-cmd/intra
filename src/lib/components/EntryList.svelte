@@ -6,13 +6,19 @@
   import EntryMenu from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
 
-  let { items, sections = [], editable = false, pinScope, manual = false, empty = 'Записей пока нет.' }: {
-    items: EntrySummary[]; sections?: Section[]; editable?: boolean; pinScope?: string;
-    manual?: boolean; empty?: string
+  let { items, sections = [], editable = false, pinScope, catalogScope, manual = false, showPreview = false, query = '', empty = 'Записей пока нет.' }: {
+    items: EntrySummary[]; sections?: Section[]; editable?: boolean; pinScope?: string; catalogScope?: string;
+    manual?: boolean; showPreview?: boolean; query?: string; empty?: string
   } = $props();
+  function notePath(id: string) {
+    const params = new URLSearchParams();
+    if (catalogScope) params.set('from', catalogScope);
+    if (query) params.set('find', query);
+    return entryPath(id) + (params.size ? '?' + params.toString() : '');
+  }
   let selecting = $state(false);
   let selected = $state<string[]>([]);
-  let trashed = $state(false);
+  let trashed = $state<string[]>([]);
   let destination = $state('');
   let message = $state('');
   let busy = $state(false);
@@ -23,7 +29,8 @@
     message = '';
     try {
       await change(command);
-      if (command.state === 'trash') trashed = true;
+      if (command.state === 'trash') trashed = command.ids as string[];
+      if (command.state === 'active') trashed = [];
       if (clear) { selected = []; selecting = false; }
       await invalidateAll();
     } catch (error) {
@@ -32,7 +39,7 @@
   }
 </script>
 
-{#if trashed}<div class="library-utilities trash-notice" role="status">Перемещено в корзину <a class="quiet" href="/trash">Открыть корзину</a></div>{/if}
+{#if trashed.length}<div class="library-utilities trash-notice" role="status">Перемещено в корзину <button class="quiet" disabled={busy} onclick={() => submit({ action: 'state', ids: trashed, state: 'active' })}>Отменить</button> <a class="quiet" href="/trash">Открыть корзину</a></div>{/if}
 {#if items.length}
   {#if editable}
     <details class="catalog-menu">
@@ -65,15 +72,16 @@
     {#each items as item (item.id)}
       <li>
         {#if selecting}<input type="checkbox" aria-label={'Выбрать «' + entryTitle(item) + '»'} value={item.id} bind:group={selected} />{/if}
-        <a href={entryPath(item.id)} class="entry-link">
+        <a href={notePath(item.id)} class="entry-link">
           <span>
             <strong>{entryTitle(item)} {#if item.pin_scopes && item.pin_scopes !== "[]"}<span class="pin-mark" aria-label="Закреплено"><Icon name="pin" size={15} /></span>{/if}</strong>
-            <small>{dateLabel(item.created_at)}{item.draft ? ' · Черновик' : ''}{item.state === 'archive' ? ' · Архив' : ''}</small>
-            {#if item.preview}<span class="entry-preview">{item.preview}</span>{/if}
+            <small>{dateLabel(item.created_at)}{item.version_at ? ' · ред.' : ''}{item.draft ? ' · Черновик' : ''}{item.state === 'archive' ? ' · Архив' : ''}</small>
+            {#if item.preview && showPreview}<span class="entry-preview">{item.preview}</span>{/if}
           </span>
         </a>
-        {#if !selecting}<EntryMenu {item} {sections} {manual} {pinScope} afterState={async (state) => {
-          if (state === 'trash' && item.state !== 'trash') trashed = true;
+        {#if !selecting}<EntryMenu {item} {sections} manual={manual && (!catalogScope || item.section_id === catalogScope)}
+          pinScope={pinScope ?? (catalogScope && JSON.parse(item.pin_scopes ?? '[]').includes(catalogScope) ? catalogScope : undefined)} afterState={async (state) => {
+          if (state === 'trash' && item.state !== 'trash') trashed = [item.id];
           await invalidateAll();
         }} />{/if}
       </li>

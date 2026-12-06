@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { AttachmentError, uploadAttachment } from '../../../lib/server/attachments';
+import { AttachmentError, listAttachments, uploadAttachment } from '../../../lib/server/attachments';
 
 export const POST: RequestHandler = async ({ request, url }) => {
   if (request.headers.get('origin') !== url.origin) return json({ message: 'Запрос отклонён.' }, { status: 403 });
@@ -13,4 +13,9 @@ export const POST: RequestHandler = async ({ request, url }) => {
     if (error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
     return json({ message: 'Загрузка не завершена. Повторите попытку.' }, { status: 500 });
   }
+};
+
+export const GET: RequestHandler = ({ url }) => {
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(url.searchParams.get('p')) || 1)));
+  return json(listAttachments(undefined, page));
 };

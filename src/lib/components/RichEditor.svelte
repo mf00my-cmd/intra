@@ -240,22 +240,18 @@
 
 {#if editing}
   <div class="editor-tools">
-    {#each actions.slice(0, 3) as [id, label, caption]}
-      <button type="button" class="quiet" class:format-italic={id === 'italic'} class:format-underline={id === 'underline'}
-        title={label} aria-label={label} aria-pressed={Boolean(active(id))}
-        onmousedown={(event) => event.preventDefault()} onclick={() => format(id)}>{caption}</button>
-    {/each}
-    <button class="quiet" type="button" aria-expanded={toolbar} onclick={() => toolbar = !toolbar}><Icon name="more" size={17} />Форматирование</button>
-    <button class="quiet" type="button" aria-label="Ссылка" onclick={() => { linkPanel = !linkPanel; href = editor?.getAttributes('link').href ?? ''; }}><Icon name="link" size={17} /></button>
+    <button class="icon-button" type="button" aria-label="Форматирование" aria-expanded={toolbar}
+      onclick={() => { toolbar = !toolbar; if (!toolbar) linkPanel = false; }}><Icon name="more" size={19} /></button>
     <Attachments onPending={onUploading} insert={(asset) => {
       editor?.chain().focus().insertContent([asset, { type: 'paragraph' }]).run();
     }} />
     {#if toolbar}
       <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
-        {#each actions.slice(3) as [id, label, caption]}
+        {#each actions as [id, label, caption]}
           <button type="button" class="quiet" title={label} aria-label={label} aria-pressed={Boolean(active(id))}
             onmousedown={(event) => event.preventDefault()} onclick={() => format(id)}>{caption}</button>
         {/each}
+        <button class="quiet" type="button" aria-label="Ссылка" onclick={() => { linkPanel = !linkPanel; href = editor?.getAttributes('link').href ?? ''; }}><Icon name="link" size={17} /></button>
         <button type="button" class="quiet" onmousedown={(event) => event.preventDefault()} onclick={() => moveBlock(-1)} aria-label="Блок выше">↑</button>
         <button type="button" class="quiet" onmousedown={(event) => event.preventDefault()} onclick={() => moveBlock(1)} aria-label="Блок ниже">↓</button>
         {#if active('table')}

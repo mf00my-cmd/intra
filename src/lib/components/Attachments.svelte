@@ -4,6 +4,22 @@
   import Icon from './Icon.svelte';
   let { insert, onPending }: { insert: (asset: JSONContent) => void; onPending?: (pending: boolean) => void } = $props();
   type FileJob = { id: number; file: File; progress: number; state: 'queued' | 'uploading' | 'failed'; message?: string };
+  let library = $state<{ id: string; filename: string; kind: string }[]>([]);
+  let libraryPage = $state(1);
+  let libraryMore = $state(false);
+  let libraryError = $state('');
+  let libraryDialog: HTMLDialogElement;
+  async function loadLibrary(page: number) {
+    libraryError = '';
+    try {
+      const response = await fetch('/api/attachments?p=' + page);
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      library = result.items;
+      libraryMore = result.more;
+      libraryPage = page;
+    } catch { libraryError = 'Не удалось открыть материалы.'; }
+  }
   let menu = $state(false);
   let jobs = $state<FileJob[]>([]);
   let gallery: HTMLInputElement;
@@ -82,9 +98,25 @@
       <button class="quiet" onclick={() => select(gallery)}>Фото и видео из галереи</button>
       <button class="quiet" onclick={() => select(photo)}>Снять фото</button>
       <button class="quiet" onclick={() => select(movie)}>Снять видео</button>
+      <button class="quiet" onclick={() => { menu = false; libraryDialog.showModal(); void loadLibrary(1); }}>Из материалов</button>
     </div>
   {/if}
 </div>
+<dialog class="context-sheet" bind:this={libraryDialog} aria-label="Из материалов">
+  <header><h2>Материалы</h2><button class="quiet" onclick={() => libraryDialog.close()}>Закрыть</button></header>
+  {#if libraryError}<p class="library-alert" role="alert">{libraryError}</p>{/if}
+  {#if !library.length && !libraryError}<p class="library-empty">Файлов пока нет.</p>{/if}
+  <div class="context-options">
+    {#each library as asset (asset.id)}
+      <button onclick={() => {
+        insert({ type: 'attachment', attrs: { id: asset.id, kind: asset.kind, label: asset.filename } });
+        libraryDialog.close();
+      }}>{asset.filename}</button>
+    {/each}
+  </div>
+  {#if libraryPage > 1}<button class="quiet" onclick={() => loadLibrary(libraryPage - 1)}>Назад</button>{/if}
+  {#if libraryMore}<button class="quiet" onclick={() => loadLibrary(libraryPage + 1)}>Далее</button>{/if}
+</dialog>
 {#if jobs.length}
   <ul class="upload-jobs" aria-label="Загрузка вложений">
     {#each jobs as job (job.id)}

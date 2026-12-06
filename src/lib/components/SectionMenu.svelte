@@ -40,10 +40,11 @@
 </script>
 
 <button class="icon-button context-trigger" aria-label={'Действия раздела «' + item.name + '»'} onclick={open}><Icon name="more" size={20} /></button>
-<dialog class="context-sheet" bind:this={dialog} aria-label={item.name}>
+<dialog class={mode === "name" ? "context-popup" : "context-sheet"} bind:this={dialog} aria-label={item.name}>
   <header><h2>{item.name}</h2><button class="quiet" onclick={() => dialog.close()}>Закрыть</button></header>
   {#if mode === 'menu'}
     <div class="context-options">
+      <button disabled={busy} onclick={() => submit({ action: 'sectionPin', pinned: !item.pinned })}>{item.pinned ? 'Открепить' : 'Закрепить'}</button>
       <button onclick={() => mode = 'name'}>Переименовать</button>
       <button onclick={() => mode = 'icon'}>Изменить иконку</button>
       <button onclick={() => mode = 'move'}>Переместить</button>

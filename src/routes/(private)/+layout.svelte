@@ -1,18 +1,18 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { clearDrafts } from '../../lib/library/drafts';
-  import NewEntry from '../../lib/components/NewEntry.svelte';
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaults, preferences, savePreferences } from '../../lib/preferences';
   import type { LayoutProps } from './$types';
   let { children, data }: LayoutProps = $props();
-  let settings = $state(false);
+  let home = $derived(page.url.pathname === '/');
+  let menu = $state<HTMLDialogElement>();
   let locking = $state(false);
   function lock() { locking = true; clearDrafts(); }
   let options = $state({ ...defaults });
-  afterNavigate(() => { settings = false; });
+  afterNavigate(() => { menu?.close(); });
   onMount(() => {
     options = preferences();
     const restore = (event: PageTransitionEvent) => {
@@ -39,29 +39,42 @@
 </script>
 
 {#if !locking}
-<div class="shell">
+<div class="shell" class:home-shell={home}>
   <header class="top">
-    <a class="brand" href="/" aria-label="INTRA — главная">INTRA</a>
+    {#if home}
+      <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
+    {:else}
+      <a class="brand" href="/" aria-label="INTRA — главная">INTRA</a>
+    {/if}
     <div class="top-actions">
         <a class="icon-button" href="/search" aria-label="Поиск"><Icon name="search" /></a>
-      <button class="icon-button menu-button" type="button" aria-label="Меню" aria-expanded={settings}
-        onclick={() => settings = !settings}><Icon name="menu" /></button>
+      <button class="icon-button menu-button" type="button" aria-label="Меню" aria-haspopup="dialog"
+        onclick={() => menu?.showModal()}><Icon name="menu" /></button>
     </div>
-    {#if settings}
+    <dialog class="main-drawer" bind:this={menu} aria-label="Меню INTRA" onclick={(event) => {
+      if (event.target === menu) menu?.close();
+    }}>
       <div class="menu-panel">
-        <label><input type="checkbox" bind:checked={options.intro} onchange={() => savePreferences(options)} /> Заставка</label>
-        <label><input type="checkbox" bind:checked={options.sound} onchange={() => savePreferences(options)} /> Звук заставки</label>
+        <button class="quiet" type="button" onclick={() => menu?.close()}>Закрыть</button>
+        <a class="menu-link" href="/pinned"><Icon name="pin" size={17} /> Закреплённое</a>
+        <a class="menu-link" href="/archive"><Icon name="archive" size={17} /> Архив</a>
         <a class="menu-link" href="/trash"><Icon name="trash" size={17} /> Корзина</a>
-        <a class="menu-link" href="/library"><Icon name="other" size={17} /> Управление разделами</a>
+        <a class="menu-link" href="/recent"><Icon name="notes" size={17} /> Недавние записи</a>
+        <details class="menu-settings">
+          <summary>Настройки</summary>
+          <a class="menu-link" href="/library"><Icon name="other" size={17} /> Управление разделами</a>
+          <label><input type="checkbox" bind:checked={options.intro} onchange={() => savePreferences(options)} /> Заставка</label>
+          <label><input type="checkbox" bind:checked={options.sound} onchange={() => savePreferences(options)} /> Звук заставки</label>
+        </details>
+        <a class="menu-link" href="/storage"><Icon name="archive" size={17} /> Хранилище</a>
+        <a class="menu-link" href="/security"><Icon name="lock" size={17} /> Безопасность</a>
         <form method="POST" action="/logout" onsubmit={clearDrafts}><button type="submit"><Icon name="lock" size={17} /> Заблокировать</button></form>
       </div>
-    {/if}
+    </dialog>
   </header>
 
   <main class="workspace">{@render children()}</main>
 
-  <footer class="dock" aria-label="Быстрые действия">
-    <NewEntry section={page.data.section?.id} icon />
-  </footer>
+
 </div>
 {/if}

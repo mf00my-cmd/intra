@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { AttachmentError } from '../../../lib/server/attachments';
-import { catalog, commandSchema, LibraryError, mutate } from '../../../lib/server/library';
+import { catalog, commandSchema, LibraryError, linkedTopics, manualNotes, mutate } from '../../../lib/server/library';
 
 export const POST: RequestHandler = async ({ request, url }) => {
   if (request.headers.get('origin') !== url.origin) return json({ message: 'Запрос отклонён.' }, { status: 403 });
@@ -38,6 +38,8 @@ export const POST: RequestHandler = async ({ request, url }) => {
 };
 
 export const GET: RequestHandler = ({ url }) => {
+  const entry = url.searchParams.get('links');
+  if (entry && /^[a-z0-9-]{1,48}$/.test(entry)) return json({ topics: linkedTopics(entry), notes: manualNotes(entry) });
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 180);
   return json({ items: catalog({ query, state: 'searchable', page: 1, sort: 'relevance' }).items });
 };

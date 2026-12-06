@@ -19,6 +19,7 @@ test('галерея, встроенные медиа, просмотр фото
   await page.getByLabel('Пароль владельца').fill(fixture().password);
   await page.getByRole('button', { name: 'Войти' }).click();
   await expect(page).toHaveURL('/');
+  await page.getByRole('link', { name: 'Темы', exact: true }).click();
   await page.getByRole('button', { name: 'Новая запись' }).click();
   const body = page.getByRole('textbox', { name: 'Текст записи' });
   await body.fill('Заметка с оригиналами');
@@ -75,6 +76,16 @@ test('галерея, встроенные медиа, просмотр фото
   await page.getByRole('link', { name: 'История версий' }).click();
   await page.getByRole('link', { name: /^Фотографии и видео/ }).click();
   await expect(page.locator('.version-comparison img[alt="Фото.png"]')).toBeVisible();
+  await page.goto('/materials?kind=gif');
+  const material = page.getByRole('img', { name: 'Два кадра.gif' });
+  await expect(material).toBeVisible();
+  const originalGif = await material.getAttribute('src');
+  await page.goto('/notes');
+  await page.getByRole('button', { name: 'Новая запись' }).click();
+  await page.getByRole('button', { name: 'Добавить вложение' }).click();
+  await page.getByRole('button', { name: 'Из материалов' }).click();
+  await page.getByRole('dialog', { name: 'Из материалов' }).getByRole('button', { name: 'Два кадра.gif' }).click();
+  await expect(body.getByRole('img', { name: 'Два кадра.gif' })).toHaveAttribute('src', originalGif!);
 });
 
 test('сервер защищает файлы, проверяет сигнатуру и воспроизводит оригинал после перезапуска', async ({ request }) => {

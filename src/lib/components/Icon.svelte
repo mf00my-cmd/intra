@@ -2,6 +2,7 @@
   let { name, size = 22 }: { name: string; size?: number } = $props();
 
   const paths: Record<string, string> = {
+    vector: 'M4 20h16 M4 20V4 M7 16l5-5 3 2 5-7 M15 6h5v5',
     clip: 'M8 13l6-6a2 2 0 1 1 3 3l-8 8a4 4 0 0 1-6-6l9-9a5 5 0 0 1 7 7l-9 9',
     trash: 'M4 6h16 M9 6V4h6v2 M6 6l1 14h10l1-14 M10 10v6 M14 10v6',
     focus: 'M8 4H4v4 M16 4h4v4 M20 16v4h-4 M4 16v4h4',

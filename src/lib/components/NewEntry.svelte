@@ -3,7 +3,7 @@
   import { change } from '../library/client';
   import { entryPath } from '../library/model';
   import Icon from './Icon.svelte';
-  let { section, icon = false }: { section?: string; icon?: boolean } = $props();
+  let { section }: { section: string } = $props();
   let message = $state('');
   let busy = $state(false);
 
@@ -18,8 +18,8 @@
     } finally { busy = false; }
   }
 </script>
-{#if message}<p role="alert" class={icon ? 'dock-message' : 'library-alert'}>{message}</p>{/if}
-<button type="button" class={icon ? 'create' : 'quiet strong'} disabled={busy}
+{#if message}<p role="alert" class="library-alert">{message}</p>{/if}
+<button type="button" class="quiet" disabled={busy}
   aria-label="Новая запись" onclick={create}>
-  <Icon name="plus" size={icon ? 22 : 17} />{#if !icon}Новая запись{/if}
+  <Icon name="plus" size={17} />Новая запись
 </button>

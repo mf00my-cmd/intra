@@ -30,15 +30,16 @@
   let status = $state('');
   let message = $state('');
   let focus = $state(false);
-  let search = $state('');
-  let finding = $state(false);
+  let search = $state(untrack(() => data.find));
+  let finding = $state(untrack(() => Boolean(data.find)));
   let compare = $state(false);
   let creatingCopy = $state(false);
   let timer: ReturnType<typeof setTimeout>;
   let readTimer: ReturnType<typeof setTimeout>;
   let localWrite = Promise.resolve();
   let pending: Promise<boolean> | undefined;
-  let section = $derived(data.sections.find(({ id }) => id === data.entry.section_id));
+  let section = $derived(data.sections.find(({ id }) => id === data.from || (!data.from && id === data.entry.section_id))
+    ?? data.sections.find(({ id }) => id === data.entry.section_id));
   let canonical = $derived(entryPath(data.entry.id));
   let back = $derived(data.entry.state === 'trash' ? '/trash' : data.entry.state === 'archive' ? '/archive' : section ? sectionPath(section) : '/');
   let menuEntry = $derived({ ...data.entry, pin_scopes: JSON.stringify(data.scopes) });
@@ -210,6 +211,10 @@
       await tick();
       requestAnimationFrame(() => {
         if (!mounted || editing || data.history) return;
+        if (data.find) {
+          window.document.querySelector('.find-match')?.scrollIntoView({ block: 'center' });
+          return;
+        }
         window.scrollTo(0, data.entry.read_position);
         reportView(data.entry.read_position);
       });
@@ -240,7 +245,7 @@
 <div class="entry-screen" class:focus-entry={focus} class:writing-entry={editing}>
   <div class="library-utilities entry-top">
     {#if !focus}<a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.name ?? 'Главная'}</a>{/if}
-    {#if editing && !conflict}<button class="quiet strong" type="button" disabled={saving || uploading} onclick={finishEditing}>Готово</button>{/if}
+    {#if editing && !conflict}<button class="quiet" type="button" disabled={saving || uploading} onclick={finishEditing}>Готово</button>{/if}
     {#if editing || focus}<button class="quiet" type="button" aria-pressed={focus}
       aria-label={focus ? 'Выйти из концентрации' : 'Концентрация'} onclick={() => focus = !focus}>
       <Icon name="focus" size={18} />
@@ -272,7 +277,7 @@
     {#if storageWarning && dirty}<p class="library-alert">В этом браузере локальная копия недоступна. Оставьте страницу открытой до сохранения.</p>{/if}
   {:else if !focus}
     <div class="library-utilities editing-actions">
-      {#if data.entry.state !== 'trash'}<button class="quiet strong" onclick={beginEdit}><Icon name="edit" size={17} />Редактировать</button>{/if}
+      {#if data.entry.state !== 'trash'}<button class="quiet" onclick={beginEdit}><Icon name="edit" size={17} />Редактировать</button>{/if}
       {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="pin" />{/if}
       {#if data.entry.state !== 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="restore" {afterState} />{/if}
       <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfocus={() => focus = true} onfind={() => finding = true} {afterState} />
@@ -326,6 +331,14 @@
     {#if Rich}
       {#key editorKey}<Rich document={contents} {editing} onChange={editing ? changeDocument : undefined}
         entryId={data.entry.id} readSearch={search} onUploading={(pending) => uploading = pending} />{/key}
+    {/if}
+    {#if !focus && !editing && data.linkedTopics.length}
+      <section class="library-block">
+        <h2>Связанные темы</h2>
+        <ul class="entry-list">{#each data.linkedTopics as topic (topic.id)}
+          <li><a class="entry-link" href={'/' + topic.id}>{topic.name}</a></li>
+        {/each}</ul>
+      </section>
     {/if}
     {#if !focus && !editing && data.related.length}
       <section class="library-block"><h2>Связанные записи</h2><EntryList items={data.related} sections={data.sections} /></section>

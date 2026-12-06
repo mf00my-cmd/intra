@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, rename, statfs, unlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileTypeFromBuffer } from 'file-type';
@@ -27,6 +27,25 @@ export type Attachment = { id: string; filename: string; mime: string; kind: 'im
 export function getAttachment(id: string) {
   if (!assetId.test(id)) return undefined;
   return db().prepare('SELECT id,filename,mime,kind,size FROM attachment WHERE id=?').get(id) as Attachment | undefined;
+}
+
+export function listAttachments(kind?: 'photo' | 'gif' | 'video', page = 1) {
+  const match = kind === 'photo' ? "AND a.kind='image' AND a.mime!='image/gif'"
+    : kind === 'gif' ? "AND a.mime='image/gif'" : kind === 'video' ? "AND a.kind='video'" : '';
+  const items = db().prepare(`SELECT a.id,a.filename,a.mime,a.kind,a.size FROM attachment a
+    WHERE EXISTS(SELECT 1 FROM entry_attachment ea JOIN entry e ON e.id=ea.entry_id
+      WHERE ea.attachment_id=a.id AND e.state!='trash') ${match}
+    ORDER BY a.rowid DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24) as Attachment[];
+  return { items: items.slice(0, 24), more: items.length > 24 };
+}
+
+export async function mediaStorage() {
+  const space = await statfs(root()).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return statfs(dirname(root()));
+  });
+  const inventory = db().prepare('SELECT count(*) n,coalesce(sum(size),0) bytes FROM attachment').get();
+  return { files: Number(inventory?.n), used: Number(inventory?.bytes), available: space.bavail * space.bsize };
 }
 
 export function syncAttachments(id: string, attachments: Map<string, string>) {
