@@ -1,0 +1,36 @@
+services:
+  app:
+    build: .
+    image: intra-local:current
+    restart: unless-stopped
+    environment:
+      ORIGIN: https://${INTRA_DOMAIN:?Укажите INTRA_DOMAIN}
+      INTRA_DB: /data/intra.sqlite
+    volumes:
+      - intra-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      INTRA_DOMAIN: ${INTRA_DOMAIN:?Укажите INTRA_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  intra-data:
+  caddy-data:
+  caddy-config:

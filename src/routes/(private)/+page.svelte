@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from '$lib/components/Icon.svelte';
-  import { sections } from '$lib/sections';
+  import Icon from '../../lib/components/Icon.svelte';
+  import { sections } from '../../lib/sections';
 </script>
 
 <svelte:head><title>INTRA · Главная</title></svelte:head>

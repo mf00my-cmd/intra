@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
-import type { Handle } from '@sveltejs/kit';
-import { sessionCookie, sessionDeadline } from '$lib/server/auth';
+import type { Handle } from '@sveltejs/kit/hooks';
+import { sessionCookie, sessionDeadline } from './lib/server/auth';
 
 export const handle: Handle = async ({ event, resolve }) => {
   event.locals.sessionDeadline = sessionDeadline(event.cookies.get(sessionCookie));

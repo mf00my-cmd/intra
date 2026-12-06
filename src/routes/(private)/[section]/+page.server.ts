@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { sections } from '$lib/sections';
+import { sections } from '../../../lib/sections';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ params }) => {

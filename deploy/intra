@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+usage() {
+  printf '%s\n' 'Команды: bash deploy/intra install ДОМЕН | update | password | status'
+}
+
+command_name=${1:-}
+case "$command_name" in
+  install|update|password|status) ;;
+  *) usage; exit 1 ;;
+esac
+
+docker_cli=(docker)
+if ! docker info >/dev/null 2>&1; then
+  sudo -v
+  docker_cli=(sudo docker)
+fi
+unset INTRA_DOMAIN
+compose=("${docker_cli[@]}" compose --file compose.yaml --project-name intra --env-file .env.production)
+if ! "${docker_cli[@]}" compose version >/dev/null 2>&1; then
+  printf '%s\n' 'Установите Docker Engine и Docker Compose v2.' >&2
+  exit 1
+fi
+
+set_password() {
+  local password confirmation
+  IFS= read -rsp 'Новый пароль владельца (от 14 символов): ' password </dev/tty
+  printf '\n'
+  IFS= read -rsp 'Повторите пароль: ' confirmation </dev/tty
+  printf '\n'
+  if [[ "$password" != "$confirmation" ]]; then
+    printf '%s\n' 'Пароли не совпадают.' >&2
+    return 1
+  fi
+  printf '%s' "$password" | "${compose[@]}" run --rm --no-deps -T app node scripts/owner.mjs "$1"
+}
+
+case "$command_name" in
+  install)
+    domain=${2:-}
+    if [[ ! "$domain" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+      printf '%s\n' 'Укажите домен без https://, например intra.example.org.' >&2
+      exit 1
+    fi
+    if [[ -e .env.production ]]; then
+      if [[ $(cat .env.production) != "INTRA_DOMAIN=$domain" ]]; then
+        printf '%s\n' 'Этот экземпляр уже настроен для другого домена.' >&2
+        exit 1
+      fi
+    else
+      (umask 077; printf 'INTRA_DOMAIN=%s\n' "$domain" > .env.production)
+    fi
+    "${compose[@]}" build --pull app
+    "${compose[@]}" pull caddy
+    owner_status=$("${compose[@]}" run --rm --no-deps -T app node scripts/owner.mjs status)
+    case "$owner_status" in
+      configured) printf '%s\n' 'Пароль владельца уже установлен.' ;;
+      empty) set_password init ;;
+      *) printf '%s\n' 'Не удалось определить состояние владельца.' >&2; exit 1 ;;
+    esac
+    "${compose[@]}" up -d --wait --wait-timeout 90
+    printf 'Откройте https://%s после выдачи сертификата HTTPS.\n' "$domain"
+    ;;
+  update)
+    test -f .env.production || { printf '%s\n' 'Сначала выполните install.' >&2; exit 1; }
+    git pull --ff-only
+    "${compose[@]}" build --pull app
+    "${compose[@]}" pull caddy
+    "${compose[@]}" up -d --wait --wait-timeout 90
+    ;;
+  password)
+    set_password reset
+    ;;
+  status)
+    "${compose[@]}" ps
+    ;;
+esac

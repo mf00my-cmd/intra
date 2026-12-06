@@ -1,12 +1,11 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
   import { onMount } from 'svelte';
-  import type { SubmitFunction } from '@sveltejs/kit';
-  import type { ActionData } from './$types';
-  import Icon from '$lib/components/Icon.svelte';
-  import Intro from '$lib/components/Intro.svelte';
-  import { defaults, preferences, savePreferences } from '$lib/preferences';
-  import { playIntro } from '$lib/intro-audio';
+  import type { ActionData, SubmitFunction } from './$types';
+  import Icon from '../../lib/components/Icon.svelte';
+  import Intro from '../../lib/components/Intro.svelte';
+  import { defaults, preferences, savePreferences } from '../../lib/preferences';
+  import { playIntro } from '../../lib/intro-audio';
 
   let { form }: { form: ActionData } = $props();
   let options = $state({ ...defaults });

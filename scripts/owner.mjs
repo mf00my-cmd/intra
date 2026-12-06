@@ -2,6 +2,16 @@ import { openDatabase, transaction } from './database.mjs';
 import { hashPassword } from './password.mjs';
 
 const command = process.argv[2];
+if (command === 'status') {
+  const db = openDatabase();
+  try {
+    console.log(db.prepare('SELECT 1 FROM owner').get() ? 'configured' : 'empty');
+  } finally {
+    db.close();
+  }
+  process.exit(0);
+}
+
 if (!['init', 'reset'].includes(command) || process.stdin.isTTY) {
   console.error('Укажите init или reset и передайте пароль через стандартный ввод.');
   process.exit(1);

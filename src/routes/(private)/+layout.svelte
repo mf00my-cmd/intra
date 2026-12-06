@@ -1,8 +1,8 @@
 <script lang="ts">
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
-  import Icon from '$lib/components/Icon.svelte';
-  import { defaults, preferences, savePreferences } from '$lib/preferences';
+  import Icon from '../../lib/components/Icon.svelte';
+  import { defaults, preferences, savePreferences } from '../../lib/preferences';
   import type { LayoutProps } from './$types';
   let { children, data }: LayoutProps = $props();
   let settings = $state(false);
