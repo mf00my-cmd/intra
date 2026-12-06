@@ -175,7 +175,8 @@ test('мобильный редактор, локальный черновик �
   await screenshot(page, 'editor');
   await page.getByRole('button', { name: 'Готово' }).click();
   await expect(page.getByRole('heading', { name: 'Дневник на побережье' })).toBeVisible();
-  await page.getByText('Поиск в записи', { exact: true }).click();
+  await page.getByRole('button', { name: /^Действия «Дневник/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Поиск в записи' }).click();
   await page.getByRole('searchbox', { name: 'Поиск в записи' }).fill('маяка');
   await expect(page.getByText('Совпадения в блоках: 1')).toBeVisible();
   await page.getByRole('button', { name: 'Следующее' }).click();

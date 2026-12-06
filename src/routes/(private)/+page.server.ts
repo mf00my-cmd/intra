@@ -5,7 +5,7 @@ export const load: PageServerLoad = () => {
   const pinned = pins('');
   const ids = new Set(pinned.map(({ id }) => id));
   return {
-    roots: sectionsList().filter(({ parent_id }) => parent_id === null),
+    sections: sectionsList(), roots: sectionsList().filter(({ parent_id }) => parent_id === null),
     pins: pinned, recent: recent().filter(({ id }) => !ids.has(id))
   };
 };

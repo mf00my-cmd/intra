@@ -21,8 +21,8 @@
   </a>
 </nav>
 {#if data.pins.length}
-  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pins} pinScope="" /></section>
+  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pins} sections={data.sections} pinScope="" /></section>
 {/if}
 {#if data.recent.length}
-  <section class="library-block"><h2>Последние записи</h2><EntryList items={data.recent} /></section>
+  <section class="library-block"><h2>Последние записи</h2><EntryList items={data.recent} sections={data.sections} /></section>
 {/if}

@@ -36,7 +36,7 @@
 </form>
 {#if data.searched}
   <section class="library-block"><h2>Результаты</h2>
-    <EntryList items={data.results.items} empty="Совпадений нет." />
+    <EntryList items={data.results.items} sections={data.sections} empty="Совпадений нет." />
     <Pagination current={data.page} more={data.results.more} />
   </section>
 {/if}

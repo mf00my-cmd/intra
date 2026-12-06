@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
+  import SectionMenu from '../../../lib/components/SectionMenu.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import EntryList from '../../../lib/components/EntryList.svelte';
   import SectionCards from '../../../lib/components/SectionCards.svelte';
@@ -9,6 +11,7 @@
   let { data }: PageProps = $props();
   let title = $derived(data.section?.name ?? (data.state === 'archive' ? 'Архив' : 'Корзина'));
   let returnTo = $derived(data.path.at(-1));
+  let sortValue = $derived(data.sort);
   let periodUp = $derived(data.period.split('-').slice(0, -1).join('-'));
   function periodLabel(period: string) {
     if (period.length === 4) return period;
@@ -21,9 +24,14 @@
 
 <svelte:head><title>INTRA · {title}</title></svelte:head>
 <a class="back" href={returnTo ? sectionPath(returnTo) : '/'}><Icon name="back" size={19} />{returnTo?.name ?? 'Главная'}</a>
+{#if data.path.length}
+  <nav class="crumbs" aria-label="Путь к разделу"><a href="/">Главная</a>
+    {#each data.path as ancestor (ancestor.id)}<span aria-hidden="true">/</span><a href={sectionPath(ancestor)}>{ancestor.name}</a>{/each}
+  </nav>
+{/if}
 <div class="page-heading section-heading library-heading">
   <h1>{title}</h1>
-  {#if data.section}<NewEntry section={data.section.id} />{/if}
+  {#if data.section}<div class="library-utilities section-primary"><NewEntry section={data.section.id} /><SectionMenu parent={data.section.id} /></div>{/if}
 </div>
 
 {#if data.state === 'active'}
@@ -40,12 +48,12 @@
 {/if}
 
 {#if data.pinned.length && data.section}
-  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pinned} pinScope={data.section.id} /></section>
+  <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pinned} sections={data.sections} pinScope={data.section.id} /></section>
 {/if}
-{#if data.section && data.mode === 'sections'}
+{#if data.section && data.mode === 'sections' && data.children.length}
   <section class="library-block">
-    <div class="library-heading"><h2>Подразделы</h2><a class="quiet" href={'/library?parent=' + data.section.id}>Управление</a></div>
-    {#if data.children.length}<SectionCards items={data.children} />{:else}<p class="library-empty">Подразделов пока нет.</p>{/if}
+    <h2>Подразделы</h2>
+    <SectionCards items={data.children} counts={data.counts} sections={data.sections} />
   </section>
 {/if}
 
@@ -65,21 +73,21 @@
     {:else}<p class="library-empty">Записей пока нет.</p>{/if}
   </section>
 {:else if data.mode === 'recent'}
-  <section class="library-block"><h2>Недавние просмотры</h2><EntryList items={data.recent} empty="Открытые записи появятся здесь." /></section>
+  <section class="library-block"><h2>Недавние просмотры</h2><EntryList items={data.recent} sections={data.sections} empty="Открытые записи появятся здесь." /></section>
 {:else}
   <section class="library-block">
     <div class="library-heading">
       <h2>{data.state === 'trash' ? 'Удалённые записи' : 'Каталог'}</h2>
-      {#if data.mode === 'all' || data.mode === 'sections'}
-        <form method="GET" class="library-filter">
-          <input type="hidden" name="mode" value={data.mode} />
+      {#if data.section && data.results.items.length}
+        <div class="catalog-sort">
           <label class="sr-only" for="sort">Сортировка</label>
-          <select id="sort" name="sort" value={data.sort}>
+          <select id="sort" bind:value={sortValue} onchange={(event) => {
+            if (data.section) void goto(sectionPath(data.section) + '?mode=' + data.mode + '&sort=' + event.currentTarget.value);
+          }}>
             <option value="new">Сначала новые</option><option value="old">Сначала старые</option>
-            <option value="updated">По изменению</option><option value="manual">Вручную</option>
+            <option value="updated">По изменению</option>{#if data.mode === "sections"}<option value="manual">Вручную</option>{/if}
           </select>
-          <button class="quiet" type="submit">Применить</button>
-        </form>
+        </div>
       {/if}
     </div>
     <EntryList items={data.results.items} sections={data.sections} editable={data.state === 'active'}

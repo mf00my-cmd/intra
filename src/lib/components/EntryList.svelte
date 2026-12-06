@@ -3,6 +3,7 @@
   import { change } from '../library/client';
   import { dateLabel, entryPath, entryTitle, sectionName } from '../library/model';
   import type { EntrySummary, Section } from '../library/model';
+  import EntryMenu from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
 
   let { items, sections = [], editable = false, pinScope, manual = false, empty = 'Записей пока нет.' }: {
@@ -31,11 +32,14 @@
 
 {#if items.length}
   {#if editable}
-    <div class="library-utilities">
-      <button class="quiet" type="button" onclick={() => { selecting = !selecting; selected = []; }}>
-        {selecting ? 'Снять выделение' : 'Выбрать записи'}
-      </button>
-    </div>
+    <details class="catalog-menu">
+      <summary>Управление каталогом</summary>
+      <button class="quiet" type="button" onclick={(event) => {
+        selecting = !selecting;
+        selected = [];
+        event.currentTarget.closest('details')?.removeAttribute('open');
+      }}>{selecting ? 'Снять выделение' : 'Выбрать записи'}</button>
+    </details>
     {#if selecting}
       <div class="library-filter">
         <span aria-live="polite">Выбрано {selected.length}</span>
@@ -60,27 +64,12 @@
         {#if selecting}<input type="checkbox" aria-label={'Выбрать «' + entryTitle(item) + '»'} value={item.id} bind:group={selected} />{/if}
         <a href={entryPath(item.id)} class="entry-link">
           <span>
-            <strong>{entryTitle(item)}</strong>
+            <strong>{entryTitle(item)} {#if item.pin_scopes && item.pin_scopes !== "[]"}<span class="pin-mark" aria-label="Закреплено"><Icon name="pin" size={15} /></span>{/if}</strong>
             <small>{dateLabel(item.created_at)}{item.draft ? ' · Черновик' : ''}{item.state === 'archive' ? ' · Архив' : ''}</small>
             {#if item.preview}<span class="entry-preview">{item.preview}</span>{/if}
           </span>
-          {#if !manual && pinScope === undefined}<Icon name="chevron" size={16} />{/if}
         </a>
-        {#if manual || pinScope !== undefined}
-          <details class="row-menu">
-            <summary aria-label={'Порядок «' + entryTitle(item) + '»'}>⋯</summary>
-            <div class="row-popover">
-              {#each [['up','Выше'],['down','Ниже']] as [direction, label]}
-                <button class="quiet" disabled={busy} onclick={() => submit(pinScope === undefined
-                  ? { action: 'entryOrder', id: item.id, direction }
-                  : { action: 'pinOrder', id: item.id, scope: pinScope, direction })}>{label}</button>
-              {/each}
-              {#if pinScope !== undefined}
-                <button class="quiet" disabled={busy} onclick={() => submit({ action: 'pin', id: item.id, scope: pinScope, pinned: false })}>Открепить</button>
-              {/if}
-            </div>
-          </details>
-        {/if}
+        {#if !selecting}<EntryMenu {item} {sections} {manual} {pinScope} />{/if}
       </li>
     {/each}
   </ul>

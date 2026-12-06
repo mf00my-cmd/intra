@@ -28,6 +28,7 @@ export type EntrySummary = {
   preview: string;
   state: EntryState;
   draft: number;
+  pin_scopes?: string;
   created_at: number;
   updated_at: number;
 };

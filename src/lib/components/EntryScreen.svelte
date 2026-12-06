@@ -5,12 +5,13 @@
   import type RichEditor from './RichEditor.svelte';
   import type { PageData } from '../../routes/(private)/entry/[id]/$types';
   import Icon from './Icon.svelte';
+  import EntryMenu from './EntryMenu.svelte';
   import EntryList from './EntryList.svelte';
   import Pagination from './Pagination.svelte';
   import { change, SpaceError } from '../library/client';
   import { clearDraft, readDraft, sessionEnding, writeDraft } from '../library/drafts';
   import type { Draft } from '../library/drafts';
-  import { dateLabel, entryPath, entryTitle, sectionName, sectionPath } from '../library/model';
+  import { dateLabel, entryPath, entryTitle, sectionPath } from '../library/model';
 
   let { data }: { data: PageData } = $props();
   let Rich = $state<typeof RichEditor>();
@@ -27,11 +28,8 @@
   let status = $state('');
   let message = $state('');
   let focus = $state(false);
-  let tools = $state(false);
-  let confirmErase = $state(false);
   let search = $state('');
-  let destination = $state('');
-  let pin = $state('');
+  let finding = $state(false);
   let compare = $state(false);
   let creatingCopy = $state(false);
   let timer: ReturnType<typeof setTimeout>;
@@ -41,10 +39,12 @@
   let section = $derived(data.sections.find(({ id }) => id === data.entry.section_id));
   let canonical = $derived(entryPath(data.entry.id));
   let back = $derived(data.entry.state === 'trash' ? '/trash' : data.entry.state === 'archive' ? '/archive' : section ? sectionPath(section) : '/');
-  let activeScopes = $derived([
-    { id: '', label: 'Главная' },
-    ...data.sections.map((item) => ({ id: item.id, label: sectionName(item, data.sections) }))
-  ]);
+  let menuEntry = $derived({ ...data.entry, pin_scopes: JSON.stringify(data.scopes) });
+  function beginEdit() { editing = true; search = ''; finding = false; }
+  async function afterState(state: string) {
+    if (state === 'active') await invalidateAll();
+    else await goto('/' + state, { invalidateAll: true });
+  }
 
   function snapshot(): Draft {
     return { title, document: contents, base: revision };
@@ -148,18 +148,6 @@
     finally { creatingCopy = false; }
   }
 
-  async function run(command: Record<string, unknown>, destinationUrl?: string) {
-    if (saving) return;
-    saving = true;
-    message = '';
-    try {
-      await change({ id: data.entry.id, ...command });
-      if (destinationUrl) await goto(destinationUrl, { invalidateAll: true });
-      else await invalidateAll();
-    } catch (reason) { message = (reason as Error).message; }
-    finally { saving = false; }
-  }
-
   async function restoreVersion() {
     if (!data.version || saving) return;
     saving = true;
@@ -246,12 +234,14 @@
 </script>
 
 <svelte:head><title>INTRA · {entryTitle(data.entry)}</title></svelte:head>
-<div class="entry-screen" class:focus-entry={focus}>
+<div class="entry-screen" class:focus-entry={focus} class:writing-entry={editing}>
   <div class="library-utilities entry-top">
     {#if !focus}<a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.name ?? 'Главная'}</a>{/if}
-    <button class="quiet" type="button" aria-pressed={focus} onclick={() => focus = !focus}>
-      {focus ? 'Выйти из концентрации' : 'Концентрация'}
-    </button>
+    {#if editing && !conflict}<button class="quiet strong" type="button" disabled={saving} onclick={finishEditing}>Готово</button>{/if}
+    {#if editing || focus}<button class="quiet" type="button" aria-pressed={focus}
+      aria-label={focus ? 'Выйти из концентрации' : 'Концентрация'} onclick={() => focus = !focus}>
+      <Icon name="focus" size={18} />
+    </button>{/if}
   </div>
 
   {#if editing}
@@ -261,84 +251,27 @@
   {:else}
     <h1 class="note-title">{title.trim() || 'Без заголовка'}</h1>
   {/if}
-  {#if !focus}
+  {#if !focus || editing}
     <div class="entry-meta">
-      <time datetime={new Date(data.entry.created_at).toISOString()}>{dateLabel(data.entry.created_at, true)}</time>
-      {#if isDraft}<span>Черновик</span>{/if}
+      {#if !focus}<time datetime={new Date(data.entry.created_at).toISOString()}>{dateLabel(data.entry.created_at, true)}</time>{/if}
+      {#if editing}<span role="status">{status}</span>{:else if isDraft}<span>Черновик</span>{/if}
       {#if data.entry.state === 'archive'}<span>В архиве</span>{/if}
       {#if data.entry.state === 'trash'}<span>В корзине</span>{/if}
       {#if data.hasVersions && !editing}<a href={canonical + '?history=1'} aria-label="История версий">ред.</a>{/if}
     </div>
   {/if}
-
   {#if editing}
-    <div class="library-utilities editing-actions">
-      <span role="status">{status}</span>
-      {#if conflict}
-        <button class="quiet strong" disabled={creatingCopy} onclick={saveCopy}>Сохранить копию черновика</button>
-      {:else}
-        {#if message && dirty}<button class="quiet" type="button" disabled={saving} onclick={() => save()}>Повторить сохранение</button>{/if}
-        <button class="quiet strong" type="button" disabled={saving} onclick={finishEditing}>
-          {isDraft ? 'Готово' : 'Закончить правку'}
-        </button>
-      {/if}
-    </div>
+    {#if conflict}<button class="quiet strong" disabled={creatingCopy} onclick={saveCopy}>Сохранить копию черновика</button>
+    {:else if message && dirty}<button class="quiet" type="button" disabled={saving} onclick={() => save()}>Повторить сохранение</button>{/if}
     {#if storageWarning && dirty}<p class="library-alert">В этом браузере локальная копия недоступна. Оставьте страницу открытой до сохранения.</p>{/if}
   {:else if !focus}
     <div class="library-utilities editing-actions">
-      {#if data.entry.state !== 'trash'}
-        <button class="quiet strong" onclick={() => { editing = true; search = ''; }}>Редактировать</button>
-      {/if}
-      <button class="quiet" aria-expanded={tools} onclick={() => tools = !tools}>Действия</button>
+      {#if data.entry.state !== 'trash'}<button class="quiet strong" onclick={beginEdit}><Icon name="edit" size={17} />Редактировать</button>{/if}
+      {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct />{/if}
+      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfocus={() => focus = true} onfind={() => finding = true} {afterState} />
       {#if data.history}<a class="quiet" href={canonical}>Закрыть историю</a>{/if}
     </div>
     {#if status}<p role="status">{status}</p>{/if}
-    {#if tools}
-      <div class="entry-actions">
-        {#if data.entry.state === 'active'}
-          <div class="library-filter">
-            <label for="pin-to">Закрепление</label>
-            <select id="pin-to" bind:value={pin}>
-              {#each activeScopes as scope (scope.id)}<option value={scope.id}>{scope.label}</option>{/each}
-            </select>
-            <button type="button" class="quiet" disabled={saving}
-              onclick={() => run({ action: 'pin', scope: pin, pinned: !data.scopes.includes(pin) })}>
-              {data.scopes.includes(pin) ? 'Открепить' : 'Закрепить'}
-            </button>
-          </div>
-        {/if}
-        <div class="library-filter">
-          <label for="entry-dest">Раздел назначения</label>
-          <select id="entry-dest" bind:value={destination}>
-            <option value="">{data.entry.state === 'active' ? 'Выберите раздел' : 'Исходный раздел'}</option>
-            {#each data.sections as item (item.id)}<option value={item.id}>{sectionName(item, data.sections)}</option>{/each}
-          </select>
-          {#if data.entry.state === 'active'}
-            <button type="button" class="quiet" disabled={saving || !destination}
-              onclick={() => run({ action: 'move', ids: [data.entry.id], section: destination })}>Переместить</button>
-          {:else}
-            <button type="button" class="quiet strong" disabled={saving}
-              onclick={() => run({ action: 'state', ids: [data.entry.id], state: 'active', section: destination || undefined })}>Восстановить</button>
-          {/if}
-        </div>
-        <div class="library-utilities">
-          {#if data.entry.state === 'active'}
-            <button class="quiet" disabled={saving} onclick={() => run({ action: 'state', ids: [data.entry.id], state: 'archive' }, '/archive')}>В архив</button>
-          {/if}
-          {#if data.entry.state !== 'trash'}
-            <button class="quiet" disabled={saving} onclick={() => run({ action: 'state', ids: [data.entry.id], state: 'trash' }, '/trash')}>В корзину</button>
-          {:else}
-            <button class="quiet" onclick={() => confirmErase = !confirmErase}>Удалить навсегда</button>
-          {/if}
-        </div>
-        {#if confirmErase}
-          <div class="confirm-box">
-            <p>Запись, её версии и связи будут удалены без возможности восстановления.</p>
-            <button class="quiet strong" disabled={saving} onclick={() => run({ action: 'erase', confirm: true }, '/trash')}>Подтвердить окончательное удаление</button>
-          </div>
-        {/if}
-      </div>
-    {/if}
   {/if}
   {#if message}<p class="library-alert" role="alert">{message}</p>{/if}
 
@@ -377,17 +310,18 @@
       {/if}
     </section>
   {:else}
-    {#if !editing && !focus}
-      <details class="entry-find"><summary>Поиск в записи</summary>
-        <input type="search" aria-label="Поиск в записи" placeholder="Введите слово или фразу" bind:value={search} />
-      </details>
+    {#if !editing && !focus && finding}
+      <div class="entry-find search-bar">
+        <input type="search" aria-label="Поиск в записи" placeholder="Найти в записи" bind:value={search} />
+        <button class="quiet" onclick={() => { finding = false; search = ''; }}>Закрыть поиск</button>
+      </div>
     {/if}
     {#if Rich}
       {#key editorKey}<Rich document={contents} {editing} onChange={editing ? changeDocument : undefined}
         entryId={data.entry.id} readSearch={search} />{/key}
     {/if}
     {#if !focus && !editing && data.related.length}
-      <section class="library-block"><h2>Связанные записи</h2><EntryList items={data.related} /></section>
+      <section class="library-block"><h2>Связанные записи</h2><EntryList items={data.related} sections={data.sections} /></section>
     {/if}
   {/if}
 </div>

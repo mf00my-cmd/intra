@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { calendar, calendarBounds, catalog, getSection, pageNumber, pins, recent, sectionsList } from '../../../lib/server/library';
+import { calendar, calendarBounds, catalog, childCounts, getSection, pageNumber, pins, recent, sectionsList } from '../../../lib/server/library';
 import type { EntryState } from '../../../lib/library/model';
 import type { PageServerLoad } from './$types';
 
@@ -28,6 +28,7 @@ export const load: PageServerLoad = ({ params, url }) => {
 
   return {
     section, sections, state, path, mode, period, page, sort,
+    counts: section ? childCounts(section.id) : {},
     children: section ? sections.filter((item) => item.parent_id === section.id) : [],
     pinned: section && mode === 'sections' ? pins(section.id) : [],
     results: mode === 'dates' && period.length !== 10 ? { items: [], more: false } : catalog(filter),

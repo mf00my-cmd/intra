@@ -203,7 +203,6 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .rich-content .tiptap { min-height: 100px; padding: 8px 0; outline: none; }
 .rich-content.editing .tiptap { min-height: 250px; }
 .rich-content .tiptap > :first-child { margin-top: 0; }
-.rich-content.editing .tiptap p:first-child:only-child:has(>br.ProseMirror-trailingBreak)::before { content: 'Начните писать…'; color: #858585; pointer-events: none; }
 .rich-content .tiptap p, .rich-content .tiptap ul, .rich-content .tiptap ol { margin: .55em 0; }
 .rich-content .tiptap h1, .rich-content .tiptap h2, .rich-content .tiptap h3 { margin: .75em 0 .4em; color: white; font-weight: 670; letter-spacing: -.025em; line-height: 1.25; scroll-margin-top: 80px; }
 .rich-content .tiptap h1 { font-size: 1.55em; }
@@ -236,3 +235,47 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
   .version-comparison.side-by-side { grid-template-columns: 1fr 1fr; }
   .compact-card { min-height: 125px; }
 }
+
+.context-trigger { flex: 0 0 44px; }
+.context-sheet { color: #eee; background: #101010; border: 1px solid #383838; border-radius: 18px; width: min(440px, calc(100% - 24px)); max-height: 78dvh; padding: 16px; }
+.context-sheet::backdrop { background: rgb(0 0 0 / .74); }
+.context-sheet > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.context-sheet h2 { font-size: 1.12rem; overflow-wrap: anywhere; }
+.context-sheet .strong { margin-top: 8px; }
+.context-options { display: grid; }
+.context-options > button, .context-options > a, .context-options > label, .context-options summary, .context-options details button {
+  display: flex; align-items: center; min-height: 44px; gap: 10px; text-align: left; padding: 8px;
+  color: #eee; background: transparent; border: 0; border-top: 1px solid var(--line); font: inherit;
+}
+.context-options details button { width: 100%; padding-left: 24px; }
+.context-options input { flex: 0 0 auto; }
+@media (max-width: 600px) {
+  .context-sheet { margin: auto auto max(8px, env(safe-area-inset-bottom)); }
+}
+.section-tile { position: relative; }
+.section-tile > a { height: 100%; }
+.tile-menu { position: absolute; top: 5px; right: 5px; }
+.subsection .card-top { padding-right: 36px; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: .82rem; }
+.crumbs a { text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.catalog-menu { margin-top: 8px; font-size: .85rem; color: #bbb; }
+.catalog-menu summary { min-height: 38px; align-content: center; }
+.catalog-sort select { min-height: 38px; background: #111; color: #ddd; border: 1px solid var(--line); border-radius: 8px; padding: 5px; }
+.pin-mark { display: inline-flex; vertical-align: middle; color: #aaa; }
+.editor-surface { position: relative; }
+.editor-hint { position: absolute; inset: 8px auto auto 0; color: #858585; font-size: var(--reader-size); line-height: 1.65; pointer-events: none; user-select: none; }
+.editor-tools { position: static; display: flex; flex-wrap: wrap; gap: 5px; margin-top: 13px; }
+.editor-tools .editor-buttons, .editor-tools .editor-link-panel { flex-basis: 100%; }
+.editor-tools button[aria-pressed=true] { border-color: #aaa; background: #282828; }
+.format-italic { font-style: italic; }
+.format-underline { text-decoration: underline; }
+.shell:has(.writing-entry) .top, .shell:has(.writing-entry) .dock { display: none; }
+.shell:has(.writing-entry) .workspace { padding-top: 12px; padding-bottom: 32px; }
+.writing-entry .entry-top { min-height: 44px; }
+.writing-entry .entry-meta { min-height: 20px; margin-top: 6px; }
+.writing-entry .entry-top { justify-content: flex-start; flex-wrap: nowrap; }
+.writing-entry .entry-top .back { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+.writing-entry .entry-top > button { flex-shrink: 0; }
+
+.shell:has(.library-tabs, .entry-screen) .dock { display: none; }
+.shell:has(.library-tabs, .entry-screen) .workspace { padding-bottom: max(32px, env(safe-area-inset-bottom)); }

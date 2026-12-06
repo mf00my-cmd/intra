@@ -9,7 +9,7 @@ import { prepareDocument } from './document';
 
 const pageSize = 20;
 const versionWindow = 5 * 60 * 1000;
-const columns = 'e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at';
+const columns = "e.id,e.section_id,e.title,substr(e.plain,1,160) preview,e.state,e.draft,e.created_at,e.updated_at,(SELECT json_group_array(scope) FROM entry_pin WHERE entry_id=e.id) pin_scopes";
 const branch = 'WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT s.id FROM section s JOIN tree t ON s.parent_id=t.id)';
 
 export type Entry = EntrySummary & {
@@ -28,6 +28,15 @@ function required<T>(value: T | undefined, message: string): T {
 }
 
 export const sectionsList = () => db().prepare('SELECT * FROM section ORDER BY position,id').all() as Section[];
+export function childCounts(parent: string) {
+  const rows = db().prepare(`WITH RECURSIVE tree(root,id) AS (
+    SELECT id,id FROM section WHERE parent_id=?
+    UNION ALL SELECT tree.root,s.id FROM tree JOIN section s ON s.parent_id=tree.id
+  ) SELECT tree.root,count(e.id) n FROM tree LEFT JOIN entry e
+    ON e.section_id=tree.id AND e.state='active' GROUP BY tree.root`).all(parent);
+  return Object.fromEntries(rows.map((row) => [String(row.root), Number(row.n)]));
+}
+
 export const getSection = (id: string) => db().prepare('SELECT * FROM section WHERE id=?').get(id) as Section | undefined;
 const requireSection = (id: string) => required(getSection(id), 'Раздел не найден.');
 export const getEntry = (id: string) => db().prepare('SELECT *,substr(plain,1,160) preview FROM entry WHERE id=?').get(id) as Entry | undefined;
@@ -219,6 +228,7 @@ export const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('move'), ids, section: id }),
   z.object({ action: z.literal('entryOrder'), id, direction }),
   z.object({ action: z.literal('pin'), id, scope: z.union([id, z.literal('')]), pinned: z.boolean() }),
+  z.object({ action: z.literal('pinSet'), id, changes: z.array(z.object({ scope: z.union([id, z.literal('')]), pinned: z.boolean() })).min(1).max(10) }),
   z.object({ action: z.literal('pinOrder'), id, scope: z.union([id, z.literal('')]), direction }),
   z.object({ action: z.literal('state'), ids, state: z.enum(['active', 'archive', 'trash']), section: id.optional() }),
   z.object({ action: z.literal('erase'), id, confirm: z.literal(true) })
@@ -295,6 +305,16 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         const order = db().prepare('SELECT id,position FROM entry WHERE section_id=? AND state=? ORDER BY position,id')
           .all(entry.section_id, entry.state) as Ordered[];
         reorder(order, command.id, command.direction, (id, position) => db().prepare('UPDATE entry SET position=? WHERE id=?').run(position, id));
+        break;
+      }
+      case 'pinSet': {
+        if (requireEntry(command.id).state !== 'active') throw new LibraryError(409, 'Сначала восстановите запись.');
+        for (const { scope, pinned } of command.changes) {
+          if (scope) requireSection(scope);
+          if (pinned) db().prepare('INSERT OR IGNORE INTO entry_pin SELECT ?,?,coalesce(max(position),0)+1 FROM entry_pin WHERE scope=?')
+            .run(scope, command.id, scope);
+          else db().prepare('DELETE FROM entry_pin WHERE scope=? AND entry_id=?').run(scope, command.id);
+        }
         break;
       }
       case 'pin':

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import { Editor } from '@tiptap/core';
   import type { JSONContent } from '@tiptap/core';
@@ -13,6 +14,10 @@
   let host: HTMLDivElement;
   let editor = $state.raw<Editor>();
   let toolbar = $state(false);
+  let blank = $state(false);
+  let composing = $state(false);
+  let frame = 0;
+  let viewportFrame = 0;
   let linkPanel = $state(false);
   let href = $state('');
   let query = $state('');
@@ -35,6 +40,12 @@
     outlines = output;
   }
 
+  function syncHint() {
+    const doc = editor?.state.doc;
+    blank = Boolean(doc && doc.childCount === 1 && doc.firstChild?.type.name === 'paragraph'
+      && !doc.firstChild.content.size && !host.textContent);
+  }
+
   onMount(() => {
     try {
       const previous = Number(localStorage.getItem('intra-reading-size'));
@@ -42,16 +53,48 @@
     } catch { /* Optional preference. */ }
     const instance = new Editor({
       element: host, extensions: editorExtensions, content: document, editable: editing,
-      editorProps: { attributes: { 'aria-label': 'Текст записи', 'data-placeholder': 'Начните писать…' } },
+      editorProps: { attributes: { 'aria-label': 'Текст записи', role: 'textbox', 'aria-multiline': 'true' } },
       onCreate: ({ editor }) => refreshOutline(editor),
       onUpdate: ({ editor }) => {
         refreshOutline(editor);
         onChange?.(editor.getJSON());
       },
-      onTransaction: () => { tick++; }
+      onTransaction: () => { tick++; syncHint(); }
     });
     editor = instance;
-    return () => instance.destroy();
+    syncHint();
+    const resync = () => {
+      syncHint();
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(syncHint);
+    };
+    const start = () => { composing = true; };
+    const end = () => { composing = false; resync(); };
+    const viewport = window.visualViewport;
+    const keepCaretVisible = () => {
+      cancelAnimationFrame(viewportFrame);
+      viewportFrame = requestAnimationFrame(() => {
+        if (!editing || !viewport || !instance.isFocused || viewport.height >= window.innerHeight - 80) return;
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || !host.contains(selection.anchorNode)) return;
+        const caret = selection.getRangeAt(0).getBoundingClientRect();
+        const bottom = viewport.offsetTop + viewport.height - 18;
+        if (caret.bottom > bottom) window.scrollBy(0, caret.bottom - bottom);
+      });
+    };
+    host.addEventListener('input', resync);
+    host.addEventListener('compositionstart', start);
+    host.addEventListener('compositionend', end);
+    viewport?.addEventListener('resize', keepCaretVisible);
+    return () => {
+      host.removeEventListener('input', resync);
+      host.removeEventListener('compositionstart', start);
+      host.removeEventListener('compositionend', end);
+      viewport?.removeEventListener('resize', keepCaretVisible);
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(viewportFrame);
+      instance.destroy();
+    };
   });
 
   $effect(() => { editor?.setEditable(editing, false); });
@@ -196,11 +239,16 @@
 
 {#if editing}
   <div class="editor-tools">
-    <button class="quiet" type="button" aria-expanded={toolbar} onclick={() => toolbar = !toolbar}>Форматирование</button>
-    <button class="quiet" type="button" onclick={() => { linkPanel = !linkPanel; href = editor?.getAttributes('link').href ?? ''; }}>Ссылка</button>
+    {#each actions.slice(0, 3) as [id, label, caption]}
+      <button type="button" class="quiet" class:format-italic={id === 'italic'} class:format-underline={id === 'underline'}
+        title={label} aria-label={label} aria-pressed={Boolean(active(id))}
+        onmousedown={(event) => event.preventDefault()} onclick={() => format(id)}>{caption}</button>
+    {/each}
+    <button class="quiet" type="button" aria-expanded={toolbar} onclick={() => toolbar = !toolbar}><Icon name="more" size={17} />Форматирование</button>
+    <button class="quiet" type="button" aria-label="Ссылка" onclick={() => { linkPanel = !linkPanel; href = editor?.getAttributes('link').href ?? ''; }}><Icon name="link" size={17} /></button>
     {#if toolbar}
       <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
-        {#each actions as [id, label, caption]}
+        {#each actions.slice(3) as [id, label, caption]}
           <button type="button" class="quiet" title={label} aria-label={label} aria-pressed={Boolean(active(id))}
             onmousedown={(event) => event.preventDefault()} onclick={() => format(id)}>{caption}</button>
         {/each}
@@ -252,4 +300,7 @@
     {#if matches}<button class="quiet" type="button" onclick={nextMatch}>Следующее</button>{/if}
   </div>
 {/if}
-<div class="rich-content" class:editing bind:this={host} style:--reader-size={size + 'px'}></div>
+<div class="editor-surface" style:--reader-size={size + 'px'}>
+  {#if editing && blank && !composing}<span class="editor-hint" aria-hidden="true">Начните писать…</span>{/if}
+  <div class="rich-content" class:editing bind:this={host}></div>
+</div>
