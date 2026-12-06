@@ -319,14 +319,17 @@ test('глобальный поиск находит тему, дуга масш
   await page.setViewportSize({ width: 393, height: 820 });
   await login(page);
   async function ratio() {
-    const { width } = (await page.locator('.brand-lockup .brand').boundingBox())!;
-    const arc = (await page.locator('.brand-horizon').boundingBox())!;
-    expect(arc.width / width).toBeGreaterThanOrEqual(1.5);
-    expect(arc.width / width).toBeLessThanOrEqual(1.7);
+    await expect.poll(() => page.evaluate(() => {
+      const width = document.querySelector('.brand-lockup .brand')?.getBoundingClientRect().width;
+      const arc = document.querySelector('.brand-horizon')?.getBoundingClientRect().width;
+      const proportion = width && arc ? arc / width : 0;
+      return proportion >= 1.5 && proportion <= 1.7;
+    })).toBe(true);
   }
   await ratio();
   await shot(page, 'stage032-home');
   await page.getByRole('link', { name: 'Темы', exact: true }).tap();
+  await expect(page).toHaveURL('/notes');
   await ratio();
   const catalog = page.getByRole('navigation', { name: 'Каталог тем' });
   await catalog.getByRole('button', { name: 'Новая тема' }).tap();

@@ -1,3 +1,4 @@
+import { canReadObject } from './knowledge-objects';
 import { db } from './db';
 import type { ConnectionRelation, KnowledgeEdge, KnowledgeItem, ObjectRef } from '../library/connections';
 
@@ -16,16 +17,10 @@ export function reachesSection(from: string, target: string) {
   return Boolean(db().prepare(`${sectionReach} SELECT 1 FROM tree WHERE id=?`).get(from, target));
 }
 
-function visibleObject(ref: ObjectRef) {
-  return ref.kind === 'section'
-    ? db().prepare('SELECT 1 FROM section WHERE id=?').get(ref.id)
-    : db().prepare("SELECT 1 FROM entry WHERE id=? AND state!='trash'").get(ref.id);
-}
-
 export function changeConnection(source: ObjectRef, target: ObjectRef, relation: ConnectionRelation, linked: boolean) {
   if (source.kind === target.kind && source.id === target.id) throw new ConnectionError(422, 'Выберите другой объект.');
   if (relation === 'inclusion' && source.kind !== 'section') throw new ConnectionError(422, 'Включать объекты можно только в раздел.');
-  if (!visibleObject(source) || !visibleObject(target)) throw new ConnectionError(404, 'Объект не найден.');
+  if (!canReadObject(source, true) || !canReadObject(target, true)) throw new ConnectionError(404, 'Объект не найден.');
   if (relation === 'semantic' && (source.kind > target.kind || (source.kind === target.kind && source.id > target.id))) {
     [source, target] = [target, source];
   }

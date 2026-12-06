@@ -3,6 +3,8 @@ import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import { transaction } from '../../../scripts/database.mjs';
 import { changeConnection, reachesSection, sectionReach } from './connections';
+import { recordEntryEdit } from './knowledge-events';
+import { objectKinds } from './knowledge-objects';
 import { db } from './db';
 import { sectionIcons } from '../library/model';
 import type { EntryState, EntrySummary, Section } from '../library/model';
@@ -236,7 +238,11 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
   db().prepare(`UPDATE entry SET title=?,document=?,plain=?,revision=revision+1,updated_at=?,
     version_at=?,draft=? WHERE id=?`).run(title, document, plain, changed ? now : entry.updated_at,
       snapshot ? now : entry.version_at, finish ? 0 : entry.draft, entry.id);
-  db().prepare('DELETE FROM entry_link WHERE source=?').run(entry.id);
+  if (changed) recordEntryEdit(entry.id, now, restore);
+  const unlink = db().prepare('DELETE FROM entry_link WHERE source=? AND target=?');
+  for (const { target } of db().prepare('SELECT target FROM entry_link WHERE source=?').all(entry.id)) {
+    if (!links.has(String(target))) unlink.run(entry.id, target);
+  }
   const link = db().prepare('INSERT OR IGNORE INTO entry_link SELECT ?,id FROM entry WHERE id=? AND id!=?');
   for (const target of links) link.run(entry.id, target, entry.id);
   syncAttachments(entry.id, attachments);
@@ -244,7 +250,7 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
 }
 
 const id = z.string().regex(/^[a-z0-9-]{1,48}$/);
-export const objectRef = z.object({ kind: z.enum(['section', 'entry']), id });
+export const objectRef = z.object({ kind: z.enum(objectKinds), id });
 const ids = z.array(id).min(1).max(100);
 const direction = z.enum(['up', 'down']);
 const icon = z.enum(sectionIcons.map(([name]) => name));
