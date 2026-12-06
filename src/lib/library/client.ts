@@ -2,9 +2,9 @@ export class SpaceError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-export async function change<T = Record<string, never>>(command: Record<string, unknown>): Promise<T> {
+export async function change<T = Record<string, never>>(command: Record<string, unknown>, keepalive = false): Promise<T> {
   const response = await fetch('/api/space', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command)
+    method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command)
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));

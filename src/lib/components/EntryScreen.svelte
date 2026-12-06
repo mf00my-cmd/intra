@@ -138,8 +138,9 @@
     creatingCopy = true;
     try {
       const draft = snapshot();
-      const entry = await change<{ id: string }>({ action: 'create', section: data.entry.section_id });
-      await change({ action: 'save', id: entry.id, revision: 0, title: draft.title, document: draft.document });
+      const entry = await change<{ id: string }>({
+        action: 'create', section: data.entry.section_id, copy: { title: draft.title, document: draft.document }
+      });
       clearDraft(data.entry.id);
       dirty = false;
       await goto(entryPath(entry.id) + '?edit=1', { invalidateAll: true });
@@ -177,16 +178,20 @@
     finally { saving = false; }
   }
 
-  function reportView(position: number) {
+  function reportView(position: number, keepalive = false) {
     if (!editing && !data.history && data.entry.state !== 'trash') {
-      void change({ action: 'view', id: data.entry.id, position })
+      void change({ action: 'view', id: data.entry.id, position }, keepalive)
         .catch(() => undefined);
     }
   }
 
   beforeNavigate((navigation) => {
-    if (dirty && !sessionEnding() && navigation.to?.url.pathname !== canonical) {
+    if (sessionEnding() || navigation.to?.url.pathname === canonical) return;
+    if (dirty) {
       if (navigation.willUnload || !window.confirm('Изменения ещё не сохранены. Покинуть редактор?')) navigation.cancel();
+    } else {
+      clearTimeout(readTimer);
+      reportView(Math.round(window.scrollY), true);
     }
   });
 

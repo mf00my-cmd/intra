@@ -211,7 +211,8 @@ export const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('section'), id: id.optional(), parent: id.nullable(), name: z.string().trim().min(1).max(80), icon }),
   z.object({ action: z.literal('sectionOrder'), id, direction }),
   z.object({ action: z.literal('sectionDelete'), id }),
-  z.object({ action: z.literal('create'), section: id.optional() }),
+  z.object({ action: z.literal('create'), section: id.optional(),
+    copy: z.object({ title: z.string().max(180), document: z.unknown() }).optional() }),
   z.object({ action: z.literal('save'), id, revision, title: z.string().max(180), document: z.unknown(), finish: z.boolean().optional() }),
   z.object({ action: z.literal('version'), id, revision, version: z.number().int().positive() }),
   z.object({ action: z.literal('view'), id, position: z.number().int().min(0).max(10000000) }),
@@ -262,6 +263,7 @@ export function mutate(command: z.infer<typeof commandSchema>) {
         const now = Date.now();
         db().prepare('INSERT INTO entry(id,section_id,position,created_at,updated_at) VALUES(?,?,?,?,?)')
           .run(id, section.id, nextEntry(section.id), now, now);
+        if (command.copy) applyDocument(requireEntry(id), command.copy.title, command.copy.document);
         return { id };
       }
       case 'save':
