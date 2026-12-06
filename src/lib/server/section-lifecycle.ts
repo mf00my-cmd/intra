@@ -33,7 +33,8 @@ export function trashCount() {
     UNION SELECT s.id FROM section s JOIN branch p ON s.parent_id=p.id
   ) SELECT (SELECT count(*) FROM branch) +
     (SELECT count(*) FROM entry WHERE state='trash' OR section_id IN (SELECT id FROM branch)) +
-    (SELECT count(*) FROM task WHERE state='trash') total`).get()?.total);
+    (SELECT count(*) FROM task WHERE state='trash') +
+    (SELECT count(*) FROM material WHERE state='trash') + (SELECT count(*) FROM material_folder WHERE state='trash') total`).get()?.total);
 }
 
 export function emptyTrash() {

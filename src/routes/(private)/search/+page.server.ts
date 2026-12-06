@@ -1,3 +1,4 @@
+import { searchMaterials } from '../../../lib/server/materials';
 import { searchTasks } from '../../../lib/server/tasks';
 import { catalog, pageNumber, sectionsList } from '../../../lib/server/library';
 import type { PageServerLoad } from './$types';
@@ -29,6 +30,7 @@ export const load: PageServerLoad = ({ url }) => {
         return false;
       }).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })) : [];
   return { q, scope, from, to, section, sections, sort, page, results, searched,
+    materials: !section && !from && !to && scope !== 'archive' ? searchMaterials(q,page) : {items:[],more:false},
     tasks: !section && !from && !to ? searchTasks(q,scope,page) : {items:[],more:false},
     topics: matches.slice((page - 1) * 20, page * 20), moreTopics: matches.length > page * 20 };
 };

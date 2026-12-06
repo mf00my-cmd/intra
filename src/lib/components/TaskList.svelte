@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import { invalidateAll } from '$app/navigation';
   import { change } from '../library/client';
   import type { Task } from '../server/tasks';
@@ -28,7 +29,7 @@
             {#if item.status === 'done'}<Icon name="check" size={16} />{:else}<span aria-hidden="true"></span>{/if}
           </button>
         {/if}
-        <a class="entry-link" href={'/tasks/' + item.id}>
+        <a class="entry-link" class:task-done={item.status === 'done'} href={'/tasks/' + item.id + (page.url.pathname === '/tasks' ? '?return=' + encodeURIComponent(page.url.pathname + page.url.search) : '')}>
           <span><strong>{item.title}{#if item.pinned}<Icon name="pin" size={13} />{/if}</strong>
             <small>{[item.due_at === null ? item.due_day : times.format(item.due_at), priorities[item.priority],
               item.status === 'doing' ? 'В работе' : item.status === 'done' ? 'Выполнена' : ''].filter(Boolean).join(' · ')}</small>

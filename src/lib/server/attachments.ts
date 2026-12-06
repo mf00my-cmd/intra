@@ -13,6 +13,11 @@ const allowed = new Set([
   'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif',
   'video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v'
 ]);
+const libraryFormats = new Set([
+  'audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/flac','audio/aac','audio/x-wav','audio/opus',
+  'application/pdf','application/epub+zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.presentationml.presentation'
+]);
 export const assetId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const root = () => resolve(process.env.INTRA_MEDIA_DIR || 'data/media');
 export const assetPath = (id: string) => join(root(), id);
@@ -22,7 +27,7 @@ export class AttachmentError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-export type Attachment = { id: string; filename: string; mime: string; kind: 'image' | 'video'; size: number };
+export type Attachment = { id: string; filename: string; mime: string; kind: 'image' | 'video' | 'file'; size: number };
 
 export function getAttachment(id: string) {
   if (!assetId.test(id)) return undefined;
@@ -33,8 +38,10 @@ export function listAttachments(kind?: 'photo' | 'gif' | 'video', page = 1) {
   const match = kind === 'photo' ? "AND a.kind='image' AND a.mime!='image/gif'"
     : kind === 'gif' ? "AND a.mime='image/gif'" : kind === 'video' ? "AND a.kind='video'" : '';
   const items = db().prepare(`SELECT a.id,a.filename,a.mime,a.kind,a.size FROM attachment a
-    WHERE EXISTS(SELECT 1 FROM entry_attachment ea JOIN entry e ON e.id=ea.entry_id
-      WHERE ea.attachment_id=a.id AND e.state!='trash') ${match}
+    WHERE a.kind IN ('image','video') AND (EXISTS(SELECT 1 FROM entry_attachment ea JOIN entry e ON e.id=ea.entry_id
+      WHERE ea.attachment_id=a.id AND e.state!='trash') OR EXISTS(
+        SELECT 1 FROM material WHERE asset_id=a.id AND state='active'
+      )) ${match}
     ORDER BY a.rowid DESC LIMIT 25 OFFSET ?`).all((page - 1) * 24) as Attachment[];
   return { items: items.slice(0, 24), more: items.length > 24 };
 }
@@ -62,18 +69,20 @@ export function syncAttachments(id: string, attachments: Map<string, string>) {
 export function retireUnlinked() {
   db().prepare(`UPDATE attachment SET retired_at=? WHERE retired_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM entry_attachment WHERE attachment_id=attachment.id)
-    AND NOT EXISTS(SELECT 1 FROM version_attachment WHERE attachment_id=attachment.id)`).run(Date.now());
+    AND NOT EXISTS(SELECT 1 FROM version_attachment WHERE attachment_id=attachment.id)
+    AND NOT EXISTS(SELECT 1 FROM material WHERE asset_id=attachment.id)`).run(Date.now());
 }
 
 export function copyAttachmentLinks(entry: string, version: number | bigint) {
   db().prepare('INSERT INTO version_attachment SELECT ?,attachment_id FROM entry_attachment WHERE entry_id=?').run(version, entry);
 }
 
-async function reapDetached() {
+export async function reapDetached() {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
   const rows = db().prepare(`DELETE FROM attachment WHERE retired_at < ?
     AND NOT EXISTS(SELECT 1 FROM entry_attachment WHERE attachment_id=attachment.id)
-    AND NOT EXISTS(SELECT 1 FROM version_attachment WHERE attachment_id=attachment.id) RETURNING id`).all(cutoff);
+    AND NOT EXISTS(SELECT 1 FROM version_attachment WHERE attachment_id=attachment.id)
+    AND NOT EXISTS(SELECT 1 FROM material WHERE asset_id=attachment.id) RETURNING id`).all(cutoff);
   for (const row of rows) await unlink(assetPath(String(row.id))).catch(() => undefined);
 }
 
@@ -83,7 +92,7 @@ function nameFromHeader(value: string | null) {
   } catch { return 'Вложение'; }
 }
 
-export async function uploadAttachment(request: Request) {
+export async function uploadAttachment(request: Request, material = false) {
   const length = Number(request.headers.get('content-length'));
   if (!request.body || !Number.isSafeInteger(length) || length < 1) {
     throw new AttachmentError(411, 'Не удалось определить размер файла.');
@@ -105,7 +114,7 @@ export async function uploadAttachment(request: Request) {
   let published = false;
   async function sniff() {
     const type = await fileTypeFromBuffer(prefix).catch(() => undefined);
-    if (!type || !allowed.has(type.mime)) throw new AttachmentError(415, 'Этот формат вложения не поддерживается.');
+    if (!type || (!allowed.has(type.mime) && !(material && libraryFormats.has(type.mime)))) throw new AttachmentError(415, 'Этот формат вложения не поддерживается.');
     mime = type.mime;
   }
   const verify = new Transform({
@@ -132,7 +141,7 @@ export async function uploadAttachment(request: Request) {
     await rename(temporary, final);
     published = true;
     const filename = nameFromHeader(request.headers.get('x-intra-filename'));
-    const kind = mime.startsWith('video/') ? 'video' : 'image';
+    const kind = mime.startsWith('video/') ? 'video' : mime.startsWith('image/') ? 'image' : 'file';
     db().prepare('INSERT INTO attachment VALUES(?,?,?,?,?,?)').run(id, filename, mime, kind, size, Date.now());
     return { id, filename, mime, kind, size } satisfies Attachment;
   } catch (reason) {

@@ -36,9 +36,12 @@ try {
     const saved = readChecked(snapshot);
     try {
       if (command === 'inventory' && saved.prepare("SELECT 1 FROM sqlite_schema WHERE name='attachment'").get()) {
+        const materials = saved.prepare("SELECT 1 FROM sqlite_schema WHERE name='material'").get()
+          ? 'OR EXISTS(SELECT 1 FROM material WHERE asset_id=attachment.id)' : '';
         const rows = saved.prepare(`SELECT id,size FROM attachment
           WHERE EXISTS(SELECT 1 FROM entry_attachment WHERE attachment_id=attachment.id)
              OR EXISTS(SELECT 1 FROM version_attachment WHERE attachment_id=attachment.id)
+             ${materials}
           ORDER BY id`).all();
         for (const { id, size } of rows) console.log(id + ' ' + size);
       }

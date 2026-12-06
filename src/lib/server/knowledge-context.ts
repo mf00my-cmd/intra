@@ -60,7 +60,7 @@ function neighbors(object: ObjectRef, includeArchive: boolean, batch = neighborL
         SELECT 1 FROM entry WHERE id=c.${other}_id AND ${entryVisibility} AND id IN (SELECT id FROM live_entry)
       )) OR (c.${other}_kind='task' AND EXISTS(
         SELECT 1 FROM task WHERE id=c.${other}_id AND ${entryVisibility}
-      ))) ORDER BY c.${other}_kind,c.${other}_id,c.relation LIMIT ? OFFSET ?`)
+      )) OR (c.${other}_kind='material' AND EXISTS(SELECT 1 FROM material WHERE id=c.${other}_id AND state='active'))) ORDER BY c.${other}_kind,c.${other}_id,c.relation LIMIT ? OFFSET ?`)
       .all(kind, id, limit, offset) as { id: string; kind: ObjectRef['kind']; relation: 'semantic' | 'inclusion' }[];
     if (rows.length === limit) truncated = true;
     for (const { relation, ...neighbor } of rows.slice(0, batch)) {
@@ -80,6 +80,8 @@ function objectDetails(object: ObjectRef, state: ObjectState, depth: number, inc
         length(plain)>? excerpt FROM entry WHERE id=?`).get(excerptLength, excerptLength, id) : undefined;
   const task = kind === 'task' ? database.prepare(`SELECT title,created_at,updated_at,due_day,due_at,status,priority,
     substr(description,1,?) content,length(description)>? excerpt FROM task WHERE id=?`).get(excerptLength,excerptLength,id) : undefined;
+  const material = kind === 'material' ? database.prepare(`SELECT title,created_at,updated_at,category,url,source,authors,doi,published,
+     substr(description,1,?) content,length(description)>? excerpt FROM material WHERE id=?`).get(excerptLength,excerptLength,id) : undefined;
   const versions = kind === 'entry' ? database.prepare(`SELECT id,title,saved_at,substr(plain,1,?) content,
       length(plain)>? excerpt FROM entry_version WHERE entry_id=? ORDER BY id DESC LIMIT ?`)
     .all(excerptLength, excerptLength, id, itemLimit + 1) : [];
@@ -88,11 +90,12 @@ function objectDetails(object: ObjectRef, state: ObjectState, depth: number, inc
   const chronology = readEvents(object, includeArchive, itemLimit);
   const attachments = kind === 'entry' ? database.prepare(`SELECT a.id,a.filename,a.mime,a.size
       FROM entry_attachment l JOIN attachment a ON a.id=l.attachment_id
-      WHERE l.entry_id=? ORDER BY a.id LIMIT ?`).all(id, itemLimit + 1) : [];
-  return { ...object, state, depth, ...(section ?? entry ?? task),
+      WHERE l.entry_id=? ORDER BY a.id LIMIT ?`).all(id, itemLimit + 1) : kind === 'material' ? database.prepare(`SELECT a.id,a.filename,a.mime,a.size
+      FROM material m JOIN attachment a ON a.id=m.asset_id WHERE m.id=?`).all(id) : [];
+  return { ...object, state, depth, ...(section ?? entry ?? task ?? material),
     versions: versions.slice(0, itemLimit), sources: sources.slice(0, itemLimit),
     events: chronology.items, attachments: attachments.slice(0, itemLimit),
-    truncated: Boolean((entry ?? task)?.excerpt) || versions.some((version) => Boolean(version.excerpt)) || chronology.next !== null || [versions, sources, attachments].some((list) => list.length > itemLimit) };
+    truncated: Boolean((entry ?? task ?? material)?.excerpt) || versions.some((version) => Boolean(version.excerpt)) || chronology.next !== null || [versions, sources, attachments].some((list) => list.length > itemLimit) };
 }
 
 export function extractContext(root: ObjectRef, options: Options) {

@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  let { label = 'Удалить', message, busy = false, onconfirm, oncancel }: {
-    label?: string; message: string; busy?: boolean; onconfirm: () => void; oncancel: () => void
+  let { label = 'Удалить', message, busy = false, delay = 10, onconfirm, oncancel }: {
+    label?: string; message: string; busy?: boolean; delay?: number; onconfirm: () => void; oncancel: () => void
   } = $props();
-  let seconds = $state(10);
+  let countdown = $state<number>();
+  const seconds = $derived(countdown ?? delay);
   onMount(() => {
-    const end = Date.now() + 10_000;
+    if (!delay) return;
+    const end = Date.now() + delay * 1000;
     const timer = setInterval(() => {
-      seconds = Math.max(0, Math.ceil((end - Date.now()) / 1000));
-      if (!seconds) clearInterval(timer);
+      countdown = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      if (!countdown) clearInterval(timer);
     }, 150);
     return () => clearInterval(timer);
   });

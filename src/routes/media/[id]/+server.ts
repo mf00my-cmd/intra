@@ -4,14 +4,14 @@ import { Readable } from 'node:stream';
 import type { RequestHandler } from './$types';
 import { assetPath, getAttachment } from '../../../lib/server/attachments';
 
-const serve: RequestHandler = async ({ params, request }) => {
+const serve: RequestHandler = async ({ params, request, url }) => {
   const item = getAttachment(params.id);
   if (!item) return new Response(null, { status: 404 });
   const path = assetPath(item.id);
   const info = await stat(path).catch(() => null);
   if (!info?.isFile() || info.size !== item.size) return new Response(null, { status: 404 });
   const headers = new Headers({
-    'content-type': item.mime, 'accept-ranges': 'bytes', 'content-disposition': 'inline',
+    'content-type': item.mime, 'accept-ranges': 'bytes', 'content-disposition': url.searchParams.has('download') ? "attachment; filename*=UTF-8''" + encodeURIComponent(item.filename).replace(/'/g,'%27') : 'inline',
     'cross-origin-resource-policy': 'same-origin'
   });
   const range = request.headers.get('range');

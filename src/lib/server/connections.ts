@@ -40,13 +40,14 @@ export function changeConnection(source: ObjectRef, target: ObjectRef, relation:
   db().prepare('INSERT INTO knowledge_connection VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING').run(...values);
 }
 
-const objectTitle = "CASE o.kind WHEN 'section' THEN s.name WHEN 'task' THEN t.title ELSE coalesce(nullif(trim(e.title),''),'Без заголовка') END";
+const objectTitle = "CASE o.kind WHEN 'section' THEN s.name WHEN 'task' THEN t.title WHEN 'material' THEN m.title ELSE coalesce(nullif(trim(e.title),''),'Без заголовка') END";
 const objectColumns = `o.kind, o.object_id id, ${objectTitle} title,
-  CASE o.kind WHEN 'section' THEN '/' WHEN 'task' THEN '/tasks/' ELSE '/entry/' END || o.object_id href`;
+  CASE o.kind WHEN 'section' THEN '/' WHEN 'task' THEN '/tasks/' WHEN 'material' THEN '/materials/item/' ELSE '/entry/' END || o.object_id href`;
 const joinObjects = `LEFT JOIN section s ON o.kind='section' AND s.id=o.object_id
   LEFT JOIN entry e ON o.kind='entry' AND e.id=o.object_id
-  LEFT JOIN task t ON o.kind='task' AND t.id=o.object_id`;
-const visible = "(s.id IN (SELECT id FROM visible_section) OR (e.state!='trash' AND e.id IN (SELECT id FROM visible_entry)) OR t.state!='trash')";
+  LEFT JOIN task t ON o.kind='task' AND t.id=o.object_id
+  LEFT JOIN material m ON o.kind='material' AND m.id=o.object_id`;
+const visible = "(s.id IN (SELECT id FROM visible_section) OR (e.state!='trash' AND e.id IN (SELECT id FROM visible_entry)) OR t.state!='trash' OR m.state='active')";
 
 export function connectionsFor(ref: ObjectRef) {
   return db().prepare(`WITH edges(kind,id,relation,direction) AS (
@@ -64,9 +65,9 @@ export function searchConnectionObjects(ref: ObjectRef, query: string) {
     WHERE ${visible} AND NOT (o.kind=? AND o.object_id=?)
     AND (instr(intra_fold(${objectTitle}),intra_fold(?))>0 OR e.rowid IN (
       SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?
-    ) OR t.rowid IN (SELECT rowid FROM task_fts WHERE task_fts MATCH ?)) ORDER BY intra_fold(${objectTitle}),o.kind,o.object_id LIMIT 30`)
+    ) OR t.rowid IN (SELECT rowid FROM task_fts WHERE task_fts MATCH ?) OR m.rowid IN (SELECT rowid FROM material_fts WHERE material_fts MATCH ?)) ORDER BY intra_fold(${objectTitle}),o.kind,o.object_id LIMIT 30`)
     .all(ref.kind, ref.id, query,
-      terms, terms) as KnowledgeItem[];
+      terms, terms, terms) as KnowledgeItem[];
 }
 
 export const includedSections = (id: string) => connectionsFor({ kind: 'section', id })

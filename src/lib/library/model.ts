@@ -7,6 +7,7 @@ export const sectionIcons = [
 ] as const;
 
 export type Section = {
+  highlighted?: number;
   id: string;
   parent_id: string | null;
   name: string;

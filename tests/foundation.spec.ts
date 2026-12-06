@@ -59,7 +59,8 @@ test('неверный пароль, заставка после входа и �
   for (const label of ['Темы', 'Задачи', 'Материалы', 'Вектор', 'Архив']) {
     if (label === 'Архив') await page.getByRole('button', { name: 'Меню' }).click();
     await page.getByRole('link', { name: new RegExp('^' + label) }).click();
-    await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
+    if (label === 'Задачи') await expect(page.getByRole('navigation', { name: 'Вид календаря' })).toBeVisible();
+    else await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
     if (label === 'Архив') await expect(page.getByRole('navigation', { name: 'Хранилище' })).toBeVisible();
     await page.getByRole('link', { name: 'Главная', exact: true }).click();
   }

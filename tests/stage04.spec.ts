@@ -29,7 +29,7 @@ for (const width of [360,393,412]) {
     await page.setViewportSize({width,height:820});
     await api(page.request);
     await page.goto('/tasks?mode=month&date=2026-12-06&tz=Asia%2FYekaterinburg');
-    await expect(page.getByRole('heading',{name:'Задачи',level:1})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Задачи',level:1})).toHaveCount(0);
     await expect(page.getByRole('link',{name:'Месяц',exact:true})).toHaveAttribute('aria-current','page');
     await page.getByRole('link',{name:'Неделя',exact:true}).tap();
     await expect(page.locator('.task-calendar a')).toHaveCount(7);
@@ -48,12 +48,13 @@ for (const width of [360,393,412]) {
     if (width === 393) await shot(page,'stage04-task-editor');
     await editor.getByRole('button',{name:'Сохранить',exact:true}).tap();
     await expect(page.getByRole('heading',{name:'Проверка календаря ' + width})).toBeVisible();
-    await expect(page.getByText('2026-12-06 · 14:20 · Asia/Yekaterinburg')).toBeVisible();
+    await expect(page.getByText('2026-12-06 · 14:20')).toBeVisible();
     await page.getByLabel('Статус').selectOption('done');
     await expect(page.getByLabel('Статус')).toHaveValue('done');
     await page.goto('/tasks?mode=month&date=2026-12-06');
     await expect(page.locator('.task-calendar a')).toHaveCount(42);
-    await expect(page.locator('.task-calendar [aria-current=date]')).toHaveClass(/has-tasks/);
+    await expect(page.locator('.task-calendar [aria-current=date]')).toHaveAttribute('data-indicator','0');
+    await page.getByText(/^Выполненные ·/).tap();
     await expect(page.getByRole('link',{name:new RegExp('Проверка календаря ' + width)})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (width === 393) await shot(page,'stage04-calendar');
@@ -76,7 +77,7 @@ test('скрытие, порядок, таймер удаления и восс�
   await tree.getByRole('button',{name:'Действия раздела «Вторая ветвь»'}).tap();
   const submenu = page.getByRole('dialog',{name:'Вторая ветвь'});
   await expect(submenu.locator('.context-options button')).toHaveText([
-    'Закрепить','Переименовать','Выше','Ниже','Переместить','Изменить иконку','Скрыть','Удалить'
+    'Закрепить','Переименовать','Выше','Ниже','Переместить','Изменить иконку','Выделить','Скрыть','Удалить'
   ]);
   await shot(page,'stage04-topic-menu');
   await submenu.getByRole('button',{name:'Выше'}).tap();
@@ -174,7 +175,7 @@ test('недельный повтор сохраняет местное врем
   const href = destinations[0]!;
   expect(href).toMatch(/^\/tasks\//);
   expect(href).not.toBe('/tasks/'+id);
-  const repeated = await (await request.get('/api/knowledge?kind=task&id='+href.split('/').at(-1))).json();
+  const repeated = await (await request.get('/api/knowledge?kind=task&id='+new URL(href,origin).pathname.split('/').at(-1))).json();
   expect(repeated.objects[0].due_at).toBe(Date.parse('2026-03-29T07:15:00Z'));
 });
 

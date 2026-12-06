@@ -1,6 +1,7 @@
 <script lang="ts">
   import DeleteConfirmation from './DeleteConfirmation.svelte';
   import IconPicker from './IconPicker.svelte';
+  import { page } from '$app/state';
   import { goto, invalidateAll } from '$app/navigation';
   import { change } from '../library/client';
   import { sectionName } from '../library/model';
@@ -43,7 +44,7 @@
         window.dispatchEvent(new Event('intra-topic-sort-changed'));
       }
       dialog.close();
-      if (catalog) await goto('/notes', { invalidateAll: true });
+      if (catalog && page.url.pathname === '/' + item.id) await goto('/' + (item.parent_id ?? 'notes'), { invalidateAll: true });
       else await invalidateAll();
     } catch (reason) { error = (reason as Error).message; }
     finally { busy = false; }
@@ -62,7 +63,6 @@
 
   function close() {
     dialog.close();
-    if (mode === 'delete') void goto('/notes');
   }
 </script>
 
@@ -78,6 +78,7 @@
       <button disabled={busy} onclick={() => submit({ action: 'sectionOrder', direction: 'down' })}><span class="icon-down"><Icon name="sort-direction" size={17} /></span>Ниже</button>
       <button onclick={() => mode = 'move'}><Icon name="arrow" size={17} />Переместить</button>
       <button onclick={() => mode = 'icon'}><Icon name="layers" size={17} />Изменить иконку</button>
+      <button disabled={busy} onclick={() => submit({ action: 'sectionHighlight', highlighted: !item.highlighted })}><Icon name="edit" size={17} />{item.highlighted ? 'Снять выделение' : 'Выделить'}</button>
       <button disabled={busy} onclick={() => submit({ action: 'sectionVisibility', visibility: 'hidden' }, true)}><Icon name="eyeOff" size={17} />Скрыть</button>
       <button class="danger-action" onclick={confirmDelete}><Icon name="trash" size={17} />Удалить</button>
     </div>

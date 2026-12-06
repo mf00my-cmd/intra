@@ -38,7 +38,7 @@ export function validDay(day: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === day && day >= '1900-01-01' && day < '9999-12-31';
 }
 
-function localTime(day: string, time: string, timezone: string) {
+export function localTime(day: string, time: string, timezone: string) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year:'numeric', month:'2-digit', day:'2-digit',
     hour:'2-digit', minute:'2-digit', hourCycle:'h23' });
   function shown(at: number) {
@@ -168,9 +168,15 @@ export function dayInZone(at: number, timezone: string) {
 export function calendarTasks(start: string, end: string, selected: string, timezone: string, overduePage: number, undatedPage: number) {
   const today = dayInZone(Date.now(),timezone);
   const day = (item: Pick<Task,'due_at'|'due_day'>) => item.due_at === null ? item.due_day : dayInZone(item.due_at, timezone);
-  const dated = db().prepare(`SELECT id,due_at,due_day FROM task WHERE state='active' AND due_day BETWEEN date(?,'-1 day') AND date(?,'+1 day')
-    ORDER BY due_day,due_at,id`).all(start,end) as Pick<Task,'id'|'due_at'|'due_day'>[];
-  const indicators = [...new Set(dated.map(day).filter((value): value is string => Boolean(value && value >= start && value <= end)))];
+  const dated = db().prepare(`SELECT id,due_at,due_day,status,priority FROM task WHERE state='active' AND due_day BETWEEN date(?,'-1 day') AND date(?,'+1 day')
+    ORDER BY due_day,due_at,id`).all(start,end) as Pick<Task,'id'|'due_at'|'due_day'|'status'|'priority'>[];
+  const indicators: Record<string, number> = {};
+  for (const task of dated) {
+    const date = day(task);
+    if (!date || date < start || date > end) continue;
+    const level = task.status === 'done' ? 0 : Math.max(1,task.priority);
+    indicators[date] = Math.max(indicators[date] ?? 0,level);
+  }
   const selectedIds = dated.filter((item) => day(item) === selected).map(({ id }) => id);
   const selectedTasks = db().prepare(`SELECT ${summary} FROM task
     WHERE id IN (SELECT value FROM json_each(?)) ORDER BY pinned DESC,due_at,priority DESC,id`)
@@ -178,11 +184,12 @@ export function calendarTasks(start: string, end: string, selected: string, time
   const overdue = db().prepare(`SELECT ${summary} FROM task WHERE state='active' AND status!='done' AND
     (due_at<? OR (due_at IS NULL AND due_day<?)) ORDER BY pinned DESC,due_day,due_at,id LIMIT 31 OFFSET ?`)
     .all(Date.now(),today,(overduePage - 1)*30) as Task[];
-  const undated = db().prepare(`SELECT ${summary} FROM task WHERE state='active' AND due_day IS NULL ORDER BY status='done',pinned DESC,priority DESC,id LIMIT 31 OFFSET ?`).all((undatedPage - 1)*30) as Task[];
+  const undated = db().prepare(`SELECT ${summary} FROM task WHERE state='active' AND due_day IS NULL AND (parent_task IS NULL OR parent_task NOT IN (SELECT id FROM task WHERE state='active')) ORDER BY status='done',pinned DESC,priority DESC,id LIMIT 31 OFFSET ?`).all((undatedPage - 1)*30) as Task[];
   const now = Date.now();
   const reminders = db().prepare(`SELECT ${summary} FROM task WHERE state='active' AND status!='done' AND reminder_minutes IS NOT NULL AND (
       (due_at>=? AND due_at-reminder_minutes*60000<=?) OR (due_at IS NULL AND due_day=?)
     ) ORDER BY pinned DESC,due_day,due_at,id LIMIT 100`).all(now,now,today) as Task[];
-  return { today, indicators, reminders, selectedTasks, overdue:overdue.slice(0,30), undated:undated.slice(0,30),
+  return { today, indicators, reminders, selectedTasks:selectedTasks.filter((task) => task.status !== 'done'),
+    completed:selectedTasks.filter((task) => task.status === 'done'), overdue:overdue.slice(0,30), undated:undated.slice(0,30),
     overdueMore:overdue.length > 30, undatedMore:undated.length > 30 };
 }

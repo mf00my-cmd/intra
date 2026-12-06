@@ -1,0 +1,42 @@
+name: Deploy INTRA
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Confirmed full main commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: intra-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: intra-production
+    timeout-minutes: 45
+    steps:
+      - name: Validate main and deploy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.commit }}
+          HOST: ${{ secrets.INTRA_DEPLOY_HOST }}
+          KEY: ${{ secrets.INTRA_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.INTRA_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$TARGET" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$KEY" > "$ssh_dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 \
+            -i "$ssh_dir/key" -- "intra-release@$HOST" "deploy $TARGET"
+          printf 'INTRA deploy verified for `%s`.\n' "$TARGET" >> "$GITHUB_STEP_SUMMARY"

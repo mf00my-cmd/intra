@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+check_free() {
+  local path=$1 minimum=$2 label=$3 free inodes
+  [[ -n "$path" ]]
+  free=$(df -Pk -- "$path" | awk 'END {print $4}')
+  inodes=$(df -Pi -- "$path" | awk 'END {print $4}')
+  [[ "$free" =~ ^[0-9]+$ && "$inodes" =~ ^[0-9]+$ ]]
+  if (( free < minimum || inodes < 8192 )); then
+    printf '%s: свободно %s МиБ и %s inode, требуется не менее %s МиБ и 8192 inode.\n' \
+      "$label" "$((free / 1024))" "$inodes" "$(((minimum + 1023) / 1024))" >&2
+    return 1
+  fi
+  printf '%s: свободно %s МиБ, резерв %s МиБ.\n' "$label" "$((free / 1024))" "$(((minimum + 1023) / 1024))"
+}
+
+mode=${1:-}
+case "$mode" in
+  backup|release)
+    directory=${2:?Укажите существующий каталог для копий.}
+    unset INTRA_DOMAIN
+    compose=(docker compose --file compose.yaml --project-name intra --env-file .env.production)
+    app=$("${compose[@]}" exec -T app du -sk /data /media | awk '{n+=$1} END {if(NR==2) print n}')
+    caddy=$("${compose[@]}" exec -T caddy du -sk /data /config | awk '{n+=$1} END {if(NR==2) print n}')
+    [[ "$app" =~ ^[0-9]+$ && "$caddy" =~ ^[0-9]+$ ]]
+    # SQLite verification also needs temporary space on the Docker filesystem.
+    required=$(( (app + caddy) * 2 + 524288 ))
+    check_free "$directory" "$required" 'Резервная копия'
+    docker_root=$(docker info --format '{{.DockerRootDir}}')
+    check_free "$docker_root" "$required" 'Docker для проверки копии'
+    if [[ "$mode" == release ]]; then
+      check_free "$docker_root" "$((required + 2097152))" 'Резервная копия и сборка'
+    fi
+    ;;
+  build)
+    docker_root=$(docker info --format '{{.DockerRootDir}}')
+    check_free "$docker_root" 2097152 'Сборка Docker'
+    ;;
+  *) printf '%s\n' 'Команды: bash deploy/preflight backup КАТАЛОГ | release КАТАЛОГ | build' >&2; exit 64 ;;
+esac
