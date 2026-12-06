@@ -1,3 +1,6 @@
+import { branchSize } from '../../../lib/server/section-lifecycle';
+import { getSection } from '../../../lib/server/library';
+import { KnowledgeError } from '../../../lib/server/knowledge-objects';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { AttachmentError } from '../../../lib/server/attachments';
@@ -33,12 +36,14 @@ export const POST: RequestHandler = async ({ request, url }) => {
   try {
     return json(mutate(command.data));
   } catch (error) {
-    if (error instanceof LibraryError || error instanceof ConnectionError || error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
+    if (error instanceof KnowledgeError || error instanceof LibraryError || error instanceof ConnectionError || error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
     return json({ message: 'Не удалось сохранить изменения. Повторите попытку.' }, { status: 500 });
   }
 };
 
 export const GET: RequestHandler = ({ url }) => {
+  const branch = url.searchParams.get('branch');
+  if (branch) return getSection(branch) ? json(branchSize(branch)) : json({ message: 'Раздел не найден.' }, { status: 404 });
   if (url.searchParams.has('object')) {
     const source = objectRef.safeParse({ id: url.searchParams.get('object'), kind: url.searchParams.get('kind') });
     if (!source.success) return json({ message: 'Неизвестный объект.' }, { status: 422 });

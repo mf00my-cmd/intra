@@ -442,7 +442,7 @@ test('сортировка ветки сохраняет ручной поряд
   await page.goto('/' + root.id);
   await page.getByRole('button', { name: 'Дерево подтем' }).tap();
   const tree = page.getByRole('dialog', { name: 'Дерево подтем' });
-  const branches = tree.getByRole('link', { name: /^(Булавка|Янтарь|Агат)$/ });
+  const branches = tree.getByRole('link', { name: /^(Булавка|Янтарь|Агат)$/ }).locator('.topic-name');
   const sort = page.getByRole('dialog', { name: 'Сортировка тем' });
   async function choose(label: string, reverse = false) {
     await tree.getByRole('button', { name: 'Сортировка тем', exact: true }).tap();

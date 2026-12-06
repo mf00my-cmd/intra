@@ -1,3 +1,5 @@
+import { emptyTrash, setVisibility } from './section-lifecycle';
+import { taskCommands, mutateTask } from './tasks';
 import { randomUUID } from 'node:crypto';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
@@ -31,10 +33,10 @@ function required<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-export const sectionsList = () => db().prepare(`SELECT s.*, EXISTS(SELECT 1 FROM section_pin sp WHERE sp.section_id=s.id) pinned,
+export const sectionsList = (visibleOnly = false) => db().prepare(`SELECT s.*, EXISTS(SELECT 1 FROM section_pin sp WHERE sp.section_id=s.id) pinned,
     (SELECT json_group_array(c.target_id) FROM knowledge_connection c
       WHERE c.source_kind='section' AND c.source_id=s.id AND c.target_kind='section' AND c.relation='inclusion') included_ids
-    FROM section s ORDER BY position,id`).all() as Section[];
+    FROM section s ${visibleOnly ? "WHERE s.id IN (SELECT id FROM visible_section)" : ""} ORDER BY position,id`).all() as Section[];
 export function childCounts(parent: string) {
   const rows = db().prepare(`WITH RECURSIVE tree(root,id) AS (
     SELECT id,id FROM section WHERE parent_id=?
@@ -52,7 +54,7 @@ const entries = (sql: string, ...args: SQLInputValue[]) => db().prepare(sql).all
 
 export function pins(scope: string) {
   return entries(`SELECT ${compactColumns} FROM entry_pin p JOIN entry e ON e.id=p.entry_id
-    WHERE p.scope=? AND e.state='active' ORDER BY p.position,p.entry_id`, scope);
+    WHERE p.scope=? AND e.state='active' AND e.id IN (SELECT id FROM visible_entry) ORDER BY p.position,p.entry_id`, scope);
 }
 
 export const pinScopes = (id: string) => db().prepare(
@@ -60,12 +62,12 @@ export const pinScopes = (id: string) => db().prepare(
 ).all(id).map((row) => String(row.scope));
 
 export const recent = (viewed = false) => entries(
-  `SELECT ${columns} FROM entry e WHERE e.state='active' AND ${viewed ? 'e.viewed_at IS NOT NULL' : 'e.draft=0'}
+  `SELECT ${columns} FROM entry e WHERE e.state='active' AND e.id IN (SELECT id FROM visible_entry) AND ${viewed ? 'e.viewed_at IS NOT NULL' : 'e.draft=0'}
   ORDER BY ${viewed ? 'e.viewed_at' : 'e.updated_at'} DESC,e.id LIMIT 6`
 );
 
 export function related(id: string) {
-  return entries(`SELECT ${columns} FROM entry e WHERE e.state!='trash' AND (
+  return entries(`SELECT ${columns} FROM entry e WHERE e.state!='trash' AND e.id IN (SELECT id FROM live_entry) AND (
     e.id IN (SELECT target FROM entry_link WHERE source=?) OR e.id IN (SELECT source FROM entry_link WHERE target=?) OR
     e.id IN (SELECT target FROM entry_manual_link WHERE source=?) OR
     e.id IN (SELECT source FROM entry_manual_link WHERE target=?))
@@ -75,7 +77,7 @@ export function related(id: string) {
 export function manualNotes(id: string) {
   return entries(`SELECT ${compactColumns} FROM entry e JOIN entry_manual_link l
     ON (l.source=? AND l.target=e.id) OR (l.target=? AND l.source=e.id)
-    WHERE e.state!='trash' ORDER BY e.updated_at DESC,e.id`, id, id);
+    WHERE e.state!='trash' AND e.id IN (SELECT id FROM live_entry) ORDER BY e.updated_at DESC,e.id`, id, id);
 }
 
 export function linkedTopics(id: string) {
@@ -125,13 +127,14 @@ function conditions(filter: Filter) {
     args.push(filter.section);
   }
   const predicates: string[] = [];
+  if (filter.state !== 'trash') predicates.push('e.id IN (SELECT id FROM visible_entry)');
   if (filter.state === 'searchable') predicates.push("e.state!='trash'");
   else {
     predicates.push('e.state=?');
     args.push(filter.state ?? 'active');
   }
   if (filter.section) {
-    if (filter.nested) predicates.push('(e.section_id IN (SELECT id FROM tree) OR EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id IN (SELECT id FROM tree)))');
+    if (filter.nested) predicates.push('(e.section_id IN (SELECT id FROM tree INTERSECT SELECT id FROM visible_section) OR EXISTS(SELECT 1 FROM entry_section_link l WHERE l.entry_id=e.id AND l.section_id IN (SELECT id FROM tree INTERSECT SELECT id FROM visible_section)))');
     else if (filter.physicalOnly) {
       predicates.push('e.section_id=?');
       args.push(filter.section);
@@ -194,7 +197,15 @@ export function calendar(filter: Filter) {
 
 function sectionOrder(id: string, direction: 'up' | 'down') {
   const section = requireSection(id);
-  const order = sectionsList().filter((item) => item.parent_id === section.parent_id);
+  const siblings = sectionsList().filter((item) => item.parent_id === section.parent_id && item.visibility !== 'trash');
+  const pin = Boolean(siblings.find((item) => item.id === id)?.pinned);
+  // Normalize imported or promoted siblings that may share a position.
+  const update = db().prepare('UPDATE section SET position=? WHERE id=?');
+  siblings.forEach((item, index) => {
+    if (item.position !== index + 1) update.run(index + 1, item.id);
+    item.position = index + 1;
+  });
+  const order = siblings.filter((item) => item.visibility !== 'hidden' && Boolean(item.pinned) === pin);
   reorder(order, id, direction, (item, position) => db().prepare('UPDATE section SET position=? WHERE id=?').run(position, item));
 }
 
@@ -256,6 +267,9 @@ const direction = z.enum(['up', 'down']);
 const icon = z.enum(sectionIcons.map(([name]) => name));
 const revision = z.number().int().nonnegative();
 export const commandSchema = z.discriminatedUnion('action', [
+  ...taskCommands,
+  z.object({ action: z.literal('sectionVisibility'), id, visibility: z.enum(['visible','hidden','trash']) }),
+  z.object({ action: z.literal('emptyTrash'), confirm: z.literal(true) }),
   z.object({ action: z.literal('section'), id: id.optional(), parent: id.nullable(), name: z.string().trim().min(1).max(80), icon }),
   z.object({ action: z.literal('sectionPin'), id, pinned: z.boolean() }),
   z.object({ action: z.literal('link'), id, target: id, kind: z.enum(['note', 'topic']), linked: z.boolean() }),
@@ -280,6 +294,10 @@ export const commandSchema = z.discriminatedUnion('action', [
 export function mutate(command: z.infer<typeof commandSchema>) {
   return transaction(db(), () => {
     switch (command.action) {
+      case 'sectionVisibility': setVisibility(command.id, command.visibility); break;
+      case 'emptyTrash': emptyTrash(); break;
+      case 'taskSave': case 'taskStatus': case 'taskState': case 'taskPin': case 'taskErase':
+        return mutateTask(command);
       case 'section': {
         const { id, parent, name, icon } = command;
         if (parent) requireSection(parent);

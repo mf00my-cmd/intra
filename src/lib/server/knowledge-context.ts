@@ -30,27 +30,36 @@ function neighbors(object: ObjectRef, includeArchive: boolean, batch = neighborL
   const database = db();
   const entryVisibility = includeArchive ? "state!='trash'" : "state='active'";
   if (kind === 'section') {
-    if (!offset) collect(database.prepare("SELECT parent_id id,'section' kind FROM section WHERE id=? AND parent_id IS NOT NULL")
+    if (!offset) collect(database.prepare("SELECT parent_id id,'section' kind FROM section WHERE id=? AND parent_id IN (SELECT id FROM live_section)")
       .all(id) as { id: string; kind: 'section' }[], 'parent', true);
-    collect(database.prepare("SELECT id,'section' kind FROM section WHERE parent_id=? ORDER BY position,id LIMIT ? OFFSET ?")
+    collect(database.prepare("SELECT id,'section' kind FROM section WHERE parent_id=? AND id IN (SELECT id FROM live_section) ORDER BY position,id LIMIT ? OFFSET ?")
       .all(id, limit, offset) as { id: string; kind: 'section' }[], 'parent');
-    collect(database.prepare(`SELECT id,'entry' kind FROM entry WHERE section_id=? AND ${entryVisibility}
+    collect(database.prepare(`SELECT id,'entry' kind FROM entry WHERE section_id=? AND ${entryVisibility} AND id IN (SELECT id FROM live_entry)
       ORDER BY position,id LIMIT ? OFFSET ?`).all(id, limit, offset) as { id: string; kind: 'entry' }[], 'parent');
-  } else {
-    if (!offset) collect(database.prepare("SELECT section_id id,'section' kind FROM entry WHERE id=?").all(id) as { id: string; kind: 'section' }[], 'parent', true);
+  } else if (kind === 'entry') {
+    if (!offset) collect(database.prepare("SELECT section_id id,'section' kind FROM entry WHERE id=? AND section_id IN (SELECT id FROM live_section)").all(id) as { id: string; kind: 'section' }[], 'parent', true);
     for (const [own, other, incoming] of [['source','target',false],['target','source',true]] as const) {
       collect(database.prepare(`SELECT e.id,'entry' kind FROM entry_link l JOIN entry e ON e.id=l.${other}
-        WHERE l.${own}=? AND e.${entryVisibility} ORDER BY e.id LIMIT ? OFFSET ?`)
+        WHERE l.${own}=? AND e.${entryVisibility} AND e.id IN (SELECT id FROM live_entry) ORDER BY e.id LIMIT ? OFFSET ?`)
         .all(id, limit, offset) as { id: string; kind: 'entry' }[], 'text', incoming);
     }
+  }
+
+  if (kind === 'task') {
+    if (!offset) collect(database.prepare(`SELECT p.id,'task' kind FROM task t JOIN task p ON p.id=t.parent_task
+      WHERE t.id=? AND p.${entryVisibility}`).all(id) as { id:string; kind:'task' }[], 'parent', true);
+    collect(database.prepare(`SELECT id,'task' kind FROM task WHERE parent_task=? AND ${entryVisibility}
+      ORDER BY id LIMIT ? OFFSET ?`).all(id,limit,offset) as { id:string; kind:'task' }[], 'parent');
   }
 
   for (const [own, other, incoming] of [['source','target',false],['target','source',true]] as const) {
     const rows = database.prepare(`SELECT c.${other}_id id,c.${other}_kind kind,c.relation
       FROM knowledge_connection c
       WHERE c.${own}_kind=? AND c.${own}_id=?
-      AND (c.${other}_kind='section' OR (c.${other}_kind='entry' AND EXISTS(
-        SELECT 1 FROM entry WHERE id=c.${other}_id AND ${entryVisibility}
+      AND ((c.${other}_kind='section' AND c.${other}_id IN (SELECT id FROM live_section)) OR (c.${other}_kind='entry' AND EXISTS(
+        SELECT 1 FROM entry WHERE id=c.${other}_id AND ${entryVisibility} AND id IN (SELECT id FROM live_entry)
+      )) OR (c.${other}_kind='task' AND EXISTS(
+        SELECT 1 FROM task WHERE id=c.${other}_id AND ${entryVisibility}
       ))) ORDER BY c.${other}_kind,c.${other}_id,c.relation LIMIT ? OFFSET ?`)
       .all(kind, id, limit, offset) as { id: string; kind: ObjectRef['kind']; relation: 'semantic' | 'inclusion' }[];
     if (rows.length === limit) truncated = true;
@@ -69,6 +78,8 @@ function objectDetails(object: ObjectRef, state: ObjectState, depth: number, inc
   const entry = kind === 'entry'
     ? database.prepare(`SELECT title,created_at,updated_at,revision,substr(plain,1,?) content,
         length(plain)>? excerpt FROM entry WHERE id=?`).get(excerptLength, excerptLength, id) : undefined;
+  const task = kind === 'task' ? database.prepare(`SELECT title,created_at,updated_at,due_day,due_at,status,priority,
+    substr(description,1,?) content,length(description)>? excerpt FROM task WHERE id=?`).get(excerptLength,excerptLength,id) : undefined;
   const versions = kind === 'entry' ? database.prepare(`SELECT id,title,saved_at,substr(plain,1,?) content,
       length(plain)>? excerpt FROM entry_version WHERE entry_id=? ORDER BY id DESC LIMIT ?`)
     .all(excerptLength, excerptLength, id, itemLimit + 1) : [];
@@ -78,10 +89,10 @@ function objectDetails(object: ObjectRef, state: ObjectState, depth: number, inc
   const attachments = kind === 'entry' ? database.prepare(`SELECT a.id,a.filename,a.mime,a.size
       FROM entry_attachment l JOIN attachment a ON a.id=l.attachment_id
       WHERE l.entry_id=? ORDER BY a.id LIMIT ?`).all(id, itemLimit + 1) : [];
-  return { ...object, state, depth, ...(section ?? entry),
+  return { ...object, state, depth, ...(section ?? entry ?? task),
     versions: versions.slice(0, itemLimit), sources: sources.slice(0, itemLimit),
     events: chronology.items, attachments: attachments.slice(0, itemLimit),
-    truncated: Boolean(entry?.excerpt) || versions.some((version) => Boolean(version.excerpt)) || chronology.next !== null || [versions, sources, attachments].some((list) => list.length > itemLimit) };
+    truncated: Boolean((entry ?? task)?.excerpt) || versions.some((version) => Boolean(version.excerpt)) || chronology.next !== null || [versions, sources, attachments].some((list) => list.length > itemLimit) };
 }
 
 export function extractContext(root: ObjectRef, options: Options) {

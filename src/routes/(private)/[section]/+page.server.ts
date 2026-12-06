@@ -1,5 +1,7 @@
+import { specialSections, trashCount } from '../../../lib/server/section-lifecycle';
+import { getTask, tasksByState, type Task } from '../../../lib/server/tasks';
 import { withTopicMetrics } from '../../../lib/server/topic-metrics';
-import { includedSections } from '../../../lib/server/connections';
+import { connectionsFor, includedSections } from '../../../lib/server/connections';
 import { listAttachments } from '../../../lib/server/attachments';
 import { error } from '@sveltejs/kit';
 import { calendar, calendarBounds, catalog, childCounts, getSection, pageNumber, pins, recent, sectionsList } from '../../../lib/server/library';
@@ -10,7 +12,9 @@ export const load: PageServerLoad = ({ params, url }) => {
   const section = getSection(params.section);
   const state: EntryState = params.section === 'archive' ? 'archive' : params.section === 'trash' ? 'trash' : 'active';
   if (!section && state === 'active') error(404, 'Раздел не найден');
-  const sections = sectionsList();
+  const allSections = sectionsList();
+  const sections = sectionsList(true);
+  if (section && !sections.some(({ id }) => id === section.id)) error(404, 'Раздел скрыт или в корзине');
   const requestedMode = url.searchParams.get('mode') ?? '';
   const mode = section && ['all', 'dates', 'recent'].includes(requestedMode) ? requestedMode : 'sections';
   const date = url.searchParams.get('date') ?? '';
@@ -25,7 +29,7 @@ export const load: PageServerLoad = ({ params, url }) => {
   const path = [];
   let parent = section?.parent_id;
   while (parent && path.length < sections.length) {
-    const item = sections.find(({ id }) => id === parent);
+    const item = allSections.find(({ id }) => id === parent);
     if (!item) break;
     path.unshift(item);
     parent = item.parent_id;
@@ -39,13 +43,19 @@ export const load: PageServerLoad = ({ params, url }) => {
     nested: mode === 'all' || mode === 'dates', skipPins: mode === 'sections' && !topic,
     pinFirst: Boolean(topic), from, to, onlyPinned, withAssets };
   const treeSections = topic || topicsOnly ? withTopicMetrics(sections) : sections;
+  const taskPage = state === 'active' ? { items:[],more:false } : tasksByState(state,page);
   return {
+    trashRoots: state === 'trash' ? specialSections('trash') : [], trashCount: state === 'trash' ? trashCount() : 0,
+    includedTasks: section && !topicsOnly ? connectionsFor({ kind:'section',id:section.id })
+      .filter((edge) => edge.kind === 'task' && edge.relation === 'inclusion' && edge.direction === 'out')
+      .map((edge) => getTask(edge.id)).filter((task): task is Task => task?.state === 'active') : [],
+    taskItems: taskPage.items, taskMore: taskPage.more,
     topic, topicNavigation: topic ? { current: section, path, sections: treeSections } : undefined, from, to, onlyPinned, withAssets, media, mediaKind,
-    section, sections: treeSections, state, path, mode, period, page, sort,
-    included: section && !topicsOnly ? includedSections(section.id).filter((item) =>
-      !sections.some((candidate) => candidate.id === item.id && candidate.parent_id === section.id)) : [],
+    section, sections: treeSections, state, path: path.filter((item) => sections.some(({ id }) => id === item.id)), mode, period, page, sort,
+    included: section && !topicsOnly ? includedSections(section.id).filter((item) => sections.some(({ id }) => id === item.id) &&
+      !sections.some((candidate) => candidate.id === item.id && candidate.parent_id === section.id && candidate.visibility === 'visible')) : [],
     counts: section && !topicsOnly ? childCounts(section.id) : {},
-    children: section ? sections.filter((item) => item.parent_id === section.id) : [],
+    children: section ? sections.filter((item) => item.parent_id === section.id && item.visibility !== 'hidden' && item.visibility !== 'trash') : [],
     pinned: section && !topicsOnly && !topic && mode === 'sections' ? pins(section.id) : [],
     results: topicsOnly || (mode === 'dates' && period.length !== 10) ? { items: [], more: false } : catalog(filter),
     periods: !topicsOnly && mode === 'dates' && period.length !== 10 ? calendar(filter) : [],
