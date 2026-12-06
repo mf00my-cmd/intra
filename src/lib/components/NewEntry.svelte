@@ -19,7 +19,7 @@
   }
 </script>
 {#if message}<p role="alert" class="library-alert">{message}</p>{/if}
-<button type="button" class="quiet" disabled={busy}
+<button type="button" class="icon-button" title="Новая запись" disabled={busy}
   aria-label="Новая запись" onclick={create}>
-  <Icon name="plus" size={17} />Новая запись
+  <Icon name="plus" size={21} />
 </button>

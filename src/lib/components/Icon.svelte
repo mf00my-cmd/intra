@@ -2,7 +2,10 @@
   let { name, size = 22 }: { name: string; size?: number } = $props();
 
   const paths: Record<string, string> = {
-    vector: 'M4 20h16 M4 20V4 M7 16l5-5 3 2 5-7 M15 6h5v5',
+    layers: 'M12 3 3 8l9 5 9-5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
+    'panel-left': 'M3.5 5h17v14h-17z M9 5v14',
+    close: 'M6 6l12 12M18 6 6 18',
+    vector: 'M12 6.5 13.5 10.5 17.5 12 13.5 13.5 12 17.5 10.5 13.5 6.5 12 10.5 10.5z M5 7a8.6 8.6 0 0 1 14 0 M5 17a8.6 8.6 0 0 0 14 0 M6 3.5a10.5 10.5 0 0 0 0 17 M18 3.5a10.5 10.5 0 0 1 0 17',
     clip: 'M8 13l6-6a2 2 0 1 1 3 3l-8 8a4 4 0 0 1-6-6l9-9a5 5 0 0 1 7 7l-9 9',
     trash: 'M4 6h16 M9 6V4h6v2 M6 6l1 14h10l1-14 M10 10v6 M14 10v6',
     focus: 'M8 4H4v4 M16 4h4v4 M20 16v4h-4 M4 16v4h4',
@@ -31,6 +34,6 @@
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-  stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  stroke-width={name === 'vector' ? 1 : 1.5} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d={paths[name]} />
 </svg>

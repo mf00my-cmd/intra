@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrandHorizon from '../../lib/components/BrandHorizon.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
@@ -7,9 +8,7 @@
 <svelte:head><title>INTRA · Главная</title></svelte:head>
 <div class="home-identity">
   <h1 class="brand">INTRA</h1>
-  <svg class="home-arc" viewBox="0 0 124 17" width="124" height="17" aria-hidden="true">
-    <path d="M4 3 Q62 23 120 3" fill="none" stroke="white" stroke-width="1" stroke-linecap="round" />
-  </svg>
+  <BrandHorizon />
 </div>
 <nav class="section-grid home-grid" aria-label="Разделы">
   {#each data.roots as section (section.id)}
@@ -19,7 +18,3 @@
     </a>
   {/each}
 </nav>
-
-<div class="home-pins">
-  <a class="icon-button" href="/pinned" aria-label="Закреплённое"><Icon name="pin" /></a>
-</div>
