@@ -167,9 +167,14 @@ test('недельный повтор сохраняет местное врем
   expect(original.objects[0].due_at).toBe(Date.parse('2026-03-22T08:15:00Z'));
   await call({action:'taskStatus',id,status:'done'});
   await page.goto('/tasks?mode=day&date=2026-03-29&tz=Europe%2FBerlin');
-  const href = await page.getByRole('link',{name:new RegExp(title)}).getAttribute('href');
+  const links = await page.getByRole('link',{name:new RegExp(title)})
+    .evaluateAll((anchors) => anchors.map((anchor) => anchor.getAttribute('href')));
+  const destinations = [...new Set(links)];
+  expect(destinations).toHaveLength(1);
+  const href = destinations[0]!;
   expect(href).toMatch(/^\/tasks\//);
-  const repeated = await (await request.get('/api/knowledge?kind=task&id='+href!.split('/').at(-1))).json();
+  expect(href).not.toBe('/tasks/'+id);
+  const repeated = await (await request.get('/api/knowledge?kind=task&id='+href.split('/').at(-1))).json();
   expect(repeated.objects[0].due_at).toBe(Date.parse('2026-03-29T07:15:00Z'));
 });
 
@@ -240,6 +245,7 @@ test('миграции 007 и 008 с базы 03.2.1 сохраняют данн
     expect(migrated.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
     migrated.exec("UPDATE section SET visibility='hidden' WHERE id='other'");
     migrated.exec("INSERT INTO task(id,title,timezone,created_at,updated_at) VALUES('survivor','Сохранённая задача','UTC',20,20)");
+    const upgradedExpected = snapshot(migrated);
     migrated.close();
     const upgraded = spawnSync(process.execPath,['deploy/sqlite.mjs','backup']);
     expect(upgraded.status).toBe(0);
@@ -249,7 +255,7 @@ test('миграции 007 и 008 с базы 03.2.1 сохраняют данн
     expect(restored.prepare("SELECT visibility FROM section WHERE id='other'").get()?.visibility).toBe('hidden');
     expect(restored.prepare("SELECT object_id FROM knowledge_object WHERE kind='task'").get()?.object_id).toBe('survivor');
     expect(restored.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-    expect(snapshot(restored)).toEqual(expected);
+    expect(snapshot(restored)).toEqual(upgradedExpected);
     restored.close();
     process.env.INTRA_DB=join(dir,'restored.sqlite');
     expect(spawnSync(process.execPath,['deploy/sqlite.mjs','restore'],{input:backup.stdout}).status).toBe(0);
