@@ -14,6 +14,10 @@ export type Section = {
   position: number;
   pinned?: number;
   included_ids?: string;
+  created_at?: number | null;
+  activity_at?: number | null;
+  note_count?: number;
+  topic_count?: number;
 };
 
 export type EntryState = 'active' | 'archive' | 'trash';

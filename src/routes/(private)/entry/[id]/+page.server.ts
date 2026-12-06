@@ -1,3 +1,4 @@
+import { withTopicMetrics } from '../../../../lib/server/topic-metrics';
 import { createHash } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { getEntry, getVersion, linkedTopics, pageNumber, pinScopes, related, sectionsList, versions } from '../../../../lib/server/library';
@@ -27,7 +28,7 @@ export const load: PageServerLoad = ({ params, url, cookies }) => {
     parent = ancestor.parent_id;
   }
   return {
-    entry, sections, topicNavigation: path[0]?.id === 'notes' ? { current, path, sections } : undefined, scopes: pinScopes(entry.id), related: related(entry.id), linkedTopics: linkedTopics(entry.id),
+    entry, sections, topicNavigation: path[0]?.id === 'notes' ? { current, path, sections: withTopicMetrics(sections) } : undefined, scopes: pinScopes(entry.id), related: related(entry.id), linkedTopics: linkedTopics(entry.id),
     versions: allVersions, version, historyPage, hasVersions: historyPage > 1 || allVersions.items.length > 0,
     from,
     find: (url.searchParams.get('find') ?? '').trim().slice(0, 120),

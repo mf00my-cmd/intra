@@ -16,5 +16,17 @@ export const load: PageServerLoad = ({ url }) => {
     query: q, state: scope === 'archive' ? 'archive' : scope === 'active' ? 'active' : 'searchable',
     from, to, section: section || undefined, nested: true, sort, page
   }) : { items: [], more: false };
-  return { q, scope, from, to, section, sections, sort, page, results, searched };
+  const byId = new Map(sections.map((item) => [item.id, item]));
+  const matches = !section && scope !== 'archive' && !from && !to && q
+    ? sections.filter((item) => {
+        if (!item.name.toLocaleLowerCase('ru').includes(q.toLocaleLowerCase('ru'))) return false;
+        let parent = item.parent_id;
+        for (let depth = 0; parent && depth < sections.length; depth++) {
+          if (parent === 'notes') return true;
+          parent = byId.get(parent)?.parent_id ?? null;
+        }
+        return false;
+      }).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })) : [];
+  return { q, scope, from, to, section, sections, sort, page, results, searched,
+    topics: matches.slice((page - 1) * 20, page * 20), moreTopics: matches.length > page * 20 };
 };

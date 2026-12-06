@@ -397,3 +397,6 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .included-sections .entry-link { display: flex; align-items: center; gap: 8px; }
 .home-identity .brand-lockup > .brand { display: block; }
 .topic-included { padding-inline-start: 14px; }
+.topic-sort .context-options > button { justify-content: space-between; }
+.topic-sort .context-options > button[aria-pressed=true] { background: #1b1b1b; }
+.sort-direction.descending svg { transform: rotate(180deg); }

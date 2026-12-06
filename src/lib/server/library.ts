@@ -234,7 +234,7 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
   const snapshot = changed && (restore || (!entry.draft && now - entry.version_at >= versionWindow));
   if (snapshot) writeVersion(entry, now);
   db().prepare(`UPDATE entry SET title=?,document=?,plain=?,revision=revision+1,updated_at=?,
-    version_at=?,draft=? WHERE id=?`).run(title, document, plain, now,
+    version_at=?,draft=? WHERE id=?`).run(title, document, plain, changed ? now : entry.updated_at,
       snapshot ? now : entry.version_at, finish ? 0 : entry.draft, entry.id);
   db().prepare('DELETE FROM entry_link WHERE source=?').run(entry.id);
   const link = db().prepare('INSERT OR IGNORE INTO entry_link SELECT ?,id FROM entry WHERE id=? AND id!=?');
@@ -290,7 +290,7 @@ export function mutate(command: z.infer<typeof commandSchema>) {
           return { id };
         }
         const key = randomUUID();
-        db().prepare('INSERT INTO section VALUES(?,?,?,?,?)').run(key, parent, name, icon, nextSection(parent));
+        db().prepare('INSERT INTO section(id,parent_id,name,icon,position,created_at) VALUES(?,?,?,?,?,?)').run(key, parent, name, icon, nextSection(parent), Date.now());
         return { id: key };
       }
       case 'sectionPin':
