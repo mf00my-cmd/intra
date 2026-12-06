@@ -4,12 +4,12 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 usage() {
-  printf '%s\n' 'Команды: bash deploy/intra install ДОМЕН | update | password | status'
+  printf '%s\n' 'Команды: bash deploy/intra install ДОМЕН | update | password | status | backup КАТАЛОГ | verify КАТАЛОГ | restore КАТАЛОГ --confirm'
 }
 
 command_name=${1:-}
 case "$command_name" in
-  install|update|password|status) ;;
+  install|update|password|status|backup|verify|restore) ;;
   *) usage; exit 1 ;;
 esac
 
@@ -36,6 +36,18 @@ set_password() {
     return 1
   fi
   printf '%s' "$password" | "${compose[@]}" run --rm --no-deps -T app node scripts/owner.mjs "$1"
+}
+
+sqlite_task() {
+  local operation=$1
+  shift
+  "${compose[@]}" "$@" node --input-type=module -e "$(cat deploy/sqlite.mjs)" "$operation"
+}
+
+check_backup() {
+  local directory=$1
+  (cd -- "$directory" && sha256sum --check SHA256SUMS)
+  sqlite_task verify run --rm --no-deps -T app < "$directory/intra.sqlite"
 }
 
 case "$command_name" in
@@ -77,4 +89,31 @@ case "$command_name" in
   status)
     "${compose[@]}" ps
     ;;
+  backup)
+    backup_dir=${2:?Укажите новый каталог резервной копии.}
+    umask 077
+    mkdir -- "$backup_dir"
+    sqlite_task backup exec -T app > "$backup_dir/intra.sqlite"
+    "${compose[@]}" exec -T caddy tar -czf - -C / data config > "$backup_dir/caddy.tar.gz"
+    cp -- .env.production "$backup_dir/production.env"
+    (cd -- "$backup_dir" && tar -tzf caddy.tar.gz >/dev/null &&
+      sha256sum intra.sqlite caddy.tar.gz production.env > SHA256SUMS)
+    check_backup "$backup_dir"
+    printf 'Копия сохранена в %s\n' "$backup_dir"
+    ;;
+  verify)
+    check_backup "${2:?Укажите каталог резервной копии.}"
+    ;;
+  restore)
+    backup_dir=${2:?Укажите каталог резервной копии.}
+    if [[ ${3:-} != --confirm ]]; then
+      printf '%s\n' 'Восстановление заменит текущую базу. Для подтверждения укажите --confirm.' >&2
+      exit 1
+    fi
+    check_backup "$backup_dir"
+    "${compose[@]}" stop app
+    sqlite_task restore run --rm --no-deps -T app < "$backup_dir/intra.sqlite"
+    "${compose[@]}" up -d --wait --wait-timeout 90 app
+    ;;
+
 esac

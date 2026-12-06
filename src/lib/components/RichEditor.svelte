@@ -1,0 +1,255 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { Editor } from '@tiptap/core';
+  import type { JSONContent } from '@tiptap/core';
+  import { editorExtensions, safeLink } from '../library/editor';
+  import { entryPath, entryTitle } from '../library/model';
+  import type { EntrySummary } from '../library/model';
+
+  let { document, editing = false, onChange, entryId = '', readSearch = '' }: {
+    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string;
+  } = $props();
+
+  let host: HTMLDivElement;
+  let editor = $state.raw<Editor>();
+  let toolbar = $state(false);
+  let linkPanel = $state(false);
+  let href = $state('');
+  let query = $state('');
+  let results = $state<EntrySummary[]>([]);
+  let linkMessage = $state('');
+  let tick = $state(0);
+  let size = $state(17);
+  let outlines = $state<{ pos: number; level: number; label: string }[]>([]);
+  let marker = $state(0);
+  let matchElements: HTMLElement[] = [];
+  let matches = $state(0);
+
+  function refreshOutline(instance: Editor) {
+    const output: typeof outlines = [];
+    instance.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading' && node.textContent.trim()) {
+        output.push({ pos, level: node.attrs.level, label: node.textContent });
+      }
+    });
+    outlines = output;
+  }
+
+  onMount(() => {
+    try {
+      const previous = Number(localStorage.getItem('intra-reading-size'));
+      if (previous >= 15 && previous <= 25) size = previous;
+    } catch { /* Optional preference. */ }
+    const instance = new Editor({
+      element: host, extensions: editorExtensions, content: document, editable: editing,
+      editorProps: { attributes: { 'aria-label': 'Текст записи', 'data-placeholder': 'Начните писать…' } },
+      onCreate: ({ editor }) => refreshOutline(editor),
+      onUpdate: ({ editor }) => {
+        refreshOutline(editor);
+        onChange?.(editor.getJSON());
+      },
+      onTransaction: () => { tick++; }
+    });
+    editor = instance;
+    return () => instance.destroy();
+  });
+
+  $effect(() => { editor?.setEditable(editing, false); });
+
+  $effect(() => {
+    const instance = editor;
+    if (instance && JSON.stringify(instance.getJSON()) !== JSON.stringify(document) && !editing) {
+      instance.commands.setContent(document, { emitUpdate: false });
+      refreshOutline(instance);
+    }
+  });
+
+  $effect(() => {
+    if (!editor || editing) { matches = 0; return; }
+    tick;
+    const search = readSearch.trim().toLocaleLowerCase('ru').slice(0, 120);
+    const blocks = host.querySelectorAll<HTMLElement>('p,h1,h2,h3,summary');
+    matchElements = [];
+    for (const element of blocks) {
+      const match = Boolean(search) && (element.textContent ?? '').toLocaleLowerCase('ru').includes(search);
+      element.classList.toggle('find-match', match);
+      if (match) matchElements.push(element);
+    }
+    marker = 0;
+    matches = matchElements.length;
+  });
+
+  function reveal(element: HTMLElement) {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+      if (parent.matches('[data-type=details]:not(.is-open)')) {
+        parent.querySelector<HTMLButtonElement>(':scope > button')?.click();
+      }
+    }
+  }
+
+  function nextMatch() {
+    const element = matchElements[marker];
+    if (!element) return;
+    reveal(element);
+    element.scrollIntoView({ block: 'center' });
+    marker = (marker + 1) % matchElements.length;
+  }
+
+  function goHeading(position: number) {
+    const element = editor?.view.nodeDOM(position);
+    if (!(element instanceof HTMLElement)) return;
+    reveal(element);
+    element.scrollIntoView({ block: 'start' });
+  }
+
+  function format(id: string) {
+    if (!editor) return;
+    const chain = editor.chain().focus();
+    switch (id) {
+      case 'bold': chain.toggleBold().run(); break;
+      case 'italic': chain.toggleItalic().run(); break;
+      case 'underline': chain.toggleUnderline().run(); break;
+      case 'highlight': chain.toggleHighlight().run(); break;
+      case 'h1': chain.toggleHeading({ level: 1 }).run(); break;
+      case 'h2': chain.toggleHeading({ level: 2 }).run(); break;
+      case 'h3': chain.toggleHeading({ level: 3 }).run(); break;
+      case 'bulletList': chain.toggleBulletList().run(); break;
+      case 'orderedList': chain.toggleOrderedList().run(); break;
+      case 'taskList': chain.toggleTaskList().run(); break;
+      case 'blockquote': chain.toggleBlockquote().run(); break;
+      case 'rule': chain.setHorizontalRule().run(); break;
+      case 'details': chain.setDetails().run(); break;
+      case 'table': chain.insertTable({ rows: 2, cols: 2, withHeaderRow: true }).run(); break;
+      case 'row': chain.addRowAfter().run(); break;
+      case 'col': chain.addColumnAfter().run(); break;
+      case 'removeRow': chain.deleteRow().run(); break;
+      case 'removeCol': chain.deleteColumn().run(); break;
+      case 'removeTable': chain.deleteTable().run(); break;
+      case 'undo': chain.undo().run(); break;
+      case 'redo': chain.redo().run(); break;
+    }
+  }
+
+  function moveBlock(offset: number) {
+    if (!editor) return;
+    const { state, view } = editor;
+    const from = state.selection.$from.index(0);
+    const to = from + offset;
+    const doc = state.doc;
+    if (to < 0 || to >= doc.childCount) return;
+    const first = Math.min(from, to);
+    let pos = 0;
+    for (let index = 0; index < first; index++) pos += doc.child(index).nodeSize;
+    const a = doc.child(first);
+    const b = doc.child(first + 1);
+    view.dispatch(state.tr.replaceWith(pos, pos + a.nodeSize + b.nodeSize, [b, a]));
+    editor.commands.setTextSelection(pos + (offset > 0 ? b.nodeSize : 0) + 1);
+    view.focus();
+  }
+
+  function setLink(value: string) {
+    if (!editor || !safeLink(value)) { linkMessage = 'Укажите ссылку https://, http:// или mailto:.'; return; }
+    const label = results.find((result) => entryPath(result.id) === value);
+    if (editor.state.selection.empty && !editor.isActive('link')) {
+      editor.chain().focus().insertContent({
+        type: 'text', text: label ? entryTitle(label) : value,
+        marks: [{ type: 'link', attrs: { href: value, target: value.startsWith('/') ? null : '_blank' } }]
+      }).run();
+    } else {
+      editor.chain().focus().extendMarkRange('link').setLink({ href: value, target: value.startsWith('/') ? null : '_blank' }).run();
+    }
+    linkPanel = false;
+  }
+
+  async function findEntries(event: SubmitEvent) {
+    event.preventDefault();
+    linkMessage = '';
+    try {
+      const response = await fetch('/api/space?q=' + encodeURIComponent(query));
+      if (!response.ok) throw new Error();
+      const data: { items: EntrySummary[] } = await response.json();
+      results = data.items.filter((item) => item.id !== entryId);
+      if (!results.length) linkMessage = 'Записи не найдены.';
+    } catch { linkMessage = 'Не удалось найти записи.'; }
+  }
+
+  const actions = [
+    ['bold','Жирный','Ж'],['italic','Курсив','К'],['underline','Подчеркнуть','Ч'],
+    ['highlight','Выделить','▣'],['h1','Заголовок 1','H1'],['h2','Заголовок 2','H2'],['h3','Заголовок 3','H3'],
+    ['bulletList','Маркированный список','•'],['orderedList','Нумерованный список','1.'],
+    ['taskList','Чек-лист','✓'],['blockquote','Цитата','❞'],['rule','Разделительная линия','―'],
+    ['details','Сворачиваемый блок','▾'],['table','Таблица','▦'],['undo','Отменить','↶'],['redo','Повторить','↷']
+  ];
+
+  function active(id: string) {
+    tick;
+    return id.startsWith('h') && id.length === 2 ? editor?.isActive('heading', { level: Number(id[1]) })
+      : editor?.isActive(id);
+  }
+
+  function changeSize(event: Event) {
+    size = Number((event.currentTarget as HTMLInputElement).value);
+    try { localStorage.setItem('intra-reading-size', String(size)); } catch { /* Optional preference. */ }
+  }
+</script>
+
+{#if editing}
+  <div class="editor-tools">
+    <button class="quiet" type="button" aria-expanded={toolbar} onclick={() => toolbar = !toolbar}>Форматирование</button>
+    <button class="quiet" type="button" onclick={() => { linkPanel = !linkPanel; href = editor?.getAttributes('link').href ?? ''; }}>Ссылка</button>
+    {#if toolbar}
+      <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
+        {#each actions as [id, label, caption]}
+          <button type="button" class="quiet" title={label} aria-label={label} aria-pressed={Boolean(active(id))}
+            onmousedown={(event) => event.preventDefault()} onclick={() => format(id)}>{caption}</button>
+        {/each}
+        <button type="button" class="quiet" onmousedown={(event) => event.preventDefault()} onclick={() => moveBlock(-1)} aria-label="Блок выше">↑</button>
+        <button type="button" class="quiet" onmousedown={(event) => event.preventDefault()} onclick={() => moveBlock(1)} aria-label="Блок ниже">↓</button>
+        {#if active('table')}
+          {#each [['row','Строка +'],['col','Столбец +'],['removeRow','Строка −'],['removeCol','Столбец −'],['removeTable','Удалить таблицу']] as [id, label]}
+            <button type="button" class="quiet" onmousedown={(event) => event.preventDefault()} onclick={() => format(id)}>{label}</button>
+          {/each}
+        {/if}
+      </div>
+    {/if}
+    {#if linkPanel}
+      <div class="editor-link-panel">
+        <form class="search-bar" onsubmit={(event) => { event.preventDefault(); setLink(href.trim()); }}>
+          <input type="text" aria-label="Адрес ссылки" placeholder="https://…" bind:value={href} />
+          <button class="quiet strong">Вставить ссылку</button>
+          <button class="quiet" type="button" onclick={() => { editor?.chain().focus().unsetLink().run(); linkPanel = false; }}>Убрать</button>
+        </form>
+        <form class="search-bar" onsubmit={findEntries}>
+          <input type="search" aria-label="Найти запись для ссылки" placeholder="Запись INTRA" bind:value={query} />
+          <button class="quiet">Найти запись</button>
+        </form>
+        {#if linkMessage}<p role="status">{linkMessage}</p>{/if}
+        {#each results as result (result.id)}
+          <button type="button" class="quiet" onclick={() => setLink(entryPath(result.id))}>{entryTitle(result)}</button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{:else}
+  <details class="reader-tools">
+    <summary>Размер текста</summary>
+    <label>Размер текста <input type="range" min="15" max="25" value={size} oninput={changeSize} /></label>
+  </details>
+{/if}
+
+{#if outlines.length >= 2}
+  <details class="outline">
+    <summary>Оглавление</summary>
+    <ul>{#each outlines as item (item.pos)}
+      <li style:--heading-level={item.level}><button class="quiet" type="button" onclick={() => goHeading(item.pos)}>{item.label}</button></li>
+    {/each}</ul>
+  </details>
+{/if}
+{#if !editing && readSearch.trim()}
+  <div class="library-utilities" aria-live="polite">
+    <span>{matches ? 'Совпадения в блоках: ' + matches : 'Совпадений нет.'}</span>
+    {#if matches}<button class="quiet" type="button" onclick={nextMatch}>Следующее</button>{/if}
+  </div>
+{/if}
+<div class="rich-content" class:editing bind:this={host} style:--reader-size={size + 'px'}></div>

@@ -1,0 +1,22 @@
+import { createHash } from 'node:crypto';
+import { error } from '@sveltejs/kit';
+import { getEntry, getVersion, pageNumber, pinScopes, related, sectionsList, versions } from '../../../../lib/server/library';
+import { sessionCookie } from '../../../../lib/server/auth';
+import type { PageServerLoad } from './$types';
+
+export const load: PageServerLoad = ({ params, url, cookies }) => {
+  const entry = getEntry(params.id);
+  if (!entry) error(404, 'Запись не найдена.');
+  const historyPage = pageNumber(url.searchParams.get('hp'));
+  const allVersions = versions(entry.id, historyPage);
+  const number = Number(url.searchParams.get('version'));
+  const version = Number.isSafeInteger(number) && number > 0 ? getVersion(entry.id, number) : undefined;
+  const token = cookies.get(sessionCookie);
+  if (!token) error(401, 'Требуется вход.');
+  const draftKey = createHash('sha256').update('intra:local-draft:' + token).digest('hex');
+  return {
+    entry, sections: sectionsList(), scopes: pinScopes(entry.id), related: related(entry.id),
+    versions: allVersions, version, historyPage, hasVersions: historyPage > 1 || allVersions.items.length > 0,
+    draftKey, edit: url.searchParams.get('edit') === '1', history: url.searchParams.get('history') === '1'
+  };
+};
