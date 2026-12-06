@@ -195,8 +195,10 @@ for (const width of [360, 393, 412]) {
     await expect(page).toHaveURL(originForTest + path);
     await expect(trigger).toBeVisible();
     await page.getByRole('button', { name: 'Фильтры каталога' }).click();
-    await expect(page.getByLabel('Сортировка')).toHaveValue('manual');
-    await page.getByLabel('Сортировка').selectOption('old');
+    const noteFilters = page.getByRole('dialog', { name: 'Фильтры каталога' });
+    const noteSort = noteFilters.getByRole('combobox', { name: 'Сортировка', exact: true });
+    await expect(noteSort).toHaveValue('manual');
+    await noteSort.selectOption('old');
     await expect(page).toHaveURL(/sort=old/);
     await page.getByRole('dialog', { name: 'Фильтры каталога' }).getByRole('button', { name: 'Готово' }).click();
     await page.goto(path!);
