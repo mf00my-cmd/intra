@@ -42,10 +42,13 @@
     {/each}</ul>
   </section>
 {/if}
+{#if data.materials.items.length}<section class="library-block"><h2>Материалы</h2>
+  {#each data.materials.items as item (item.id)}<a class="material-result" href={'/materials/item/' + item.id}>{item.title}</a>{/each}
+</section>{/if}
 {#if data.tasks.items.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.tasks.items} /></section>{/if}
 {#if data.searched}
   <section class="library-block"><h2>Результаты</h2>
-    {#if data.results.items.length || (!data.topics.length && !data.tasks.items.length)}<EntryList items={data.results.items} sections={data.sections} showPreview query={data.q} empty="Совпадений нет." />{/if}
-    <Pagination current={data.page} more={data.results.more || data.moreTopics || data.tasks.more} />
+    {#if data.results.items.length || (!data.topics.length && !data.tasks.items.length && !data.materials.items.length)}<EntryList items={data.results.items} sections={data.sections} showPreview query={data.q} empty="Совпадений нет." />{/if}
+    <Pagination current={data.page} more={data.results.more || data.moreTopics || data.tasks.more || data.materials.more} />
   </section>
 {/if}

@@ -1,3 +1,4 @@
+import { inactiveFolders, trashMaterials } from '../../../lib/server/materials';
 import { specialSections, trashCount } from '../../../lib/server/section-lifecycle';
 import { getTask, tasksByState, type Task } from '../../../lib/server/tasks';
 import { withTopicMetrics } from '../../../lib/server/topic-metrics';
@@ -45,6 +46,8 @@ export const load: PageServerLoad = ({ params, url }) => {
   const treeSections = topic || topicsOnly ? withTopicMetrics(sections) : sections;
   const taskPage = state === 'active' ? { items:[],more:false } : tasksByState(state,page);
   return {
+    materialsTrash: state === 'trash' ? trashMaterials(page) : {items:[],more:false},
+    foldersTrash:state === 'trash' ? inactiveFolders().filter((folder) => folder.state === 'trash') : [],
     trashRoots: state === 'trash' ? specialSections('trash') : [], trashCount: state === 'trash' ? trashCount() : 0,
     includedTasks: section && !topicsOnly ? connectionsFor({ kind:'section',id:section.id })
       .filter((edge) => edge.kind === 'task' && edge.relation === 'inclusion' && edge.direction === 'out')

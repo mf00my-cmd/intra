@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd /opt/intra
+state=/var/lib/intra-ops
+exec 9>"$state/lock"
+flock -w 3600 9
+storage="$state/backups"
+mkdir -p "$storage"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+pending="$storage/.pending-$stamp"
+final="$storage/daily-$stamp"
+unset INTRA_DOMAIN
+compose=(docker compose --file compose.yaml --project-name intra --env-file .env.production)
+test -n "$("${compose[@]}" ps -q app)"
+test -n "$("${compose[@]}" ps -q caddy)"
+stopped=false
+cleanup() {
+  local result=$?
+  trap - EXIT
+  if [[ "$stopped" == true ]]; then
+    "${compose[@]}" start app >/dev/null || result=1
+  fi
+  if [[ -d "$pending" ]]; then rm -rf -- "$pending"; fi
+  exit "$result"
+}
+trap cleanup EXIT
+available=$(df -Pk -- "$storage" | awk 'END {print $4}')
+used=$("${compose[@]}" exec -T app du -sk /data /media | awk '{n+=$1} END {print n}')
+[[ "$available" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
+if (( available < used + 524288 )); then
+  printf '%s\n' 'Недостаточно места для резервной копии и резерва в 512 МиБ.' >&2
+  exit 1
+fi
+stopped=true
+"${compose[@]}" stop app
+bash deploy/intra backup "$pending" --stopped
+"${compose[@]}" start app
+stopped=false
+mv -T "$pending" "$final"
+
+# Only remove obsolete, verified daily snapshots after the new verified snapshot is published.
+find "$storage" -mindepth 1 -maxdepth 1 -type d -name 'daily-????????T??????Z' -mtime +13 -exec rm -rf -- {} +
+printf 'Проверенная копия: %s\n' "$final"

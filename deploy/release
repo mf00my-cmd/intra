@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+IFS= read -r target
+[[ "$target" =~ ^[a-f0-9]{40}$ ]] || exit 64
+
+cd /opt/intra
+state=/var/lib/intra-ops
+exec 9>"$state/lock"
+flock -n 9 || { printf '%s\n' 'Другая операция INTRA уже выполняется.' >&2; exit 1; }
+phase='проверка сервера'
+trap 'printf "Сбой. Этап: %s. Проверьте локальный журнал контейнеров и точку отката в /var/lib/intra-ops.\n" "$phase" >&2' ERR
+
+unset INTRA_DOMAIN
+compose=(docker compose --file compose.yaml --project-name intra --env-file .env.production)
+test -f .env.production
+domain=$(sed -n 's/^INTRA_DOMAIN=//p' .env.production)
+[[ "$domain" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
+[[ -z "$(git status --porcelain --untracked-files=no)" ]]
+current=$(git rev-parse HEAD)
+container=$("${compose[@]}" ps -q app)
+test -n "$container"
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]
+git fetch --quiet origin refs/heads/main
+[[ "$target" == "$(git rev-parse FETCH_HEAD)" ]]
+git merge-base --is-ancestor "$current" "$target"
+if [[ "$current" == "$target" ]]; then
+  curl --fail --silent --show-error --max-time 20 --resolve "$domain:443:127.0.0.1" "https://$domain/login" >/dev/null
+  printf 'Уже развёрнут %s\n' "$target"
+  exit 0
+fi
+
+phase='резервное копирование'
+backup="$state/predeploy-$(date -u +%Y%m%dT%H%M%SZ)-${current:0:12}"
+if ! grep -q -- '--stopped' deploy/intra; then
+  printf '%s\n' 'Для первой установки Stage 05 используйте инструкцию ручного обновления.' >&2
+  exit 1
+fi
+"${compose[@]}" stop app
+bash deploy/intra backup "$backup" --stopped
+bash deploy/intra verify "$backup"
+printf '%s\n%s\n' "$current" "$backup" > "$state/rollback.new"
+mv -f "$state/rollback.new" "$state/rollback"
+printf 'Точка отката: %s, %s\n' "$current" "$backup"
+
+phase='получение подтверждённого кода'
+git switch --quiet --detach "$target"
+phase='сборка'
+"${compose[@]}" build --pull app
+phase='миграции и запуск'
+"${compose[@]}" up -d --wait --wait-timeout 120 app
+phase='проверка контейнеров и HTTPS'
+container=$("${compose[@]}" ps -q app)
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]
+"${compose[@]}" ps --status running caddy | grep -q caddy
+curl --fail --silent --show-error --max-time 20 --resolve "$domain:443:127.0.0.1" "https://$domain/login" >/dev/null
+[[ "$(curl --silent --show-error --max-time 20 --resolve "$domain:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$domain/api/push")" == 401 ]]
+printf 'INTRA готова. Коммит: %s. HTTPS и контроль доступа проверены.\n' "$target"

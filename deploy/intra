@@ -113,9 +113,18 @@ case "$command_name" in
     backup_dir=${2:?Укажите новый каталог резервной копии.}
     umask 077
     mkdir -- "$backup_dir"
-    sqlite_task backup exec -T app > "$backup_dir/intra.sqlite"
+    if [[ ${3:-} == --stopped ]]; then
+      if [[ -n $("${compose[@]}" ps -q app) ]]; then
+        printf '%s\n' 'Перед резервным копированием с --stopped остановите контейнер app.' >&2
+        exit 1
+      fi
+      source_app=(run --rm --no-deps -T app)
+    else
+      source_app=(exec -T app)
+    fi
+    sqlite_task backup "${source_app[@]}" > "$backup_dir/intra.sqlite"
     "${compose[@]}" exec -T caddy tar -czf - -C / data config > "$backup_dir/caddy.tar.gz"
-    "${compose[@]}" exec -T app sh -c '
+    "${compose[@]}" "${source_app[@]}" sh -c '
       if [ -n "${INTRA_MEDIA_DIR:-}" ] && [ -d "$INTRA_MEDIA_DIR" ]; then
         tar --exclude="./.upload-*" -cf - -C "$INTRA_MEDIA_DIR" .
       else

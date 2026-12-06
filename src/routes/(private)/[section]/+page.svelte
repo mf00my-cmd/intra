@@ -114,6 +114,19 @@
       busy={clearing} onconfirm={clearTrash} oncancel={() => clearDialog?.close()} />
     {#if clearError}<p role="alert">{clearError}</p>{/if}
   </dialog>
+  {#if data.foldersTrash.length}<section class="library-block"><h2>Папки материалов</h2>
+    {#each data.foldersTrash as folder (folder.id)}
+      <button class="back task-create" onclick={async () => {
+        try { await change({action:'folderState',id:folder.id,state:'active'}); await invalidateAll(); }
+        catch (reason) { clearError = (reason as Error).message; }
+      }}><Icon name="back" />Восстановить «{folder.name}»</button>
+    {/each}
+  </section>{/if}
+  {#if data.materialsTrash.items.length}<section class="library-block"><h2>Удалённые материалы</h2>
+    {#each data.materialsTrash.items as item (item.id)}<a class="material-result" href={'/materials/item/' + item.id}>{item.title}</a>{/each}
+    <Pagination current={data.page} more={data.materialsTrash.more} />
+  </section>{/if}
+  {#if clearError}<p role="alert">{clearError}</p>{/if}
   {#if data.trashRoots.length}<section class="library-block"><h2>Темы и подтемы</h2><SectionRecovery items={data.trashRoots} /></section>{/if}
 {/if}
 {#if data.taskItems.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.taskItems} /></section>{/if}

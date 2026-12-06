@@ -1,0 +1,13 @@
+[Unit]
+Description=INTRA verified SQLite and media backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/intra
+ExecStart=/usr/local/libexec/intra-backup-rotate
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=7200

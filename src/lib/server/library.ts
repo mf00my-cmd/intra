@@ -1,4 +1,5 @@
 import { emptyTrash, setVisibility } from './section-lifecycle';
+import { materialCommands, mutateMaterial, emptyMaterialTrash } from './materials';
 import { taskCommands, mutateTask } from './tasks';
 import { randomUUID } from 'node:crypto';
 import type { SQLInputValue } from 'node:sqlite';
@@ -268,6 +269,8 @@ const icon = z.enum(sectionIcons.map(([name]) => name));
 const revision = z.number().int().nonnegative();
 export const commandSchema = z.discriminatedUnion('action', [
   ...taskCommands,
+  ...materialCommands,
+  z.object({ action: z.literal('sectionHighlight'), id, highlighted: z.boolean() }),
   z.object({ action: z.literal('sectionVisibility'), id, visibility: z.enum(['visible','hidden','trash']) }),
   z.object({ action: z.literal('emptyTrash'), confirm: z.literal(true) }),
   z.object({ action: z.literal('section'), id: id.optional(), parent: id.nullable(), name: z.string().trim().min(1).max(80), icon }),
@@ -295,7 +298,14 @@ export function mutate(command: z.infer<typeof commandSchema>) {
   return transaction(db(), () => {
     switch (command.action) {
       case 'sectionVisibility': setVisibility(command.id, command.visibility); break;
-      case 'emptyTrash': emptyTrash(); break;
+      case 'emptyTrash': emptyTrash(); emptyMaterialTrash(); break;
+      case 'sectionHighlight':
+        requireSection(command.id);
+        db().prepare('UPDATE section SET highlighted=? WHERE id=?').run(Number(command.highlighted),command.id);
+        break;
+      case 'folderSave': case 'folderState': case 'folderOrder': case 'folderPin':
+      case 'materialSave': case 'materialPlace': case 'materialState': case 'materialErase':
+        return mutateMaterial(command);
       case 'taskSave': case 'taskStatus': case 'taskState': case 'taskPin': case 'taskErase':
         return mutateTask(command);
       case 'section': {

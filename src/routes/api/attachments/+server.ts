@@ -8,7 +8,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
     return json({ message: 'Неверный формат загрузки.' }, { status: 415 });
   }
   try {
-    return json(await uploadAttachment(request), { status: 201 });
+    return json(await uploadAttachment(request, url.searchParams.get('library') === '1'), { status: 201 });
   } catch (error) {
     if (error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
     return json({ message: 'Загрузка не завершена. Повторите попытку.' }, { status: 500 });

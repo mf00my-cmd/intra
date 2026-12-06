@@ -3,8 +3,9 @@ import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { sessionCookie, sessionDeadline } from './lib/server/auth';
 
 import { db } from './lib/server/db';
+import { startPush } from './lib/server/push';
 
-export const init: ServerInit = () => { db(); };
+export const init: ServerInit = () => { db(); startPush(); };
 
 export const handle: Handle = async ({ event, resolve }) => {
   event.locals.sessionDeadline = sessionDeadline(event.cookies.get(sessionCookie));

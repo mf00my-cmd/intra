@@ -9,7 +9,7 @@ const offset = (date: Date, count: number) => new Date(date.getTime() + count * 
 export const load: PageServerLoad = ({ url, cookies }) => {
   const preferred = url.searchParams.get('tz') ?? cookies.get('intra-task-zone');
   const timezone = taskTimezone(preferred);
-  if (url.searchParams.has('tz')) cookies.set('intra-task-zone', timezone, { path:'/', maxAge: 31536000 });
+  if (url.searchParams.has('tz')) cookies.set('intra-task-zone', timezone, { path:'/', maxAge: 31536000, sameSite:'lax' });
   const requested = url.searchParams.get('date') ?? '';
   const selected = validDay(requested) ? requested : dayInZone(Date.now(), timezone);
   const current = asDate(selected);

@@ -196,7 +196,7 @@
   <ul class="topic-branches" class:tree-indented={depth > 0 && depth <= 7}>
     {#each sortedBranch(parent) as { item, alias } (item.id)}
       {#if alias}
-        <li class="topic-row topic-included" class:primary-topic={depth === 0}>
+        <li class="topic-row topic-included" class:primary-topic={depth === 0} class:topic-highlighted={Boolean(item.highlighted)}>
           <a href={sectionPath(item)} onclick={() => dialog?.close()} aria-label={item.name + ', включённая тема'}>
             <Icon name="link" size={depth === 0 ? 21 : 16} />{@render topicLabel(item)}
             {#if item.pinned}<Icon name="pin" size={13} />{/if}
@@ -204,7 +204,7 @@
         </li>
       {:else}
       <li>
-        <div class="topic-row" class:primary-topic={depth === 0}>
+        <div class="topic-row" class:primary-topic={depth === 0} class:topic-highlighted={Boolean(item.highlighted)}>
           <button class="icon-button tree-toggle" aria-label={(reveals(item.id) ? 'Свернуть ' : 'Развернуть ') + item.name}
             aria-expanded={reveals(item.id)} disabled={pinnedOnly}
             onclick={() => remember({ ...expanded, [item.id]: !reveals(item.id) })}><Icon name="chevron" size={15} /></button>

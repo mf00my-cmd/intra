@@ -28,7 +28,7 @@
   }
 </script>
 <svelte:head><title>INTRA · {data.task.title}</title></svelte:head>
-<a class="back" href={data.task.state === 'active' ? '/tasks' : '/' + data.task.state}><Icon name="back" size={19} />{data.task.state === 'active' ? 'Задачи' : data.task.state === 'trash' ? 'Корзина' : 'Архив'}</a>
+<a class="back" href={data.task.state === 'active' ? data.returnTo : '/' + data.task.state}><Icon name="back" size={19} />{data.task.state === 'active' ? 'Задачи' : data.task.state === 'trash' ? 'Корзина' : 'Архив'}</a>
 <div class="page-heading section-heading library-heading">
   <h1>{data.task.title}</h1>
   <div class="library-utilities">
@@ -39,8 +39,8 @@
     <button class="icon-button" aria-label="Действия с задачей" onclick={() => { confirm = undefined; dialog?.showModal(); }}><Icon name="more" size={20} /></button>
   </div>
 </div>
-{#if data.task.due_day}<p class="task-meta">{data.task.due_day}{data.task.due_at === null ? '' : ' · ' + new Intl.DateTimeFormat('ru',{ timeZone:data.task.timezone,timeStyle:'short' }).format(data.task.due_at) + ' · ' + data.task.timezone}</p>
-{:else}<p class="task-meta">Без даты</p>{/if}
+{#if data.task.due_day}<p class="task-meta">{data.task.due_day}{data.task.due_at === null ? '' : ' · ' + new Intl.DateTimeFormat('ru',{ timeZone:data.task.timezone,timeStyle:'short' }).format(data.task.due_at)}</p>
+{:else}<p class="task-meta">Без срока</p>{/if}
 <p class="task-meta">Приоритет · {priorities[data.task.priority]}</p>
 {#if data.task.description}<p class="task-description">{data.task.description}</p>{/if}
 {#if data.task.state === 'active'}
@@ -51,7 +51,7 @@
 {/if}
 {#if data.parent?.state === 'active'}<a class="quiet" href={'/tasks/' + data.parent.id}>Родительская задача · {data.parent.title}</a>{/if}
 {#if data.task.state === 'active'}
-  <section class="library-block"><div class="library-heading"><h2>Подзадачи</h2>
+  <section class="library-block"><div class="library-heading"><h2>Подзадачи · {data.children.filter((child) => child.status === 'done').length}/{data.children.length}</h2>
     <TaskEditor parent={data.task.id} timezone={data.task.timezone} /></div>
     <TaskList items={data.children} timezone={data.task.timezone} />
   </section>
@@ -60,9 +60,9 @@
 <dialog class="context-sheet" bind:this={dialog} aria-label="Действия с задачей">
   <header><h2>{data.task.title}</h2><button class="icon-button" aria-label="Закрыть" onclick={() => dialog?.close()}><Icon name="close" /></button></header>
   {#if confirm}
-    <DeleteConfirmation message={confirm === 'erase' ? 'Задача будет удалена окончательно.' : 'Задачу можно восстановить из корзины.'} {busy}
+    <DeleteConfirmation message={confirm === 'erase' ? 'Задача будет удалена окончательно.' : 'Задачу можно восстановить из корзины.'} {busy} delay={0}
       oncancel={() => dialog?.close()} onconfirm={() => confirm === 'erase'
-        ? mutate({ action:'taskErase',confirm:true },'/trash') : mutate({ action:'taskState',state:'trash' },'/trash')} />
+        ? mutate({ action:'taskErase',confirm:true },'/trash') : mutate({ action:'taskState',state:'trash' },data.task.state === 'archive' ? '/archive' : data.returnTo)} />
   {:else}
     <div class="context-options">
       {#if data.task.state === 'active'}
