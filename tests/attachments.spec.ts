@@ -19,7 +19,8 @@ test('галерея, встроенные медиа, просмотр фото
   await page.getByLabel('Пароль владельца').fill(fixture().password);
   await page.getByRole('button', { name: 'Войти' }).click();
   await expect(page).toHaveURL('/');
-  await page.getByRole('link', { name: 'Темы', exact: true }).click();
+  await page.getByRole('button', { name: 'Меню', exact: true }).click();
+  await page.getByRole('link', { name: 'Записи без темы' }).click();
   await page.getByRole('button', { name: 'Новая запись' }).click();
   const body = page.getByRole('textbox', { name: 'Текст записи' });
   await body.fill('Заметка с оригиналами');
@@ -80,7 +81,7 @@ test('галерея, встроенные медиа, просмотр фото
   const material = page.getByRole('img', { name: 'Два кадра.gif' });
   await expect(material).toBeVisible();
   const originalGif = await material.getAttribute('src');
-  await page.goto('/notes');
+  await page.goto('/root-notes');
   await page.getByRole('button', { name: 'Новая запись' }).click();
   await page.getByRole('button', { name: 'Добавить вложение' }).click();
   await page.getByRole('button', { name: 'Из материалов' }).click();

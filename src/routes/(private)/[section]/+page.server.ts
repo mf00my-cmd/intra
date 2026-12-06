@@ -19,7 +19,7 @@ export const load: PageServerLoad = ({ params, url }) => {
   const to = url.searchParams.get('to') ?? '';
   const onlyPinned = url.searchParams.get('pinned') === '1';
   const withAssets = url.searchParams.get('assets') === '1';
-  const globalCatalog = section?.id === 'notes' && (mode === 'all' || mode === 'dates');
+  const topicsOnly = section?.id === 'notes';
   const path = [];
   let parent = section?.parent_id;
   while (parent && path.length < sections.length) {
@@ -33,17 +33,17 @@ export const load: PageServerLoad = ({ params, url }) => {
   const mediaKind = url.searchParams.get('kind');
   const media = section?.id === 'materials' && (mediaKind === 'photo' || mediaKind === 'gif' || mediaKind === 'video')
     ? listAttachments(mediaKind, page) : undefined;
-  const filter = { section: globalCatalog ? undefined : section?.id, state, page, date: period, sort,
+  const filter = { section: section?.id, state, page, date: period, sort,
     nested: mode === 'all' || mode === 'dates', skipPins: mode === 'sections' && !topic,
     pinFirst: Boolean(topic), from, to, onlyPinned, withAssets };
   return {
-    topic, from, to, onlyPinned, withAssets, media, mediaKind,
+    topic, topicNavigation: topic ? { current: section, path, sections } : undefined, from, to, onlyPinned, withAssets, media, mediaKind,
     section, sections, state, path, mode, period, page, sort,
-    counts: section ? childCounts(section.id) : {},
+    counts: section && !topicsOnly ? childCounts(section.id) : {},
     children: section ? sections.filter((item) => item.parent_id === section.id) : [],
-    pinned: section && !topic && mode === 'sections' ? pins(section.id) : [],
-    results: mode === 'dates' && period.length !== 10 ? { items: [], more: false } : catalog(filter),
-    periods: mode === 'dates' && period.length !== 10 ? calendar(filter) : [],
-    recent: mode === 'recent' ? recent(true) : []
+    pinned: section && !topicsOnly && !topic && mode === 'sections' ? pins(section.id) : [],
+    results: topicsOnly || (mode === 'dates' && period.length !== 10) ? { items: [], more: false } : catalog(filter),
+    periods: !topicsOnly && mode === 'dates' && period.length !== 10 ? calendar(filter) : [],
+    recent: !topicsOnly && mode === 'recent' ? recent(true) : []
   };
 };

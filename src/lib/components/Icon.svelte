@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { additionalIcons } from '../library/section-icons';
   let { name, size = 22 }: { name: string; size?: number } = $props();
 
   const paths: Record<string, string> = {
+    double: 'M6 5l6 5 6-5 M6 12l6 5 6-5',
     layers: 'M12 3 3 8l9 5 9-5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
     'panel-left': 'M3.5 5h17v14h-17z M9 5v14',
     close: 'M6 6l12 12M18 6 6 18',
@@ -35,5 +37,5 @@
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
   stroke-width={name === 'vector' ? 1 : 1.5} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d={paths[name]} />
+  <path d={paths[name] ?? additionalIcons[name as keyof typeof additionalIcons]?.[1]} />
 </svg>

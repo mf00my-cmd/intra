@@ -141,7 +141,7 @@ test('словоформы по префиксам, архив, корзина, 
 
 test('мобильный редактор, локальный черновик после сбоя, публикация и поиск внутри', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: /^Темы/ }).click();
+  await page.goto('/root-notes');
   await page.getByRole('button', { name: 'Новая запись' }).click();
   const field = page.locator('.tiptap[contenteditable=true]');
   await expect(field).toBeVisible();

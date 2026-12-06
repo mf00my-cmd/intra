@@ -13,6 +13,7 @@
   const key = 'intra-topic-branches';
   let dialog = $state<HTMLDialogElement>();
   let expanded = $state<Record<string, boolean>>({});
+  let filterDialog = $state<HTMLDialogElement>();
   let query = $state('');
   let pinnedOnly = $state(false);
   let term = $derived(query.trim().toLocaleLowerCase('ru'));
@@ -44,8 +45,18 @@
     try { localStorage.setItem(key, JSON.stringify(values)); } catch { /* The tree works without storage. */ }
   }
 
-  function expandAll(open: boolean) {
-    remember(Object.fromEntries(sections.map(({ id }) => [id, open])));
+  let allExpanded = $derived(sections.filter(({ id }) => id !== 'notes' && isTopic(id)).every(({ id }) => reveals(id)));
+  let hasTopics = $derived(children('notes').length > 0);
+  function isTopic(id: string) {
+    let candidate = sections.find((section) => section.id === id);
+    for (let depth = 0; candidate?.parent_id && depth < sections.length; depth++) {
+      if (candidate.parent_id === 'notes') return true;
+      candidate = sections.find(({ id }) => id === candidate?.parent_id);
+    }
+    return false;
+  }
+  function toggleAll() {
+    remember(Object.fromEntries(sections.map(({ id }) => [id, !allExpanded])));
   }
 
   function visit(event: MouseEvent, item: Section) {
@@ -89,16 +100,25 @@
 {#snippet tree()}
   <div class="tree-controls">
     <NewSubsection parent="notes" tree />
-    <details class="tree-tools">
-      <summary class="icon-button" aria-label="Фильтры и вид дерева" title="Фильтры и вид дерева"><Icon name="sort" size={18} /></summary>
-      <div class="row-popover">
-        <input type="search" aria-label="Фильтр тем" placeholder="Название темы" bind:value={query} />
-        <label><input type="checkbox" bind:checked={pinnedOnly} /> Только закреплённые темы</label>
-        <button class="quiet" disabled={filtering} onclick={() => expandAll(true)}>Развернуть всё</button>
-        <button class="quiet" disabled={filtering} onclick={() => expandAll(false)}>Свернуть всё</button>
-      </div>
-    </details>
+    <div class="tree-tools">
+      <button class="icon-button tree-control" aria-label="Только закреплённые темы" aria-pressed={pinnedOnly}
+        title="Только закреплённые темы" onclick={() => pinnedOnly = !pinnedOnly}><Icon name="pin" size={18} /></button>
+      <button class="icon-button tree-control" class:reversed={allExpanded} aria-label={allExpanded ? 'Свернуть всё' : 'Развернуть всё'}
+        title={allExpanded ? 'Свернуть всё' : 'Развернуть всё'} disabled={filtering || !hasTopics}
+        onclick={toggleAll}><Icon name="double" size={18} /></button>
+      <button class="icon-button tree-control" aria-haspopup="dialog" aria-label="Фильтр тем" title="Фильтр тем"
+        class:filter-active={Boolean(term)} onclick={() => filterDialog?.showModal()}><Icon name="sort" size={18} /></button>
+    </div>
   </div>
+  <dialog class="context-popup" bind:this={filterDialog} aria-label="Фильтр тем">
+    <div class="stack-form">
+      <label>Название темы<input type="search" bind:value={query} /></label>
+      <div class="library-utilities popup-buttons">
+        {#if query}<button class="quiet" onclick={() => query = ''}>Сбросить</button>{/if}
+        <button class="quiet" onclick={() => filterDialog?.close()}>Готово</button>
+      </div>
+    </div>
+  </dialog>
   {@render branch('notes', 0)}
 {/snippet}
 

@@ -88,6 +88,7 @@
   </div>
 {/if}
 
+{#if data.section?.id !== 'notes'}
 {#if data.section?.id === 'materials'}
   <nav class="library-tabs" aria-label="Типы материалов">
     {#each [['photo','Фото'],['video','Видео'],['gif','GIF']] as [kind, label]}
@@ -117,11 +118,11 @@
 {#if data.section && data.state === 'active' && !data.topic}
   <div class="library-utilities">
     <NewEntry section={data.section.id} />
-    {#if data.section.id !== 'notes'}<NewSubsection parent={data.section.id} />{/if}
+    <NewSubsection parent={data.section.id} />
   </div>
 {/if}
 
-{#if data.state === 'active' && !data.topic && data.section?.id !== 'notes'}
+{#if data.state === 'active' && !data.topic}
   <nav class="library-tabs" aria-label="Режим библиотеки">
     {#each [['sections','Разделы'],['all','Все записи'],['dates','По датам']] as [id, label]}
       <a href={'?mode=' + id} aria-current={data.mode === id ? 'page' : undefined}>{label}</a>
@@ -137,7 +138,7 @@
 {#if data.pinned.length && data.section}
   <section class="library-block"><h2>Закреплённые</h2><EntryList items={data.pinned} sections={data.sections} pinScope={data.section.id} /></section>
 {/if}
-{#if data.section && data.mode === 'sections' && data.children.length && !data.topic && data.section.id !== 'notes'}
+{#if data.section && data.mode === 'sections' && data.children.length && !data.topic}
   <section class="library-block">
     <h2>Подразделы</h2>
     <SectionCards items={data.children} counts={data.counts} sections={data.sections} />
@@ -184,4 +185,5 @@
   </section>
 {/if}
 
+{/if}
 {/if}
