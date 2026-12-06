@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
-  import SectionMenu from '../../../lib/components/SectionMenu.svelte';
+  import NewSubsection from '../../../lib/components/NewSubsection.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import EntryList from '../../../lib/components/EntryList.svelte';
   import SectionCards from '../../../lib/components/SectionCards.svelte';
@@ -10,7 +9,6 @@
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
   let title = $derived(data.section?.name ?? (data.state === 'archive' ? 'Архив' : 'Корзина'));
-  let returnTo = $derived(data.path.at(-1));
   let sortValue = $derived(data.sort);
   let periodUp = $derived(data.period.split('-').slice(0, -1).join('-'));
   function periodLabel(period: string) {
@@ -23,15 +21,16 @@
 </script>
 
 <svelte:head><title>INTRA · {title}</title></svelte:head>
-<a class="back" href={returnTo ? sectionPath(returnTo) : '/'}><Icon name="back" size={19} />{returnTo?.name ?? 'Главная'}</a>
 {#if data.path.length}
   <nav class="crumbs" aria-label="Путь к разделу"><a href="/">Главная</a>
     {#each data.path as ancestor (ancestor.id)}<span aria-hidden="true">/</span><a href={sectionPath(ancestor)}>{ancestor.name}</a>{/each}
   </nav>
+{:else}
+  <a class="back" href="/"><Icon name="back" size={19} />Главная</a>
 {/if}
 <div class="page-heading section-heading library-heading">
   <h1>{title}</h1>
-  {#if data.section}<div class="library-utilities section-primary"><NewEntry section={data.section.id} /><SectionMenu parent={data.section.id} /></div>{/if}
+  {#if data.section}<div class="library-utilities section-primary"><NewEntry section={data.section.id} />{#key data.section.id}<NewSubsection parent={data.section.id} parentName={data.section.name} />{/key}</div>{/if}
 </div>
 
 {#if data.state === 'active'}
@@ -79,15 +78,15 @@
     <div class="library-heading">
       <h2>{data.state === 'trash' ? 'Удалённые записи' : 'Каталог'}</h2>
       {#if data.section && data.results.items.length}
-        <div class="catalog-sort">
+        <form class="catalog-sort" method="GET" action={sectionPath(data.section)}>
+          <input type="hidden" name="mode" value={data.mode} />
           <label class="sr-only" for="sort">Сортировка</label>
-          <select id="sort" bind:value={sortValue} onchange={(event) => {
-            if (data.section) void goto(sectionPath(data.section) + '?mode=' + data.mode + '&sort=' + event.currentTarget.value);
-          }}>
+          <select id="sort" name="sort" bind:value={sortValue}
+            onchange={(event) => event.currentTarget.form?.requestSubmit()}>
             <option value="new">Сначала новые</option><option value="old">Сначала старые</option>
             <option value="updated">По изменению</option>{#if data.mode === "sections"}<option value="manual">Вручную</option>{/if}
           </select>
-        </div>
+        </form>
       {/if}
     </div>
     <EntryList items={data.results.items} sections={data.sections} editable={data.state === 'active'}

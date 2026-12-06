@@ -12,6 +12,7 @@
   } = $props();
   let selecting = $state(false);
   let selected = $state<string[]>([]);
+  let trashed = $state(false);
   let destination = $state('');
   let message = $state('');
   let busy = $state(false);
@@ -22,6 +23,7 @@
     message = '';
     try {
       await change(command);
+      if (command.state === 'trash') trashed = true;
       if (clear) { selected = []; selecting = false; }
       await invalidateAll();
     } catch (error) {
@@ -30,6 +32,7 @@
   }
 </script>
 
+{#if trashed}<div class="library-utilities trash-notice" role="status">Перемещено в корзину <a class="quiet" href="/trash">Открыть корзину</a></div>{/if}
 {#if items.length}
   {#if editable}
     <details class="catalog-menu">
@@ -69,7 +72,10 @@
             {#if item.preview}<span class="entry-preview">{item.preview}</span>{/if}
           </span>
         </a>
-        {#if !selecting}<EntryMenu {item} {sections} {manual} {pinScope} />{/if}
+        {#if !selecting}<EntryMenu {item} {sections} {manual} {pinScope} afterState={async (state) => {
+          if (state === 'trash' && item.state !== 'trash') trashed = true;
+          await invalidateAll();
+        }} />{/if}
       </li>
     {/each}
   </ul>

@@ -13,6 +13,7 @@ export default defineConfig({
         'script-src': ['self'],
         'style-src': ['self', 'unsafe-inline'],
         'img-src': ['self'],
+        'media-src': ['self'],
         'font-src': ['self'],
         'worker-src': ['self'],
         'object-src': ['none'],

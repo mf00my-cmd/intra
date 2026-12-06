@@ -43,8 +43,7 @@
   <header class="top">
     <a class="brand" href="/" aria-label="INTRA — главная">INTRA</a>
     <div class="top-actions">
-      <button class="icon-button" type="button" disabled title="Радио появится на этапе 05" aria-label="Радио — в разработке"><Icon name="radio" /></button>
-      <a class="icon-button" href="/search" aria-label="Поиск"><Icon name="search" /></a>
+        <a class="icon-button" href="/search" aria-label="Поиск"><Icon name="search" /></a>
       <button class="icon-button menu-button" type="button" aria-label="Меню" aria-expanded={settings}
         onclick={() => settings = !settings}><Icon name="menu" /></button>
     </div>
@@ -52,6 +51,7 @@
       <div class="menu-panel">
         <label><input type="checkbox" bind:checked={options.intro} onchange={() => savePreferences(options)} /> Заставка</label>
         <label><input type="checkbox" bind:checked={options.sound} onchange={() => savePreferences(options)} /> Звук заставки</label>
+        <a class="menu-link" href="/trash"><Icon name="trash" size={17} /> Корзина</a>
         <a class="menu-link" href="/library"><Icon name="other" size={17} /> Управление разделами</a>
         <form method="POST" action="/logout" onsubmit={clearDrafts}><button type="submit"><Icon name="lock" size={17} /> Заблокировать</button></form>
       </div>
@@ -61,7 +61,6 @@
   <main class="workspace">{@render children()}</main>
 
   <footer class="dock" aria-label="Быстрые действия">
-    <button type="button" class="assistant" disabled title="Помощник появится на этапе 04"><Icon name="sparkle" size={19} /> Помощник</button>
     <NewEntry section={page.data.section?.id} icon />
   </footer>
 </div>

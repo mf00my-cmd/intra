@@ -4,8 +4,8 @@
   import { entryPath, entryTitle, sectionName } from '../library/model';
   import type { EntrySummary, Section } from '../library/model';
   import Icon from './Icon.svelte';
-  let { item, sections, manual = false, pinScope, direct = false, onedit, onfocus, onfind, afterState }: {
-    item: EntrySummary; sections: Section[]; manual?: boolean; pinScope?: string; direct?: boolean;
+  let { item, sections, manual = false, pinScope, direct = undefined, onedit, onfocus, onfind, afterState }: {
+    item: EntrySummary; sections: Section[]; manual?: boolean; pinScope?: string; direct?: 'pin' | 'restore';
     onedit?: () => void; onfocus?: () => void; onfind?: () => void; afterState?: (state: string) => Promise<void>;
   } = $props();
   let dialog: HTMLDialogElement;
@@ -51,13 +51,15 @@
   }
 </script>
 
-{#if direct && item.state === 'active'}
+{#if direct === 'restore'}
+  <button class="quiet strong" onclick={() => open('restore')}>Восстановить</button>
+{:else if direct === 'pin' && item.state === 'active'}
   <button class="quiet" type="button" onclick={() => open('pin')}><Icon name="pin" size={17} />{original.length ? 'Закреплено' : 'Закрепить'}</button>
 {:else}
   <button class="icon-button context-trigger" type="button" aria-label={'Действия «' + entryTitle(item) + '»'} onclick={() => open('menu')}><Icon name="more" size={20} /></button>
 {/if}
 <dialog class="context-sheet" bind:this={dialog} aria-label={'Действия с записью «' + entryTitle(item) + '»'}>
-  <header><h2>{mode === 'pin' ? 'Где закрепить' : mode === 'move' ? 'Куда переместить' : entryTitle(item)}</h2>
+  <header><h2>{mode === 'pin' ? 'Где закрепить' : mode === 'move' ? 'Куда переместить' : mode === 'trash' ? 'Удалить запись?' : entryTitle(item)}</h2>
     <button class="quiet" type="button" onclick={() => dialog.close()}>Закрыть</button></header>
   {#if mode === 'pin'}
     <div class="context-options">{#each levels as level (level.id)}
@@ -74,6 +76,9 @@
     <button class="quiet strong" type="button" disabled={busy || (mode === 'move' && !destination)}
       onclick={() => mode === 'move' ? submit({ action: 'move', ids: [item.id], section: destination }) :
       submit({ action: 'state', ids: [item.id], state: 'active', section: destination || undefined }, 'active')}>{mode === 'move' ? 'Переместить' : 'Восстановить'}</button>
+  {:else if mode === 'trash'}
+    <p>Запись переместится в корзину. Оттуда её можно восстановить.</p>
+    <button class="quiet strong" disabled={busy} onclick={() => submit({ action: 'state', ids: [item.id], state: 'trash' }, 'trash')}>В корзину</button>
   {:else if mode === 'erase'}
     <p>Запись и её версии будут удалены без возможности восстановления.</p>
     <button class="quiet strong" disabled={busy} onclick={() => submit({ action: 'erase', confirm: true }, 'trash')}>Подтвердить удаление</button>
@@ -99,7 +104,7 @@
       {/if}
       {#if item.state === 'active'}<button disabled={busy} onclick={() => submit({ action: 'state', ids: [item.id], state: 'archive' }, 'archive')}>Отправить в архив</button>{/if}
       {#if item.state !== 'trash'}
-        <button disabled={busy} onclick={() => submit({ action: 'state', ids: [item.id], state: 'trash' }, 'trash')}>Удалить в корзину</button>
+        <button disabled={busy} onclick={() => mode = 'trash'}>Удалить</button>
       {:else}<button onclick={() => mode = 'erase'}>Удалить навсегда</button>{/if}
     </div>
   {/if}

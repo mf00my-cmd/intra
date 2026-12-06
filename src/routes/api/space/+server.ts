@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { AttachmentError } from '../../../lib/server/attachments';
 import { catalog, commandSchema, LibraryError, mutate } from '../../../lib/server/library';
 
 export const POST: RequestHandler = async ({ request, url }) => {
@@ -7,12 +8,31 @@ export const POST: RequestHandler = async ({ request, url }) => {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
     return json({ message: 'Неверный формат запроса.' }, { status: 415 });
   }
-  const command = commandSchema.safeParse(await request.json().catch(() => undefined));
+  const reader = request.body?.getReader();
+  if (!reader) return json({ message: 'Пустой запрос.' }, { status: 400 });
+  const decoder = new TextDecoder();
+  let payload = '';
+  let bytes = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > 9_000_000) {
+        await reader.cancel();
+        return json({ message: 'Запись слишком большая.' }, { status: 413 });
+      }
+      payload += decoder.decode(part.value, { stream: true });
+    }
+  } catch { return json({ message: 'Запрос не получен.' }, { status: 400 }); }
+  let raw: unknown;
+  try { raw = JSON.parse(payload + decoder.decode()); } catch { /* Invalid document. */ }
+  const command = commandSchema.safeParse(raw);
   if (!command.success) return json({ message: 'Проверьте параметры операции.' }, { status: 422 });
   try {
     return json(mutate(command.data));
   } catch (error) {
-    if (error instanceof LibraryError) return json({ message: error.message }, { status: error.status });
+    if (error instanceof LibraryError || error instanceof AttachmentError) return json({ message: error.message }, { status: error.status });
     return json({ message: 'Не удалось сохранить изменения. Повторите попытку.' }, { status: 500 });
   }
 };

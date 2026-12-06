@@ -20,9 +20,11 @@
   let contents = $state.raw<JSONContent>(untrack(() => JSON.parse(data.entry.document)));
   let revision = $state(untrack(() => data.entry.revision));
   let editing = $state(untrack(() => data.edit && data.entry.state !== 'trash'));
+  let savedEdit = $state(false);
   let isDraft = $state(untrack(() => Boolean(data.entry.draft)));
   let dirty = $state(false);
   let saving = $state(false);
+  let uploading = $state(false);
   let conflict = $state(false);
   let storageWarning = $state(false);
   let status = $state('');
@@ -89,11 +91,12 @@
     status = 'Сохраняется…';
     pending = (async () => {
       try {
-        const response = await change<{ revision: number }>({
+        const response = await change<{ revision: number; edited: boolean }>({
           action: 'save', id: data.entry.id, revision: draft.base, title: draft.title,
           document: draft.document, finish
         });
         revision = response.revision;
+        savedEdit = response.edited;
         if (finish) isDraft = false;
         const same = draft.title === title && draft.document === contents;
         if (same) {
@@ -153,7 +156,7 @@
     saving = true;
     message = '';
     try {
-      const response = await change<{ revision: number }>({
+      const response = await change<{ revision: number; edited: boolean }>({
         action: 'version', id: data.entry.id, revision, version: data.version.id
       });
       revision = response.revision;
@@ -175,8 +178,8 @@
 
   beforeNavigate((navigation) => {
     if (sessionEnding() || navigation.to?.url.pathname === canonical) return;
-    if (dirty) {
-      if (navigation.willUnload || !window.confirm('Изменения ещё не сохранены. Покинуть редактор?')) navigation.cancel();
+    if (dirty || uploading) {
+      if (navigation.willUnload || !window.confirm(uploading ? 'Загрузка ещё идёт. Отменить загрузку и выйти?' : 'Изменения ещё не сохранены. Покинуть редактор?')) navigation.cancel();
     } else {
       clearTimeout(readTimer);
       reportView(Math.round(window.scrollY), true);
@@ -237,7 +240,7 @@
 <div class="entry-screen" class:focus-entry={focus} class:writing-entry={editing}>
   <div class="library-utilities entry-top">
     {#if !focus}<a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.name ?? 'Главная'}</a>{/if}
-    {#if editing && !conflict}<button class="quiet strong" type="button" disabled={saving} onclick={finishEditing}>Готово</button>{/if}
+    {#if editing && !conflict}<button class="quiet strong" type="button" disabled={saving || uploading} onclick={finishEditing}>Готово</button>{/if}
     {#if editing || focus}<button class="quiet" type="button" aria-pressed={focus}
       aria-label={focus ? 'Выйти из концентрации' : 'Концентрация'} onclick={() => focus = !focus}>
       <Icon name="focus" size={18} />
@@ -257,7 +260,10 @@
       {#if editing}<span role="status">{status}</span>{:else if isDraft}<span>Черновик</span>{/if}
       {#if data.entry.state === 'archive'}<span>В архиве</span>{/if}
       {#if data.entry.state === 'trash'}<span>В корзине</span>{/if}
-      {#if data.hasVersions && !editing}<a href={canonical + '?history=1'} aria-label="История версий">ред.</a>{/if}
+      {#if data.hasVersions || savedEdit}
+        {#if editing}<span class="edit-marker">ред.</span>
+        {:else}<a class="edit-marker" href={canonical + '?history=1'} aria-label="История версий">ред.</a>{/if}
+      {/if}
     </div>
   {/if}
   {#if editing}
@@ -267,7 +273,8 @@
   {:else if !focus}
     <div class="library-utilities editing-actions">
       {#if data.entry.state !== 'trash'}<button class="quiet strong" onclick={beginEdit}><Icon name="edit" size={17} />Редактировать</button>{/if}
-      {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct />{/if}
+      {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="pin" />{/if}
+      {#if data.entry.state !== 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="restore" {afterState} />{/if}
       <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfocus={() => focus = true} onfind={() => finding = true} {afterState} />
       {#if data.history}<a class="quiet" href={canonical}>Закрыть историю</a>{/if}
     </div>
@@ -318,7 +325,7 @@
     {/if}
     {#if Rich}
       {#key editorKey}<Rich document={contents} {editing} onChange={editing ? changeDocument : undefined}
-        entryId={data.entry.id} readSearch={search} />{/key}
+        entryId={data.entry.id} readSearch={search} onUploading={(pending) => uploading = pending} />{/key}
     {/if}
     {#if !focus && !editing && data.related.length}
       <section class="library-block"><h2>Связанные записи</h2><EntryList items={data.related} sections={data.sections} /></section>

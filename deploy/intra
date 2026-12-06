@@ -44,11 +44,31 @@ sqlite_task() {
   "${compose[@]}" "$@" node --input-type=module -e "$(cat deploy/sqlite.mjs)" "$operation"
 }
 
-check_backup() {
-  local directory=$1
+check_backup() (
+  local directory=$1 inventory
   (cd -- "$directory" && sha256sum --check SHA256SUMS)
-  sqlite_task verify run --rm --no-deps -T app < "$directory/intra.sqlite"
-}
+  inventory=$(mktemp)
+  trap 'rm -f -- "$inventory"' EXIT
+  sqlite_task inventory run --rm --no-deps -T app < "$directory/intra.sqlite" > "$inventory"
+  if [[ -f "$directory/media.tar" ]]; then
+    (cd -- "$directory" && awk '$2 == "media.tar" { found=1 } END { exit !found }' SHA256SUMS)
+    tar --numeric-owner -tvf "$directory/media.tar" | awk '
+      FILENAME == ARGV[1] { required[$1]=$2; next }
+      $1 ~ /^-/ && $NF ~ /^\.\/[a-f0-9-]+$/ {
+        id=substr($NF, 3)
+        if ((id in required) && $3 == required[id]) delete required[id]
+      }
+      END {
+        for (id in required) missing=1
+        if (missing) print "В резервной копии отсутствуют вложения." > "/dev/stderr"
+        exit missing
+      }' "$inventory" -
+  elif [[ -s "$inventory" ]]; then
+    printf '%s\n' 'В резервной копии отсутствует архив вложений.' >&2
+    return 1
+  fi
+  printf '%s\n' 'Резервная копия SQLite и вложений проверена.'
+)
 
 case "$command_name" in
   install)
@@ -95,9 +115,15 @@ case "$command_name" in
     mkdir -- "$backup_dir"
     sqlite_task backup exec -T app > "$backup_dir/intra.sqlite"
     "${compose[@]}" exec -T caddy tar -czf - -C / data config > "$backup_dir/caddy.tar.gz"
+    "${compose[@]}" exec -T app sh -c '
+      if [ -n "${INTRA_MEDIA_DIR:-}" ] && [ -d "$INTRA_MEDIA_DIR" ]; then
+        tar --exclude="./.upload-*" -cf - -C "$INTRA_MEDIA_DIR" .
+      else
+        tar -cf - --files-from /dev/null
+      fi' > "$backup_dir/media.tar"
     cp -- .env.production "$backup_dir/production.env"
     (cd -- "$backup_dir" && tar -tzf caddy.tar.gz >/dev/null &&
-      sha256sum intra.sqlite caddy.tar.gz production.env > SHA256SUMS)
+      sha256sum intra.sqlite caddy.tar.gz production.env media.tar > SHA256SUMS)
     check_backup "$backup_dir"
     printf 'Копия сохранена в %s\n' "$backup_dir"
     ;;
@@ -112,6 +138,11 @@ case "$command_name" in
     fi
     check_backup "$backup_dir"
     "${compose[@]}" stop app
+    if [[ -f "$backup_dir/media.tar" ]]; then
+      "${compose[@]}" run --rm --no-deps -T app sh -c '
+        mkdir -p "$INTRA_MEDIA_DIR" &&
+        tar --skip-old-files -xf - -C "$INTRA_MEDIA_DIR"' < "$backup_dir/media.tar"
+    fi
     sqlite_task restore run --rm --no-deps -T app < "$backup_dir/intra.sqlite"
     "${compose[@]}" up -d --wait --wait-timeout 90 app
     ;;

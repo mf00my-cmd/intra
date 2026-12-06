@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Attachments from './Attachments.svelte';
   import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import { Editor } from '@tiptap/core';
@@ -7,8 +8,8 @@
   import { entryPath, entryTitle } from '../library/model';
   import type { EntrySummary } from '../library/model';
 
-  let { document, editing = false, onChange, entryId = '', readSearch = '' }: {
-    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string;
+  let { document, editing = false, onChange, entryId = '', readSearch = '', onUploading }: {
+    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string; onUploading?: (pending: boolean) => void;
   } = $props();
 
   let host: HTMLDivElement;
@@ -246,6 +247,9 @@
     {/each}
     <button class="quiet" type="button" aria-expanded={toolbar} onclick={() => toolbar = !toolbar}><Icon name="more" size={17} />Форматирование</button>
     <button class="quiet" type="button" aria-label="Ссылка" onclick={() => { linkPanel = !linkPanel; href = editor?.getAttributes('link').href ?? ''; }}><Icon name="link" size={17} /></button>
+    <Attachments onPending={onUploading} insert={(asset) => {
+      editor?.chain().focus().insertContent([asset, { type: 'paragraph' }]).run();
+    }} />
     {#if toolbar}
       <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
         {#each actions.slice(3) as [id, label, caption]}

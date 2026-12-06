@@ -279,3 +279,29 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 
 .shell:has(.library-tabs, .entry-screen) .dock { display: none; }
 .shell:has(.library-tabs, .entry-screen) .workspace { padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+.section-primary:has(.inline-subsection) { flex-basis: 100%; }
+.inline-subsection { flex: 1 1 230px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.trash-notice { margin-block: 8px; }
+.entry-meta .edit-marker { display: inline-flex; align-items: center; min-height: 28px; margin-block: -5px; padding-inline: 5px; }
+.dock { display: flex; justify-content: flex-end; }
+.dock .create { width: 48px; }
+.attachment-picker { position: relative; }
+.attachment-picker .row-popover { min-width: 185px; }
+.upload-jobs { flex: 1 0 100%; list-style: none; margin: 3px 0; padding: 0; }
+.upload-jobs li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 5px 0; font-size: .82rem; overflow-wrap: anywhere; }
+.upload-jobs progress { accent-color: white; width: min(100px, 30%); }
+.note-asset { position: relative; margin: 12px 0; max-width: 100%; }
+.note-photo { display: block; padding: 0; background: transparent; border: 0; max-width: 100%; }
+.note-asset img, .note-asset video { display: block; max-width: 100%; max-height: 65svh; border-radius: 9px; }
+.note-asset video { width: 100%; background: #101010; }
+.asset-menu { display: none; }
+.rich-content.editing .asset-menu { display: flex; flex-wrap: wrap; gap: 5px; font-size: .82rem; margin-top: 5px; }
+.asset-menu summary { padding-inline: 8px; min-height: 32px; align-content: center; }
+.photo-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: white; background: black; }
+.photo-viewer::backdrop { background: black; }
+.photo-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.photo-tools { display: flex; gap: 7px; justify-content: center; flex-wrap: wrap; padding: 10px; }
+.photo-surface { overflow: auto; }
+.photo-surface img { display: block; width: 100%; height: auto; max-height: 100%; object-fit: contain; }
+.crumbs { margin-block: 4px 12px; }
+.crumbs a { display: inline-flex; align-items: center; min-height: 36px; }

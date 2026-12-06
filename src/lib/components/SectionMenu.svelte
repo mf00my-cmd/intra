@@ -4,7 +4,7 @@
   import { sectionIcons, sectionName } from '../library/model';
   import type { Section } from '../library/model';
   import Icon from './Icon.svelte';
-  let { item, sections = [], parent }: { item?: Section; sections?: Section[]; parent?: string } = $props();
+  let { item, sections }: { item: Section; sections: Section[] } = $props();
   let dialog: HTMLDialogElement;
   let mode = $state('');
   let name = $state('');
@@ -13,17 +13,17 @@
   let error = $state('');
   let busy = $state(false);
   function open() {
-    mode = item ? 'menu' : 'create';
-    name = item?.name ?? '';
-    icon = item?.icon ?? 'other';
-    location = item?.parent_id ?? parent ?? '';
+    mode = 'menu';
+    name = item.name;
+    icon = item.icon;
+    location = item.parent_id ?? '';
     error = '';
     dialog.showModal();
   }
   function allowed(section: Section) {
     let candidate: Section | undefined = section;
     while (candidate) {
-      if (candidate.id === item?.id) return false;
+      if (candidate.id === item.id) return false;
       const ancestor: string | null = candidate.parent_id;
       candidate = sections.find(({ id }) => id === ancestor);
     }
@@ -33,19 +33,15 @@
     if (busy) return;
     busy = true;
     error = '';
-    try { await change({ id: item?.id, ...command }); dialog.close(); await invalidateAll(); }
+    try { await change({ id: item.id, ...command }); dialog.close(); await invalidateAll(); }
     catch (reason) { error = (reason as Error).message; }
     finally { busy = false; }
   }
 </script>
 
-{#if item}
-  <button class="icon-button context-trigger" aria-label={'Действия раздела «' + item.name + '»'} onclick={open}><Icon name="more" size={20} /></button>
-{:else}
-  <button class="quiet" onclick={open}><Icon name="plus" size={17} />Подраздел</button>
-{/if}
-<dialog class="context-sheet" bind:this={dialog} aria-label={item?.name ?? 'Новый подраздел'}>
-  <header><h2>{item?.name ?? 'Новый подраздел'}</h2><button class="quiet" onclick={() => dialog.close()}>Закрыть</button></header>
+<button class="icon-button context-trigger" aria-label={'Действия раздела «' + item.name + '»'} onclick={open}><Icon name="more" size={20} /></button>
+<dialog class="context-sheet" bind:this={dialog} aria-label={item.name}>
+  <header><h2>{item.name}</h2><button class="quiet" onclick={() => dialog.close()}>Закрыть</button></header>
   {#if mode === 'menu'}
     <div class="context-options">
       <button onclick={() => mode = 'name'}>Переименовать</button>
@@ -65,7 +61,7 @@
       event.preventDefault();
       void submit({ action: 'section', name, icon, parent: location || null });
     }}>
-      {#if mode === 'name' || mode === 'create'}
+      {#if mode === 'name'}
         <label>Название<input required maxlength="80" bind:value={name} /></label>
       {:else if mode === 'icon'}
         <label>Иконка<select bind:value={icon}>
@@ -77,7 +73,7 @@
           {#each sections.filter(allowed) as section (section.id)}<option value={section.id}>{sectionName(section, sections)}</option>{/each}
         </select></label>
       {/if}
-      <button class="quiet strong" disabled={busy}>{item ? 'Сохранить' : 'Создать подраздел'}</button>
+      <button class="quiet strong" disabled={busy}>Сохранить</button>
     </form>
   {/if}
   {#if error}<p class="library-alert" role="alert">{error}</p>{/if}

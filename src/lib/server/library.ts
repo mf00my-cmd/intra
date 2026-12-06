@@ -5,6 +5,7 @@ import { transaction } from '../../../scripts/database.mjs';
 import { db } from './db';
 import { sectionIcons } from '../library/model';
 import type { EntryState, EntrySummary, Section } from '../library/model';
+import { copyAttachmentLinks, retireUnlinked, syncAttachments } from './attachments';
 import { prepareDocument } from './document';
 
 const pageSize = 20;
@@ -187,18 +188,19 @@ function nextEntry(section: string) {
 }
 
 function writeVersion(entry: Entry, now: number) {
-  db().prepare('INSERT INTO entry_version(entry_id,title,document,plain,saved_at) VALUES(?,?,?,?,?)')
+  const version = db().prepare('INSERT INTO entry_version(entry_id,title,document,plain,saved_at) VALUES(?,?,?,?,?)')
     .run(entry.id, entry.title, entry.document, entry.plain, now);
+  copyAttachmentLinks(entry.id, version.lastInsertRowid);
 }
 
 function applyDocument(entry: Entry, title: string, raw: unknown, restore = false, finish = false) {
   if (entry.state === 'trash') throw new LibraryError(409, 'Сначала восстановите запись из корзины.');
   let prepared: ReturnType<typeof prepareDocument>;
   try { prepared = prepareDocument(raw); } catch { throw new LibraryError(422, 'Не удалось сохранить структуру записи.'); }
-  const { document, plain, links } = prepared;
+  const { document, plain, links, attachments } = prepared;
   const changed = entry.title !== title || entry.document !== document;
-  if (finish && !title.trim() && !plain.trim()) throw new LibraryError(422, 'Добавьте заголовок или текст.');
-  if (!changed && (!finish || !entry.draft)) return { revision: entry.revision };
+  if (finish && !title.trim() && !plain.trim() && !attachments.size) throw new LibraryError(422, 'Добавьте заголовок или текст.');
+  if (!changed && (!finish || !entry.draft)) return { revision: entry.revision, edited: entry.version_at > 0 };
   const now = Date.now();
   const snapshot = changed && (restore || (!entry.draft && now - entry.version_at >= versionWindow));
   if (snapshot) writeVersion(entry, now);
@@ -208,7 +210,8 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
   db().prepare('DELETE FROM entry_link WHERE source=?').run(entry.id);
   const link = db().prepare('INSERT OR IGNORE INTO entry_link SELECT ?,id FROM entry WHERE id=? AND id!=?');
   for (const target of links) link.run(entry.id, target, entry.id);
-  return { revision: entry.revision + 1 };
+  syncAttachments(entry.id, attachments);
+  return { revision: entry.revision + 1, edited: snapshot || entry.version_at > 0 };
 }
 
 const id = z.string().regex(/^[a-z0-9-]{1,48}$/);
@@ -352,6 +355,7 @@ export function mutate(command: z.infer<typeof commandSchema>) {
       case 'erase':
         if (requireEntry(command.id).state !== 'trash') throw new LibraryError(409, 'Сначала переместите запись в корзину.');
         db().prepare('DELETE FROM entry WHERE id=?').run(command.id);
+        retireUnlinked();
         break;
     }
     return {};
