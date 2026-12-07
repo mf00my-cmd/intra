@@ -127,7 +127,7 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
   const localMatches = automatic && !autonomous ? [] : findVectorSources(spec.question || root.title || root.text.slice(0,180),12,autonomous,asOf);
   const directions = autonomous ? db().prepare(`SELECT id,'vector' kind FROM vector_item WHERE kind='direction'
     AND origin='owner' AND merged_into IS NULL AND updated_at<=? ORDER BY updated_at DESC,id LIMIT 2`).all(asOf) as SourceRef[] : [];
-  const references = [spec.root,...spec.selected.map((s) => s.source),...directions,...(!automatic && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),...localMatches,...('objects' in initial ? initial.objects : [])]
+  const references = [spec.root,...spec.selected.map((s) => s.source),...directions,...((!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),...localMatches,...('objects' in initial ? initial.objects : [])]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
   const fragments:VectorFragment[] = [];

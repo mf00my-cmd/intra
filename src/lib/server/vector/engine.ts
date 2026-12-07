@@ -7,7 +7,7 @@ import { KnowledgeError } from '../knowledge-objects';
 import { analyticKinds, origins, type SourceRef } from '../../library/vector';
 import { analysisSpec, contextPreview, hash, pinVersion, providerSources, readVectorSource, settings, sourceKey, type AnalysisSpec, type VectorFragment } from './context';
 import { scheduleAutonomy } from './autonomy';
-import { forecasts,offerQuestion,worthPublishing,type Value } from './initiatives';
+import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
@@ -214,7 +214,9 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
     if (autonomous && publish && !item && review?.value?.significance===3 && review.value.timeliness===3) {
       database.prepare('INSERT OR IGNORE INTO vector_notification VALUES(?,?)').run(id,now);
     }
-    if (autonomous && publish && review?.question && cluster)
+    if (autonomous && review?.question && cluster && review.value &&
+        review.value.significance>=2 && review.value.timeliness>=2 && review.value.evidence>=2 &&
+        new Set(evidence.map(({fragment})=>sourceKey(fragment.source))).size>=2)
       offerQuestion(id,Number(version),cluster,review.question.prompt,review.question.reason,now);
     const outcome = review?.outcome;
     if (autonomous && outcome && evidence.some(({fragment})=>(fragment.when ?? 0)>Number(
@@ -264,14 +266,17 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       if (!refreshed) return;
     }
     const cutoff = now;
-    const reviewForecasts = autonomous ? forecasts(sources.map(({source})=>source),cutoff) : [];
+    const priorCandidates = autonomous ? priorUnderstanding(sources.map(({source})=>source),cutoff) : [];
     const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:providerSources(sources)};
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
-      analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Для существенного результата добавь narrative (связный текст до 1400 знаков). Для прогноза добавь horizon и conditions, опиши сроки и условия пересмотра.',
+      analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. Для существенного результата добавь narrative (связный текст до 1400 знаков). Для прогноза добавь horizon и conditions, опиши сроки и условия пересмотра.',
       critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster для темы, совпадающим между похожими выводами. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
     const prompt = (role:Exclude<Role,'probe'>) => prompts[role] + (autonomous ? autonomousPrompt[role] : '');
+    const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items}),
+      prompt('analyse'),config.inputBytes-500);
+    const reviewForecasts = prior.filter((item)=>item.kind==='forecast');
     const request = (role:Exclude<Role,'probe'>,data:unknown) => {
       db().prepare('UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state=\'running\'').run(role,Date.now(),job.id);
       return meteredCall(config,provider,{role,model:config.models[role],data,system:prompt(role),maxOutput:config.output,signal:controller.signal},job.id,check);
@@ -282,7 +287,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       evidence:verifyEvidence(value.evidence,sources)})).filter((item) => item.evidence.length>0);
     const compact = observations.map(({value,evidence}) => ({title:value.title,summary:value.summary,origin:value.origin,occurred:value.occurred,
       sources:[...new Set(evidence.map(({fragment}) => fragment.key))]}));
-    const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed});
+    const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
+      ...(autonomous ? {priorUnderstanding:prior} : {})});
     const passed = fit(compact,makeAnalysis,prompt('analyse'),config.inputBytes);
     const analysis = analysisSchema.safeParse(await request('analyse',makeAnalysis(passed)));
     if (!analysis.success) throw new VectorFault('response');
@@ -314,7 +320,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     transaction(db(),() => {
       check();
       persist(job,spec,sources,[...observations,...accepted],
-        preview.truncated || passed.length<compact.length || submitted.length<machine.length,autonomous);
+        preview.truncated || prior.length<priorCandidates.length || passed.length<compact.length || submitted.length<machine.length,autonomous);
     });
   } catch (reason) {
     const code = reason instanceof VectorFault ? reason.code : 'response';
