@@ -6,6 +6,9 @@ import { db } from '../db';
 import { KnowledgeError } from '../knowledge-objects';
 import { analyticKinds, origins, type SourceRef } from '../../library/vector';
 import { analysisSpec, contextPreview, hash, pinVersion, providerSources, readVectorSource, settings, sourceKey, type AnalysisSpec, type VectorFragment } from './context';
+import { buildPublicQuery,publicIntent,publicVocabulary } from './public-query';
+import { indexNextEmbedding } from './embeddings';
+import { qualitySignals } from './quality';
 import { editorialHistory } from './editorial';
 import { queueResearch, researchTopics, processResearch, priorResearch } from './research';
 import { scheduleAutonomy } from './autonomy';
@@ -26,6 +29,7 @@ const valueSchema = z.object({novelty:valueScore,significance:valueScore,timelin
 const resultSchema = statement.extend({
   narrative:bounded(1400).optional(),
   horizon:bounded(120).optional(), conditions:bounded(340).optional(),
+  scenarios:z.array(z.object({path:bounded(300),signal:bounded(280),window:bounded(150)}).strict()).max(4).optional(),
   kind:z.enum(analyticKinds).exclude(['observation']),
   strength:z.enum(['tentative','supported','strong']),
   relation:z.enum(['unknown','correlation','causation','coincidence']),
@@ -42,8 +46,9 @@ const critiqueSchema = z.object({reviews:z.array(z.object({
   against:z.array(evidenceSchema).max(4),
   value:valueSchema.optional(), cluster:z.string().trim().min(3).max(100).optional(),
   question:z.object({prompt:bounded(220).min(12),reason:bounded(240).min(12)}).optional(),
-  editorial:z.object({action:z.enum(['new','memory','duplicate','update']),prior:z.uuid().optional(),reason:bounded(340),urgent:z.boolean().optional()}).optional(),
+  editorial:z.object({action:z.enum(['new','memory','duplicate','update','retire']),prior:z.uuid().optional(),reason:bounded(340),urgent:z.boolean().optional()}).optional(),
   research:z.number().int().positive().optional(),
+  researchIntent:publicIntent.optional(),
   revisitDays:z.number().int().min(1).max(90).optional(),
   outcome:z.object({version:z.number().int().positive(),status:z.enum(['supported','refuted','mixed'])}).optional()
 }).strict()).max(6)}).strict();
@@ -67,7 +72,7 @@ type Job = {id:string;question:string;specification:string;digest:string;state:s
 type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'support'|'against'};
 type Draft<T> = {value:T;evidence:Evidence[];review?:{
   value?:Value;cluster?:string;question?:{prompt:string;reason:string};
-  editorial?:{action:'new'|'memory'|'duplicate'|'update';prior?:string;reason:string;urgent?:boolean};research?:number;revisitDays?:number;
+  editorial?:{action:'new'|'memory'|'duplicate'|'update'|'retire';prior?:string;reason:string;urgent?:boolean};research?:number;researchIntent?:ReturnType<typeof publicIntent.parse>;revisitDays?:number;
   outcome?:{version:number;status:'supported'|'refuted'|'mixed'}
 }};
 const queueLimit = 32;
@@ -196,7 +201,7 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
       WHERE k.fingerprint IN (SELECT value FROM json_each(?)) AND i.merged_into IS NULL
       ORDER BY i.publication DESC,i.updated_at DESC LIMIT 1`).get(JSON.stringify(editorialKeys));
     if (review?.editorial?.action==='duplicate') continue;
-    const revisionTarget = review?.editorial?.action==='update' && review.editorial.prior
+    const revisionTarget = (review?.editorial?.action==='update' || review?.editorial?.action==='retire') && review.editorial.prior
       ? database.prepare('SELECT id,publication,updated_at FROM vector_item WHERE id=? AND publication=1 AND merged_into IS NULL').get(review.editorial.prior)
       : undefined;
     const substantial = revisionTarget && review?.editorial?.reason && evidence.some(({fragment})=>(
@@ -204,7 +209,7 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
         WHERE result_version=(SELECT max(id) FROM vector_version WHERE item_id=?) AND source_kind=? AND source_id=? AND stamp=?`)
         .get(revisionTarget.id,fragment.source.kind,fragment.source.id,fragment.stamp)
     ));
-    if (review?.editorial?.action==='update' && !substantial) continue;
+    if ((review?.editorial?.action==='update' || review?.editorial?.action==='retire') && !substantial) continue;
     const item = revisionTarget ?? database.prepare('SELECT id,publication FROM vector_item WHERE fingerprint=?').get(fingerprint)
       ?? (duplicate?.kind===value.kind ? duplicate : undefined);
     if (job.baseline && item?.publication) continue;
@@ -228,6 +233,7 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
       VALUES(?,?,'ai',?,'new',?,?,?,?)`).run(id,value.kind,value.title,fingerprint,now,now,Number(publish));
     else database.prepare('UPDATE vector_item SET title=?,updated_at=?,review=0,publication=max(publication,?) WHERE id=?').run(value.title,now,Number(publish),id);
     for (const key of editorialKeys) database.prepare('INSERT OR IGNORE INTO vector_editorial_key VALUES(?,?)').run(key,id);
+    if (review?.editorial?.action==='retire') database.prepare("UPDATE vector_item SET state='accounted' WHERE id=? AND state IN ('new','later')").run(id);
     if (autonomous && publish && !item?.publication) database.prepare('UPDATE vector_item SET published_at=? WHERE id=?').run(now,id);
     const version = database.prepare('INSERT INTO vector_version(item_id,at,payload,job_id) VALUES(?,?,?,?)').run(id,now,payload,job.id).lastInsertRowid;
     const dependency = database.prepare('INSERT INTO vector_dependency VALUES(?,?,?,?)');
@@ -261,8 +267,8 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
         version_id=excluded.version_id,due=excluded.due,source_kind=excluded.source_kind,source_id=excluded.source_id`)
         .run(id,version,spec.root.kind,spec.root.id,now+review.revisitDays*86400000);
     }
-    if (autonomous && !job.baseline && review?.research && review.value && review.value.significance>=2 && review.value.evidence>=2) {
-      const query = researchTopics().find((topic)=>topic.id===review.research)?.query;
+    if (autonomous && !job.baseline && (review?.research || review?.researchIntent) && review.value && review.value.significance>=2 && review.value.evidence>=2) {
+      const query = buildPublicQuery(review.researchIntent) ?? researchTopics().find((topic)=>topic.id===review.research)?.query;
       if (query) queueResearch(query,id,'vector');
     }
     if (autonomous && !job.baseline && review?.question && cluster && review.value &&
@@ -322,16 +328,16 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:providerSources(sources)};
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
-      analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. researchMemory — контекст научного сопоставления, не замена первичным свидетельствам. Для существенного результата добавь narrative (связный текст до 1400 знаков). Для прогноза добавь horizon и conditions, опиши сроки и условия пересмотра.',
-      critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update,prior?,reason,urgent?}. При update укажи ID материала и существенное изменение с новыми основаниями. research — числовой ID из publicResearchTopics, только если исследование может изменить понимание. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
+      analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. researchMemory — контекст научного сопоставления, не замена первичным свидетельствам. Для существенного результата добавь narrative (связный текст до 1400 знаков). Для прогноза добавь horizon и conditions, укажи последнюю точку, в которой можно повлиять на событие. Сравни реально конкурирующие сценарии в scenarios [{path,signal,window}], отметь наблюдаемый ранний сигнал и момент обновления. Отметь исходную дату прогноза через дату версии. Если всё известно только задним числом, не выдавай объяснение за предсказание.',
+      critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update|retire,prior?,reason,urgent?}. При retire перемести устаревший вывод в историю только с новым проверяемым основанием; при update укажи ID материала и существенное изменение с новыми основаниями. Если общеизвестный механизм требует проверки, выбери researchIntent {field,lens} только из vocabulary, либо research — ID публичного вопроса. Никогда не передавай имена, даты, цитаты или свободный текст реестрам. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. Используй feedback как калибровку полезности, а не как критерий истины. При ошибке или опоздании сравни прогноз с тем, что было известно на момент выпуска. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
-    const prompt = (role:Exclude<Role,'probe'>) => prompts[role] + (autonomous ? autonomousPrompt[role] : '');
+    const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] + (autonomous ? autonomousPrompt[role] : '');
     const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items}),
       prompt('analyse'),config.inputBytes-500);
     const reviewForecasts = prior.filter((item)=>item.kind==='forecast');
-    const request = (role:Exclude<Role,'probe'>,data:unknown) => {
+    const request = (role:Exclude<Role,'probe'|'embedding'|'research'>,data:unknown) => {
       db().prepare('UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state=\'running\'').run(role,Date.now(),job.id);
-      return meteredCall(config,provider,{role,model:config.models[role],data,system:prompt(role),maxOutput:config.output,signal:controller.signal},job.id,check);
+      return meteredCall(config,provider,{role,model:config.models[role],data,system:prompt(role),depth:role==='extract'?'low':preview.truncated || prior.length?'high':'medium',maxOutput:config.output,signal:controller.signal},job.id,check);
     };
     const extraction = extractionSchema.safeParse(await request('extract',supplied));
     if (!extraction.success) throw new VectorFault('response');
@@ -352,7 +358,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
         evidence.length>0 && (value.kind!=='contradiction' || evidence.some(({role}) => role==='against') && evidence.some(({role}) => role!=='against')));
     const history = autonomous && !job.baseline ? editorialHistory(sources.map(({source})=>source),machine.map(({value})=>value.title+' '+value.summary).join(' ')) : [];
     const topics = autonomous && !job.baseline ? researchTopics() : [];
-    const criticalInput = (rows:typeof machine,editorial=history,publicResearchTopics=topics) => ({...supplied,priorForecasts:reviewForecasts,editorialHistory:editorial,publicResearchTopics,proposed:rows.map(({value,evidence},index) => ({
+    const feedback = autonomous ? qualitySignals(history.map(({id})=>id)) : [];
+    const criticalInput = (rows:typeof machine,editorial=history,publicResearchTopics=topics) => ({...supplied,feedback,priorForecasts:reviewForecasts,editorialHistory:editorial,publicResearchTopics,vocabulary:autonomous && !job.baseline ? publicVocabulary : undefined,proposed:rows.map(({value,evidence},index) => ({
       index,kind:value.kind,title:value.title,summary:value.summary,grounds:value.grounds,alternatives:value.alternatives,
       evidence:evidence.map(({fragment,role}) => ({key:fragment.key,role}))
     }))});
@@ -408,11 +415,19 @@ function scheduleRevisit(now=Date.now()) {
   db().prepare('DELETE FROM vector_revisit WHERE item_id=? AND version_id=?').run(row.item_id,row.version_id);
 }
 
+let ticking=false;
 export function startVector() {
-  setInterval(() => {
-    try { scheduleRevisit(); scheduleAutonomy(providerSettings().configured,(spec,baseline)=>enqueue(spec,'',true,baseline,true),Date.now(),previewBudget()); }
-    catch { console.error('INTRA: планировщик Вектора недоступен.'); }
-    void processVectorJob().catch(() => console.error('INTRA: очередь Вектора недоступна.'));
-    void processResearch().catch(() => console.error('INTRA: очередь исследований недоступна.'));
+  setInterval(async () => {
+    if (ticking) return;
+    ticking=true;
+    try {
+      try {
+        scheduleRevisit();
+        scheduleAutonomy(providerSettings().configured,(spec,baseline)=>enqueue(spec,'',true,baseline,true),Date.now(),previewBudget());
+      } catch { console.error('INTRA: планировщик Вектора недоступен.'); }
+      await processVectorJob().catch(() => console.error('INTRA: очередь Вектора недоступна.'));
+      await processResearch().catch(() => console.error('INTRA: очередь исследований недоступна.'));
+      await indexNextEmbedding();
+    } finally { ticking=false; }
   },5000).unref();
 }

@@ -8,6 +8,12 @@ const list = (value:unknown) => Array.isArray(value) ? value : [];
 const clean = (value:unknown,max=300) => typeof value==='string' ? value.replace(/<[^>]{0,400}>/g,' ').replace(/\s+/g,' ').trim().slice(0,max) : '';
 const doiPattern = /^10\.\d{4,9}\/[a-z0-9][a-z0-9./():;_+%\-]{0,240}$/i;
 const isbnPattern = /^(?:\d{9}[0-9X]|97[89]\d{10})$/;
+function validIsbn(value:string) {
+  if (!isbnPattern.test(value)) return false;
+  const sum=[...value].reduce((total,character,i)=>total+(character==='X'?10:Number(character))*
+    (value.length===10?10-i:i%2===0?1:3),0);
+  return sum%(value.length===10?11:10)===0;
+}
 const yearOf = (value:unknown) => Number.isInteger(value) && Number(value)>=1400 && Number(value)<=new Date().getUTCFullYear()+2 ? Number(value) : null;
 const doiUrl = (doi:string) => 'https://doi.org/'+doi.split('/').map(encodeURIComponent).join('/');
 const fetchLimit = 1024*1024;
@@ -37,7 +43,7 @@ function crossref(data:Row):ScienceSource[] {
     const authors=list(record.author).slice(0,20).map((author)=>[row(author).given,row(author).family].map((part)=>clean(part,70)).filter(Boolean).join(' ')).filter(Boolean).join(', ');
     const excerpt=clean(record.abstract,700);
     const date=list(row(record.published ?? record.issued)['date-parts']);
-    const isbn=list(record.ISBN).map((value)=>clean(value).replaceAll('-','')).find((value)=>isbnPattern.test(value)) ?? null;
+    const isbn=list(record.ISBN).map((value)=>clean(value).replaceAll('-','')).find(validIsbn) ?? null;
     return [{id:hash('doi:'+doi),title,authors,year:yearOf(list(date[0])[0]),venue:clean(list(record['container-title'])[0] ?? record.publisher),
       kind:clean(record.type,60),doi,isbn,url:doiUrl(doi),registry:'Crossref',access:excerpt?'abstract':'metadata',excerpt}];
   });
@@ -50,10 +56,12 @@ function europePmc(data:Row):ScienceSource[] {
     const key=/^PMC\d+$/.test(pmcid) ? pmcid : /^\d+$/.test(pmid) ? pmid : '';
     if (!title || (!key && !useDoi)) return [];
     const publicationType = list(row(record.pubTypeList).pubType).map((value)=>clean(value,80)).join(' · ');
+    const registryNotes=list(row(record.commentCorrectionList).commentCorrection).map((item)=>clean(row(item).type,65))
+      .filter((value)=>/retract|errat|correct|concern/i.test(value)).join(' · ');
     const excerpt=clean(record.abstractText,700);
     return [{id:hash(useDoi?'doi:'+doi:'europepmc:'+key),title,authors:clean(record.authorString,600),
       year:yearOf(Number(record.pubYear)),venue:clean(row(row(record.journalInfo).journal).title),
-      kind:publicationType || 'article',doi:useDoi?doi:null,isbn:null,
+      kind:[publicationType || 'article',registryNotes].filter(Boolean).join(' · '),doi:useDoi?doi:null,isbn:null,
       url:useDoi?doiUrl(doi):'https://europepmc.org/article/'+(key.startsWith('PMC')?'PMC':'MED')+'/'+key,
       registry:'Europe PMC',access:excerpt?'abstract':'metadata',excerpt}];
   });
@@ -62,7 +70,7 @@ function openLibrary(data:Row):ScienceSource[] {
   return list(data.docs).flatMap((item)=>{
     const record=row(item), key=clean(record.key), title=clean(record.title);
     if (!/^\/works\/OL\d+W$/.test(key) || !title) return [];
-    const isbn=list(record.isbn).map((value)=>clean(value).replaceAll('-','')).find((value)=>isbnPattern.test(value)) ?? null;
+    const isbn=list(record.isbn).map((value)=>clean(value).replaceAll('-','')).find(validIsbn) ?? null;
     return [{id:hash('openlibrary:'+key),title,authors:list(record.author_name).slice(0,20).map((value)=>clean(value,90)).join(', '),
       year:yearOf(record.first_publish_year),venue:clean(list(record.publisher)[0]),kind:'book',doi:null,isbn,
       url:'https://openlibrary.org'+key,registry:'Open Library',access:'metadata',excerpt:''}];
@@ -82,7 +90,7 @@ export async function searchScience(query:string,request:typeof fetch=fetch) {
   const unique=new Map<string,ScienceSource>();
   for (const result of results) if (result.status==='fulfilled') for (const source of result.value) {
     const prior=unique.get(source.id) ?? [...unique.values()].find((item)=>source.isbn && source.isbn===item.isbn);
-    if (!prior || (!prior.excerpt && source.excerpt)) unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id});
+    if (!prior || (!prior.excerpt && source.excerpt) || /retract|errat|correct|concern/i.test(source.kind)) unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id});
   }
   return {sources:[...unique.values()].slice(0,20),incomplete:results.some((result)=>result.status==='rejected'),
     unavailable:results.every((result)=>result.status==='rejected')};

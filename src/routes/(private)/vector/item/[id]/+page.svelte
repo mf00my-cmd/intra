@@ -41,6 +41,7 @@
     } catch (reason) { error = (reason as Error).message; }
     finally { busy = false; }
   }
+  const quality={useful:'Полезно',obvious:'Очевидно',incorrect:'Ошибочно',timely:'Вовремя',late:'Поздно',missed:'Упущена возможность',insightful:'Расширило понимание'};
   const groups = [
     ['Наблюдения',['observation','claim']],['Гипотезы',['hypothesis','forecast']],
     ['Динамика',['change','pattern','event']],['Противоречия',['contradiction']],['Выводы',['conclusion','risk','opportunity','connection']]
@@ -77,6 +78,15 @@
   {#each [['Основания',data.payload.grounds],['Альтернативы',data.payload.alternatives],['Ограничения',data.payload.limitations],['Условия проверки',data.payload.verification],['Горизонт',data.payload.horizon],['Условия реализации',data.payload.conditions]] as [label,value] (label)}
     {#if value}<section class="library-block"><h2>{label}</h2><p class="vector-summary">{value}</p></section>{/if}
   {/each}
+  {#if data.payload.scenarios?.length}<details class="library-block"><summary>Сценарии и ранние признаки</summary>
+    {#each data.payload.scenarios as scenario}<p>{scenario.path}</p><p class="task-meta">{scenario.signal} · {scenario.window}</p>{/each}
+  </details>{/if}
+  {#if data.item.origin==='ai'}<details class="library-block"><summary>Оценить качество</summary>
+    <div class="library-utilities">{#each Object.entries(quality) as [verdict,label]}
+      <button class="quiet" aria-pressed={data.ratings.includes(verdict)} disabled={busy || data.ratings.includes(verdict)}
+        onclick={()=>send({action:'quality',id:data.item.id,version:data.selected,verdict})}>{label}</button>
+    {/each}</div>
+  </details>{/if}
   {#if data.evidence.length}
     <section class="library-block"><h2>Источники</h2>
       {#each data.evidence as evidence (evidence.id)}
