@@ -1,0 +1,89 @@
+import { hash } from './context';
+
+export type ScienceSource = {id:string;title:string;authors:string;year:number|null;venue:string;kind:string;doi:string|null;
+  isbn:string|null;url:string;registry:string;access:'metadata'|'abstract';excerpt:string};
+type Row = Record<string,unknown>;
+const row = (value:unknown):Row => value && typeof value==='object' ? value as Row : {};
+const list = (value:unknown) => Array.isArray(value) ? value : [];
+const clean = (value:unknown,max=300) => typeof value==='string' ? value.replace(/<[^>]{0,400}>/g,' ').replace(/\s+/g,' ').trim().slice(0,max) : '';
+const doiPattern = /^10\.\d{4,9}\/[a-z0-9][a-z0-9./():;_+%\-]{0,240}$/i;
+const isbnPattern = /^(?:\d{9}[0-9X]|97[89]\d{10})$/;
+const yearOf = (value:unknown) => Number.isInteger(value) && Number(value)>=1400 && Number(value)<=new Date().getUTCFullYear()+2 ? Number(value) : null;
+const doiUrl = (doi:string) => 'https://doi.org/'+doi.split('/').map(encodeURIComponent).join('/');
+const fetchLimit = 1024*1024;
+
+async function registryJson(url:URL,request:typeof fetch) {
+  const result = await request(url,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}});
+  if (!result.ok || !result.body) throw new Error('registry-unavailable');
+  const reader = result.body.getReader();
+  const decode = new TextDecoder();
+  let bytes=0, text='';
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes>fetchLimit) throw new Error('registry-size');
+      text += decode.decode(part.value,{stream:true});
+    }
+    return row(JSON.parse(text+decode.decode()));
+  } finally { await reader.cancel().catch(()=>undefined); }
+}
+
+function crossref(data:Row):ScienceSource[] {
+  return list(row(data.message).items).flatMap((item)=>{
+    const record=row(item), doi=clean(record.DOI).toLowerCase(), title=clean(list(record.title)[0]);
+    if (!doiPattern.test(doi) || !title || record.type==='peer-review') return [];
+    const authors=list(record.author).slice(0,20).map((author)=>[row(author).given,row(author).family].map((part)=>clean(part,70)).filter(Boolean).join(' ')).filter(Boolean).join(', ');
+    const excerpt=clean(record.abstract,700);
+    const date=list(row(record.published ?? record.issued)['date-parts']);
+    const isbn=list(record.ISBN).map((value)=>clean(value).replaceAll('-','')).find((value)=>isbnPattern.test(value)) ?? null;
+    return [{id:hash('doi:'+doi),title,authors,year:yearOf(list(date[0])[0]),venue:clean(list(record['container-title'])[0] ?? record.publisher),
+      kind:clean(record.type,60),doi,isbn,url:doiUrl(doi),registry:'Crossref',access:excerpt?'abstract':'metadata',excerpt}];
+  });
+}
+function europePmc(data:Row):ScienceSource[] {
+  return list(row(data.resultList).result).flatMap((item)=>{
+    const record=row(item), doi=clean(record.doi).toLowerCase(), title=clean(record.title);
+    const pmid=clean(record.pmid), pmcid=clean(record.pmcid);
+    const useDoi=doiPattern.test(doi);
+    const key=/^PMC\d+$/.test(pmcid) ? pmcid : /^\d+$/.test(pmid) ? pmid : '';
+    if (!title || (!key && !useDoi)) return [];
+    const publicationType = list(row(record.pubTypeList).pubType).map((value)=>clean(value,80)).join(' · ');
+    const excerpt=clean(record.abstractText,700);
+    return [{id:hash(useDoi?'doi:'+doi:'europepmc:'+key),title,authors:clean(record.authorString,600),
+      year:yearOf(Number(record.pubYear)),venue:clean(row(row(record.journalInfo).journal).title),
+      kind:publicationType || 'article',doi:useDoi?doi:null,isbn:null,
+      url:useDoi?doiUrl(doi):'https://europepmc.org/article/'+(key.startsWith('PMC')?'PMC':'MED')+'/'+key,
+      registry:'Europe PMC',access:excerpt?'abstract':'metadata',excerpt}];
+  });
+}
+function openLibrary(data:Row):ScienceSource[] {
+  return list(data.docs).flatMap((item)=>{
+    const record=row(item), key=clean(record.key), title=clean(record.title);
+    if (!/^\/works\/OL\d+W$/.test(key) || !title) return [];
+    const isbn=list(record.isbn).map((value)=>clean(value).replaceAll('-','')).find((value)=>isbnPattern.test(value)) ?? null;
+    return [{id:hash('openlibrary:'+key),title,authors:list(record.author_name).slice(0,20).map((value)=>clean(value,90)).join(', '),
+      year:yearOf(record.first_publish_year),venue:clean(list(record.publisher)[0]),kind:'book',doi:null,isbn,
+      url:'https://openlibrary.org'+key,registry:'Open Library',access:'metadata',excerpt:''}];
+  });
+}
+
+export async function searchScience(query:string,request:typeof fetch=fetch) {
+  // Providers are fixed. Redirects and arbitrary model-supplied URLs are forbidden.
+  const cross=new URL('https://api.crossref.org/works');
+  cross.search=new URLSearchParams({query,rows:'12',select:'DOI,title,author,type,abstract,issued,publisher,container-title,ISBN'}).toString();
+  const pmc=new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
+  pmc.search=new URLSearchParams({query,format:'json',resultType:'core',pageSize:'9'}).toString();
+  const books=new URL('https://openlibrary.org/search.json');
+  books.search=new URLSearchParams({q:query,limit:'8',fields:'key,title,author_name,first_publish_year,publisher,isbn'}).toString();
+  const results=await Promise.allSettled([[cross,crossref],[pmc,europePmc],[books,openLibrary]].map(async ([url,parse]) =>
+    (parse as (data:Row)=>ScienceSource[])(await registryJson(url as URL,request))));
+  const unique=new Map<string,ScienceSource>();
+  for (const result of results) if (result.status==='fulfilled') for (const source of result.value) {
+    const prior=unique.get(source.id) ?? [...unique.values()].find((item)=>source.isbn && source.isbn===item.isbn);
+    if (!prior || (!prior.excerpt && source.excerpt)) unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id});
+  }
+  return {sources:[...unique.values()].slice(0,20),incomplete:results.some((result)=>result.status==='rejected'),
+    unavailable:results.every((result)=>result.status==='rejected')};
+}

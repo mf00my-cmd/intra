@@ -9,12 +9,20 @@ import { enqueue, previewJob, resumeJob, stopJob } from '../../../lib/server/vec
 import { compatibleProvider, faultText, meteredCall, providerSettings, VectorFault } from '../../../lib/server/vector/provider';
 import { changeMemoryState, promoteMemory, reorganiseProfile, saveOwnerItem } from '../../../lib/server/vector/memory';
 import { respondToQuestion } from '../../../lib/server/vector/initiatives';
+import { controlResearch,importResearch,queueResearch,setResearchTopic,updateScience } from '../../../lib/server/vector/research';
+import { exportContext } from '../../../lib/server/vector/exchange';
 import { feedbackActions } from '../../../lib/library/vector';
 import type { RequestHandler } from './$types';
 
 const id = z.uuid();
 const title = z.string().trim().min(1).max(120);
 const command = z.discriminatedUnion('action',[
+  z.object({action:z.literal('research'),query:z.string().trim().min(5).max(160),item:id.nullable(),document:id.nullable().optional(),public:z.literal(true)}),
+  z.object({action:z.literal('researchTopic'),query:z.string().trim().min(5).max(160),add:z.boolean(),public:z.literal(true)}),
+  z.object({action:z.literal('researchControl'),id,retry:z.boolean()}),
+  z.object({action:z.literal('researchImport'),query:z.string().trim().min(5).max(160),text:z.string().trim().min(1).max(9500),provenance:z.string().trim().min(2).max(180),item:id.nullable()}),
+  z.object({action:z.literal('scienceSave'),id:z.string().regex(/^[a-f0-9]{64}$/),status:z.enum(['new','saved','reading','read']),notes:z.string().max(4000),material:id.nullable(),save:z.boolean()}),
+  z.object({action:z.literal('exportContext'),ref:z.object({kind:z.enum(['entry','section','task','material','vector','research']),id:z.string().min(1).max(64)}),redacted:z.boolean()}),
   z.object({action:z.literal('settings'),external:z.boolean(),automatic:z.boolean(),paused:z.boolean()}),
   z.object({action:z.literal('autonomy'),enabled:z.boolean(),paused:z.boolean(),push:z.boolean()}),
   z.object({action:z.literal('question'),id,value:z.enum(['answer','later','dismiss']),answer:z.string().trim().max(8000).optional()}),
@@ -68,6 +76,12 @@ export const POST:RequestHandler = async ({request,url}) => {
     if (!parsed.success) throw new KnowledgeError(422,'Проверьте параметры Вектора.');
     const data = parsed.data;
     switch (data.action) {
+      case 'research': return json(queueResearch(data.query,data.item,'owner',data.document));
+      case 'researchTopic': return json(setResearchTopic(data.query,data.add));
+      case 'researchControl': return json(controlResearch(data.id,data.retry));
+      case 'researchImport': return json(importResearch(data.query,data.text,data.provenance,data.item));
+      case 'scienceSave': return json(updateScience(data.id,data.status,data.notes,data.material,data.save));
+      case 'exportContext': return json(exportContext(data.ref,data.redacted));
       case 'settings':
         db().prepare('UPDATE vector_settings SET external=?,automatic=?,paused=?,autonomy_at=CASE WHEN ? THEN autonomy_at ELSE NULL END WHERE id=1')
           .run(Number(data.external),Number(data.external && data.automatic),Number(data.paused),Number(data.external));

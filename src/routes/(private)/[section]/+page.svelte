@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import ContextExchange from '../../../lib/components/ContextExchange.svelte';
   import Connections from '../../../lib/components/Connections.svelte';
   import { invalidateAll } from '$app/navigation';
   import { change } from '../../../lib/library/client';
@@ -106,6 +107,7 @@
   </div>
 {/if}
 
+{#if data.topic && data.section}<ContextExchange kind="section" id={data.section.id} />{/if}
 {#if data.state === 'trash' && data.trashCount}
   <button class="quiet danger-action" onclick={() => { clearError = ''; clearDialog?.showModal(); }}><Icon name="trash" size={17} />Очистить всё</button>
   <dialog class="context-sheet" aria-label="Очистить корзину" bind:this={clearDialog}>

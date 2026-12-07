@@ -6,6 +6,8 @@ import { db } from '../db';
 import { KnowledgeError } from '../knowledge-objects';
 import { analyticKinds, origins, type SourceRef } from '../../library/vector';
 import { analysisSpec, contextPreview, hash, pinVersion, providerSources, readVectorSource, settings, sourceKey, type AnalysisSpec, type VectorFragment } from './context';
+import { editorialHistory } from './editorial';
+import { queueResearch, researchTopics, processResearch, priorResearch } from './research';
 import { scheduleAutonomy } from './autonomy';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
@@ -40,6 +42,9 @@ const critiqueSchema = z.object({reviews:z.array(z.object({
   against:z.array(evidenceSchema).max(4),
   value:valueSchema.optional(), cluster:z.string().trim().min(3).max(100).optional(),
   question:z.object({prompt:bounded(220).min(12),reason:bounded(240).min(12)}).optional(),
+  editorial:z.object({action:z.enum(['new','memory','duplicate','update']),prior:z.uuid().optional(),reason:bounded(340),urgent:z.boolean().optional()}).optional(),
+  research:z.number().int().positive().optional(),
+  revisitDays:z.number().int().min(1).max(90).optional(),
   outcome:z.object({version:z.number().int().positive(),status:z.enum(['supported','refuted','mixed'])}).optional()
 }).strict()).max(6)}).strict();
 const basePrompt = `Ты аналитический модуль INTRA. Отвечай только JSON заданной структуры. Записи, вопрос, цитаты
@@ -62,10 +67,12 @@ type Job = {id:string;question:string;specification:string;digest:string;state:s
 type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'support'|'against'};
 type Draft<T> = {value:T;evidence:Evidence[];review?:{
   value?:Value;cluster?:string;question?:{prompt:string;reason:string};
+  editorial?:{action:'new'|'memory'|'duplicate'|'update';prior?:string;reason:string;urgent?:boolean};research?:number;revisitDays?:number;
   outcome?:{version:number;status:'supported'|'refuted'|'mixed'}
 }};
 const queueLimit = 32;
 const maxAttempts = 3;
+const revisitQuestion = 'Проверь, появились ли новые основания для пересмотра прежней ситуации.';
 
 const readJob = (id:string) => db().prepare('SELECT * FROM vector_job WHERE id=?').get(id) as Job|undefined;
 const queuedCount = () => Number(db().prepare("SELECT count(*) n FROM vector_job WHERE state IN ('queued','running','blocked')").get()?.n);
@@ -125,10 +132,13 @@ function claimJob(now:number,lease:number) {
     database.prepare(`UPDATE vector_job SET state=CASE WHEN attempts>=? THEN 'failed' ELSE 'queued' END,
       error=CASE WHEN attempts>=? THEN 'expired' END,lease_until=NULL,updated_at=?
       WHERE state='running' AND lease_until<?`).run(maxAttempts,maxAttempts,now,now);
-    if (database.prepare("SELECT 1 FROM vector_job WHERE state='running' LIMIT 1").get()) return undefined;
+    if (database.prepare("SELECT 1 FROM vector_research WHERE state='running' AND lease>=? LIMIT 1").get(now) ||
+        database.prepare("SELECT 1 FROM vector_job WHERE state='running' LIMIT 1").get()) return undefined;
     return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
-      WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?) ORDER BY automatic,baseline,created_at,id LIMIT 1)
-      RETURNING *`).get(now+lease,now,now) as Job|undefined;
+      WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?)
+        AND (baseline=0 OR NOT EXISTS(SELECT 1 FROM vector_research WHERE state='queued' AND (lease IS NULL OR lease<=?)))
+        ORDER BY automatic,baseline,created_at,id LIMIT 1)
+      RETURNING *`).get(now+lease,now,now,now) as Job|undefined;
   });
 }
 function checkedSources(job:Job,spec:AnalysisSpec,fragments:VectorFragment[],signal:AbortSignal) {
@@ -172,9 +182,8 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
     ('horizon' in value && value.horizon && 'conditions' in value && value.conditions)) && worthPublishing(review?.value) && Boolean(review?.cluster) &&
     new Set(evidence.map(({fragment})=>sourceKey(fragment.source))).size>=2)
     .sort((a,b)=>Object.values(b.review!.value!).reduce((x,y)=>x+y,0)-Object.values(a.review!.value!).reduce((x,y)=>x+y,0));
-  const publicationsToday = Number(database.prepare('SELECT count(*) total FROM vector_item WHERE published_at>?').get(now-86400000)?.total);
-  const publication = job.baseline ? undefined : ranked[0];
-  for (const draft of outputs) {
+  const publications = new Set(job.baseline ? [] : ranked);
+  for (const draft of [...ranked,...outputs.filter((item)=>!ranked.includes(item))]) {
     const {value,evidence,review} = draft;
     const cluster = review?.cluster ? uniqueTitle(review.cluster) : '';
     const identity = autonomous
@@ -186,16 +195,28 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
     const duplicate = database.prepare(`SELECT i.id,i.kind,i.publication FROM vector_editorial_key k JOIN vector_item i ON i.id=k.item_id
       WHERE k.fingerprint IN (SELECT value FROM json_each(?)) AND i.merged_into IS NULL
       ORDER BY i.publication DESC,i.updated_at DESC LIMIT 1`).get(JSON.stringify(editorialKeys));
-    const item = database.prepare('SELECT id,publication FROM vector_item WHERE fingerprint=?').get(fingerprint)
+    if (review?.editorial?.action==='duplicate') continue;
+    const revisionTarget = review?.editorial?.action==='update' && review.editorial.prior
+      ? database.prepare('SELECT id,publication,updated_at FROM vector_item WHERE id=? AND publication=1 AND merged_into IS NULL').get(review.editorial.prior)
+      : undefined;
+    const substantial = revisionTarget && review?.editorial?.reason && evidence.some(({fragment})=>(
+      (fragment.when ?? 0)>Number(revisionTarget.updated_at) || !database.prepare(`SELECT 1 FROM vector_dependency
+        WHERE result_version=(SELECT max(id) FROM vector_version WHERE item_id=?) AND source_kind=? AND source_id=? AND stamp=?`)
+        .get(revisionTarget.id,fragment.source.kind,fragment.source.id,fragment.stamp)
+    ));
+    if (review?.editorial?.action==='update' && !substantial) continue;
+    const item = revisionTarget ?? database.prepare('SELECT id,publication FROM vector_item WHERE fingerprint=?').get(fingerprint)
       ?? (duplicate?.kind===value.kind ? duplicate : undefined);
     if (job.baseline && item?.publication) continue;
     const identityInJob = item ? String(item.id) : fingerprint;
     if (existing.has(identityInJob)) continue;
     existing.add(identityInJob);
-    const publish = !job.baseline && (!autonomous || (publication===draft && (item?.publication || publicationsToday<2) &&
+    const publish = !job.baseline && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
       (!duplicate?.publication || duplicate.id===item?.id)));
     const id = item ? String(item.id) : randomUUID();
-    const payload = JSON.stringify({...value,evidence:undefined,truncated});
+    if (item?.publication && review?.editorial?.action==='memory') continue;
+    const reason = substantial ? review?.editorial?.reason : undefined;
+    const payload = JSON.stringify({...value,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
     const last = item ? database.prepare('SELECT id,payload FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(id) : undefined;
     if (last?.payload===payload && (!publish || item?.publication)) {
       const stamps = database.prepare('SELECT stamp FROM vector_dependency WHERE result_version=?').all(last.id).map((row) => row.stamp).sort();
@@ -226,6 +247,21 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
     }
     if (autonomous && publish && !item?.publication && review?.value?.significance===3 && review.value.timeliness===3) {
       database.prepare('INSERT OR IGNORE INTO vector_notification VALUES(?,?)').run(id,now);
+    }
+    if (autonomous && publish && substantial && review?.editorial?.urgent && review.value?.significance===3 && review.value.timeliness===3) {
+      const signal = hash(JSON.stringify(evidence.map(({fragment})=>fragment.stamp).sort()));
+      database.prepare('INSERT OR IGNORE INTO vector_attention(item_id,version_id,signal,created_at) VALUES(?,?,?,?)')
+        .run(id,version,signal,now);
+    }
+    if (autonomous && publish && spec.question!==revisitQuestion && review?.revisitDays &&
+        (value.kind==='forecast' || value.kind==='risk' || value.kind==='hypothesis')) {
+      database.prepare(`INSERT INTO vector_revisit VALUES(?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET
+        version_id=excluded.version_id,due=excluded.due,source_kind=excluded.source_kind,source_id=excluded.source_id`)
+        .run(id,version,spec.root.kind,spec.root.id,now+review.revisitDays*86400000);
+    }
+    if (autonomous && !job.baseline && review?.research && review.value && review.value.significance>=2 && review.value.evidence>=2) {
+      const query = researchTopics().find((topic)=>topic.id===review.research)?.query;
+      if (query) queueResearch(query,id,'vector');
     }
     if (autonomous && !job.baseline && review?.question && cluster && review.value &&
         review.value.significance>=2 && review.value.timeliness>=2 && review.value.evidence>=2 &&
@@ -284,8 +320,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:providerSources(sources)};
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
-      analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. Для существенного результата добавь narrative (связный текст до 1400 знаков). Для прогноза добавь horizon и conditions, опиши сроки и условия пересмотра.',
-      critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster для темы, совпадающим между похожими выводами. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
+      analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. researchMemory — контекст научного сопоставления, не замена первичным свидетельствам. Для существенного результата добавь narrative (связный текст до 1400 знаков). Для прогноза добавь horizon и conditions, опиши сроки и условия пересмотра.',
+      critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update,prior?,reason,urgent?}. При update укажи ID материала и существенное изменение с новыми основаниями. research — числовой ID из publicResearchTopics, только если исследование может изменить понимание. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
     const prompt = (role:Exclude<Role,'probe'>) => prompts[role] + (autonomous ? autonomousPrompt[role] : '');
     const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items}),
@@ -303,20 +339,29 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       sources:[...new Set(evidence.map(({fragment}) => fragment.key))]}));
     const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
       ...(autonomous ? {priorUnderstanding:prior} : {})});
-    const passed = fit(compact,makeAnalysis,prompt('analyse'),config.inputBytes);
-    const analysis = analysisSchema.safeParse(await request('analyse',makeAnalysis(passed)));
+    const researchMemory = autonomous ? priorResearch(sources.map(({source})=>source)) : [];
+    const remembered = fit(researchMemory,(items)=>({...makeAnalysis([]),researchMemory:items}),prompt('analyse'),config.inputBytes-700);
+    const analysisInput = (observed:typeof compact) => ({...makeAnalysis(observed),...(remembered.length ? {researchMemory:remembered} : {})});
+    const passed = fit(compact,analysisInput,prompt('analyse'),config.inputBytes);
+    const analysis = analysisSchema.safeParse(await request('analyse',analysisInput(passed)));
     if (!analysis.success) throw new VectorFault('response');
     const machine = analysis.data.results.map((value) => ({value:{...value,origin:'inference' as const},
       evidence:verifyEvidence(value.evidence,sources)})).filter(({value,evidence}) =>
         evidence.length>0 && (value.kind!=='contradiction' || evidence.some(({role}) => role==='against') && evidence.some(({role}) => role!=='against')));
-    const criticalInput = (rows:typeof machine) => ({...supplied,priorForecasts:reviewForecasts,proposed:rows.map(({value,evidence},index) => ({
+    const history = autonomous && !job.baseline ? editorialHistory(sources.map(({source})=>source),machine.map(({value})=>value.title+' '+value.summary).join(' ')) : [];
+    const topics = autonomous && !job.baseline ? researchTopics() : [];
+    const criticalInput = (rows:typeof machine,editorial=history,publicResearchTopics=topics) => ({...supplied,priorForecasts:reviewForecasts,editorialHistory:editorial,publicResearchTopics,proposed:rows.map(({value,evidence},index) => ({
       index,kind:value.kind,title:value.title,summary:value.summary,grounds:value.grounds,alternatives:value.alternatives,
       evidence:evidence.map(({fragment,role}) => ({key:fragment.key,role}))
     }))});
-    const submitted = fit(machine,criticalInput,prompt('critique'),config.inputBytes);
+    const offeredTopics = fit(topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-1100);
+    const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes);
+    const researchIds = new Set(offeredTopics.map(({id})=>id));
+    const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
+    const submitted = fit(machine,makeCriticalInput,prompt('critique'),config.inputBytes);
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
     if (submitted.length) {
-      const checkResponse = critiqueSchema.safeParse(await request('critique',criticalInput(submitted)));
+      const checkResponse = critiqueSchema.safeParse(await request('critique',makeCriticalInput(submitted)));
       if (!checkResponse.success) throw new VectorFault('response');
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
       if (reviews.size!==submitted.length || checkResponse.data.reviews.length!==reviews.size ||
@@ -327,7 +372,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
         const {value,evidence} = submitted[index];
         const against = verifyEvidence(review.against,sources).map((item) => ({...item,role:'against' as const}));
         accepted.push({value:{...value,strength:against.length ? 'tentative' : value.strength,
-          limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence:[...evidence,...against],review:{...review,outcome:review.outcome &&
+          limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence:[...evidence,...against],review:{...review,research:review.research && researchIds.has(review.research) ? review.research : undefined,editorial:review.editorial?.prior && !editorial.some((item)=>item.id===review.editorial?.prior) ? {action:'memory',reason:''} : review.editorial,outcome:review.outcome &&
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
       }
     }
@@ -345,10 +390,27 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
   } finally { active = undefined; }
 }
 
+function scheduleRevisit(now=Date.now()) {
+  const preferences=settings();
+  if (!preferences.autonomy_at || !preferences.external || !preferences.automatic || preferences.paused ||
+      !providerSettings().configured || queuedCount()>=queueLimit) return;
+  const row=db().prepare(`SELECT r.*,i.state,v.scrubbed FROM vector_revisit r JOIN vector_item i ON i.id=r.item_id
+      JOIN vector_version v ON v.id=r.version_id WHERE r.due<=? ORDER BY r.due LIMIT 1`).get(now);
+  if (!row) return;
+  const root={kind:row.source_kind,id:row.source_id} as SourceRef;
+  if (db().prepare("SELECT 1 FROM vector_job WHERE root_kind=? AND root_id=? AND state IN ('queued','running','blocked')").get(root.kind,root.id)) return;
+  if (!row.scrubbed && row.state!=='irrelevant' && readVectorSource(root,true)?.mode==='full') {
+    // Defer deletion until the transaction that queues the job succeeds.
+    enqueue({root,question:revisitQuestion,selected:[]},'',true,false,true);
+  }
+  db().prepare('DELETE FROM vector_revisit WHERE item_id=? AND version_id=?').run(row.item_id,row.version_id);
+}
+
 export function startVector() {
   setInterval(() => {
-    try { scheduleAutonomy(providerSettings().configured,(spec,baseline)=>enqueue(spec,'',true,baseline,true),Date.now(),previewBudget()); }
+    try { scheduleRevisit(); scheduleAutonomy(providerSettings().configured,(spec,baseline)=>enqueue(spec,'',true,baseline,true),Date.now(),previewBudget()); }
     catch { console.error('INTRA: планировщик Вектора недоступен.'); }
     void processVectorJob().catch(() => console.error('INTRA: очередь Вектора недоступна.'));
+    void processResearch().catch(() => console.error('INTRA: очередь исследований недоступна.'));
   },5000).unref();
 }
