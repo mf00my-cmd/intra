@@ -6,6 +6,8 @@ Requires=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/intra
+User=intra-deploy
+Group=intra-deploy
 ExecStart=/usr/local/libexec/intra-backup-rotate
 Nice=10
 IOSchedulingClass=best-effort

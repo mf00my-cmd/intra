@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd /opt/intra
+backup=${1:?Укажите каталог резервной копии.}
+container=$(docker compose --file compose.yaml --project-name intra --env-file .env.production ps -a -q app)
+test -n "$container"
+image=$(docker inspect --format '{{.Image}}' "$container")
+# The scratch container receives the snapshot on stdin and has no production mounts.
+docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges \
+  -e INTRA_DB=/tmp/restored.sqlite "$image" node --input-type=module \
+  -e "$(cat deploy/sqlite.mjs)" restore < "$backup/intra.sqlite"
