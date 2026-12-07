@@ -4,6 +4,7 @@
   let {entry,draftKey,onInsert,onActivity}:{entry:string;draftKey:string;onInsert:(text:string)=>void;onActivity:(active:boolean)=>void}=$props();
   type Job={id:string;state:string;transcript:string|null;corrected:string|null;error:string|null;retained:number};
   let enabled=$state(false), consent=$state(false), keep=$state(false), status=$state(''), error=$state('');
+  let restored=$state(false), persisting=$state(false);
   let recording=$state<'idle'|'recording'|'paused'>('idle'), busy=$state(false), time=$state(0), level=$state(0);
   let jobs=$state<Job[]>([]), local=$state<Blob>(), recorder:MediaRecorder|undefined, stream:MediaStream|undefined;
   let audio:AudioContext|undefined, timer:ReturnType<typeof setInterval>|undefined, ended=false, discard=false;
@@ -20,12 +21,12 @@
     void sync();
     void readVoiceDraft(entry,draftKey).then((draft)=>{
       if(!draft || ended)return;
-      local=draft.blob;uploadId=draft.id;keep=draft.keep;consent=false;
+      local=draft.blob;uploadId=draft.id;keep=draft.keep;consent=false;restored=true;
     }).catch(()=>undefined);
     const polling=setInterval(()=>{if(jobs.some(({state})=>!['done','failed'].includes(state)))void sync();},4000);
     return ()=>clearInterval(polling);
   });
-  $effect(()=>onActivity(recording!=='idle' || busy));
+  $effect(()=>onActivity(recording!=='idle' || busy || persisting));
   function release() {
     clearInterval(timer);timer=undefined;
     stream?.getTracks().forEach((track)=>track.stop());
@@ -42,7 +43,7 @@
         headers:{'Content-Type':local.type,'X-INTRA-Voice-Consent':'yes','X-INTRA-Voice-Id':uploadId,'X-INTRA-Voice-Keep':keep?'yes':'no'}});
       const result=await response.json();
       if(!response.ok)throw new Error(result.message);
-      local=undefined;void clearVoiceDraft(entry).catch(()=>undefined);status='Аудио сохранено. Вектор подготовит текст.';await sync();
+      local=undefined;restored=false;void clearVoiceDraft(entry).catch(()=>undefined);status='Аудио сохранено. Вектор подготовит текст.';await sync();
     } catch(reason){error=(reason as Error).message || 'Передача прервалась. Аудио осталось в редакторе.';}
     finally{busy=false;}
   }
@@ -68,10 +69,10 @@
         const type=recorder?.mimeType || mime;
         release();recording='idle';
         if(!discard && !ended && chunks.length){
-          const blob=new Blob(chunks,{type});local=blob;uploadId=crypto.randomUUID();
+          const blob=new Blob(chunks,{type});local=blob;uploadId=crypto.randomUUID();restored=false;persisting=true;
           void writeVoiceDraft(entry,draftKey,{id:uploadId,blob,keep}).catch(()=>{
             status='Локальное хранилище недоступно. Аудио можно скачать из открытого редактора.';
-          }).finally(()=>{if(!ended)void send();});
+          }).finally(()=>{persisting=false;if(!ended)void send();});
         }
       };
       recorder.onerror=()=>{error='Запись прервана. Доступная часть будет сохранена.';stop(false);};
@@ -126,8 +127,8 @@
       <button class="quiet" onclick={()=>stop(false)}>Завершить</button><button class="quiet" onclick={()=>stop(true)}>Отмена</button></div>
   {/if}
   {#if local}<p>Аудио ещё в редакторе.</p>
-    {#if !consent}<label><input type="checkbox" bind:checked={consent} /> Разрешить отправку восстановленной записи</label>{/if}
-    <div class="library-utilities"><button class="quiet" disabled={busy || !consent || !enabled} onclick={send}>Повторить отправку</button>
+    {#if restored}<label><input type="checkbox" bind:checked={consent} /> Разрешить отправку восстановленной записи</label>{/if}
+    <div class="library-utilities"><button class="quiet" disabled={busy || persisting || !consent || !enabled} onclick={send}>Повторить отправку</button>
     <button class="quiet" onclick={download}>Скачать копию</button>
     <button class="quiet" disabled={busy} onclick={()=>{local=undefined;void clearVoiceDraft(entry).catch(()=>undefined);}}>Удалить локальную копию</button></div>{/if}
   {#if status}<p role="status">{status}</p>{/if}
