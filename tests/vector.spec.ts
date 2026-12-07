@@ -84,6 +84,14 @@ test('Yandex AI Studio получает ключ, каталог, запрет �
     expect(calls[1].headers.get('authorization')).toBe('Bearer test-only-not-a-real-key');
     expect(calls[1].headers.has('x-data-logging-enabled')).toBe(false);
     expect(await calls[1].json()).toMatchObject({temperature:0,max_tokens:3000,response_format:{type:'json_object'}});
+
+    const fenced='```json\n{"ok":true}\n```';
+    globalThis.fetch=async ()=>Response.json({choices:[{message:{content:fenced}}]});
+    expect(await compatibleProvider(providerSettings()).complete(request)).toMatchObject({content:{ok:true}});
+    globalThis.fetch=async ()=>Response.json({choices:[{finish_reason:'length',message:{content:'{"ok":'}}],
+      usage:{prompt_tokens:11,completion_tokens:99}});
+    expect(await compatibleProvider(providerSettings()).complete(request)).toMatchObject({
+      issue:'truncated',usage:{input:11,output:99}});
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(values)) {
@@ -152,7 +160,10 @@ test('очередь Вектора, происхождение, противо�
     const rerunSpec = {...spec,question:'Маркер проекта повторно'};
     const rerun = enqueue(rerunSpec,previewJob(rerunSpec).digest);
     process.env.INTRA_VECTOR_MONTHLY_REQUESTS = '1';
-    await processVectorJob(provider);
+    const budgetDiagnostics:unknown[]=[];
+    await processVectorJob(provider,Date.now(),(event)=>budgetDiagnostics.push(event));
+    expect(budgetDiagnostics).toContainEqual(expect.objectContaining({stage:'extract',code:'budget',
+      budget:expect.objectContaining({requestLimit:1,requests:3,requiredMicro:0})}));
     expect(calls).toBe(3);
     expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(rerun.id)).toEqual({state:'blocked',error:'budget'});
     process.env.INTRA_VECTOR_MONTHLY_REQUESTS = '100';
@@ -163,8 +174,26 @@ test('очередь Вектора, происхождение, противо�
 
     const malformedSpec = {...spec,question:'Другой вопрос'};
     const malformed = enqueue(malformedSpec,previewJob(malformedSpec).digest);
-    await processVectorJob({async complete() {return {content:{tool:'erase',id:root.id}};}});
+    const responseDiagnostics:unknown[]=[];
+    await processVectorJob({async complete() {return {content:{tool:'erase',id:root.id}};}},
+      Date.now(),(event)=>responseDiagnostics.push(event));
     expect(database.prepare('SELECT error FROM vector_job WHERE id=?').get(malformed.id)?.error).toBe('response');
+    expect(responseDiagnostics).toContainEqual(expect.objectContaining({stage:'extract',code:'schema',attempt:2,
+      schema:expect.arrayContaining(['invalid_type:observations'])}));
+    expect(JSON.stringify(responseDiagnostics)).not.toContain(root.id);
+
+    const repairSpec={...spec,question:'Проверка восстановления ответа критика'};
+    const repair=enqueue(repairSpec,previewJob(repairSpec).digest);
+    let critiques=0;
+    const recovery:unknown[]=[];
+    await processVectorJob({async complete(request) {
+      if (request.role==='critique' && ++critiques===1) return {content:{reviews:[]}};
+      if (request.role==='critique') expect(request.recovery).toBe(true);
+      return {content:replies[request.role as keyof typeof replies]};
+    }},Date.now(),(event)=>recovery.push(event));
+    expect(critiques).toBe(2);
+    expect(recovery).toContainEqual(expect.objectContaining({stage:'critique',code:'review_indexes',attempt:1}));
+    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(repair.id)?.state).toBe('done');
     const offlineSpec = {...spec,question:'Ещё проверка'};
     const offline = enqueue(offlineSpec,previewJob(offlineSpec).digest);
     await processVectorJob({async complete() {throw new VectorFault('network',true,1);}});

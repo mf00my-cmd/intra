@@ -7,6 +7,7 @@ import { mutate } from '../src/lib/server/library';
 import { enqueue, processVectorJob, scheduleRevisit } from '../src/lib/server/vector/engine';
 import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
 import { nextSynthesis } from '../src/lib/server/vector/synthesis';
+import { readVectorSource, synthesisQuestion } from '../src/lib/server/vector/context';
 import { providerSettings, usageTotals, type AiProvider } from '../src/lib/server/vector/provider';
 import { changeConnection } from '../src/lib/server/connections';
 
@@ -48,6 +49,9 @@ test('архивный синтез хранит профиль и прогно�
     const database=db();
     database.prepare('UPDATE vector_settings SET automatic=1,external=1,autonomy_at=?').run(Date.now()+60000);
     const slots:number[]=[];
+    const diagnostics:Parameters<NonNullable<Parameters<typeof processVectorJob>[2]>>[0][]=[];
+    const diagnose=(event:typeof diagnostics[number])=>diagnostics.push(event);
+    if (live) process.env.INTRA_VECTOR_ADAPTIVE_REASONING='1';
     const publish={novelty:3,significance:3,timeliness:3,evidence:3,actionability:3};
     const provider:AiProvider={async complete({role,data}) {
       const input=data as {sources:{key:string;content:string}[];question?:string;memory?:{id:string;kind:string;title:string;sections?:unknown[]}[];proposed?:{kind:string}[];priorForecasts?:{version:number}[]};
@@ -126,19 +130,48 @@ test('архивный синтез хранит профиль и прогно�
         let queued=false;
         nextSynthesis((spec,seed)=>{enqueue(spec,'',true,false,true,seed);queued=true;});
         if (!queued) break;
-        await processVectorJob(live ? undefined : provider);
+        await processVectorJob(live ? undefined : provider,Date.now(),diagnose);
       }
     }
-    for (let index=0;index<16;index++) {
-      let queued=false;
-      scheduleAutonomy(true,(spec,baseline)=>{enqueue(spec,'',true,baseline,true);queued=true;});
-      if (!queued) break;
-      await processVectorJob(live ? undefined : provider);
+    if (live) {
+      // One real extraction plus reusable, exact observations for the other notes.
+      const real=refs[0];
+      enqueue({root:real,question:'',selected:[{source:real,start:0,length:200}]},'',true,true,true);
+      await processVectorJob(undefined,Date.now(),diagnose);
+      for (const ref of refs.slice(1)) {
+        const original=readVectorSource(ref,true)!;
+        const id='fixture-'+ref.id;
+        database.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication)
+          VALUES(?,'observation','ai',?,'new',?,?,0)`).run(id,original.title,original.time,original.time);
+        const version=database.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)').run(
+          id,original.time,JSON.stringify({title:original.title,summary:original.text})).lastInsertRowid;
+        database.prepare("INSERT INTO vector_dependency VALUES(?,'entry',?,?)").run(version,ref.id,original.stamp);
+        database.prepare("INSERT INTO vector_evidence VALUES(?,?,'entry',?,NULL,0,?,'basis')")
+          .run(id,version,ref.id,original.text.length);
+      }
+      // Cover each scenario once, independently of UUID order and unrelated diary topics.
+      for (const [anchor,...related] of [[4,3,0,1,2],[5,6],[7,8]]) {
+        if (database.prepare("SELECT 1 FROM vector_job WHERE state='blocked' LIMIT 1").get()) break;
+        const root=refs[anchor];
+        const seed=database.prepare(`SELECT max(result_version) id FROM vector_evidence
+          WHERE source_kind='entry' AND source_id=?`).get(root.id)?.id;
+        if (!seed) throw new Error('В синтетическом архиве нет опорного наблюдения.');
+        const selected=[root,...related.map((index)=>refs[index])].map((source)=>({source,start:0,length:200}));
+        enqueue({root,question:synthesisQuestion,selected},'',true,false,true,Number(seed));
+        await processVectorJob(undefined,Date.now(),diagnose);
+      }
+    } else {
+      for (let index=0;index<16;index++) {
+        let queued=false;
+        scheduleAutonomy(true,(spec,baseline)=>{enqueue(spec,'',true,baseline,true);queued=true;});
+        if (!queued) break;
+        await processVectorJob(provider,Date.now(),diagnose);
+      }
+      expect(database.prepare('SELECT baseline_done FROM vector_scan').get()?.baseline_done).toBe(1);
+      expect(database.prepare('SELECT count(*) n FROM vector_study').get()?.n).toBe(0);
+      expect(database.prepare("SELECT count(*) n FROM vector_usage WHERE role!='extract'").get()?.n).toBe(0);
+      await run(9);
     }
-    expect(database.prepare('SELECT baseline_done FROM vector_scan').get()?.baseline_done).toBe(1);
-    expect(database.prepare('SELECT count(*) n FROM vector_study').get()?.n).toBe(0);
-    expect(database.prepare("SELECT count(*) n FROM vector_usage WHERE role!='extract'").get()?.n).toBe(0);
-    await run(9);
     const before=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
       JOIN vector_version v ON v.id=coalesce((SELECT version_id FROM vector_revisit WHERE item_id=i.id AND i.kind='forecast'),
         (SELECT max(id) FROM vector_version WHERE item_id=i.id))
@@ -147,16 +180,30 @@ test('архивный синтез хранит профиль и прогно�
     changeConnection(later,refs[4],'semantic',true);
     database.exec('UPDATE vector_revisit SET due=0');
     scheduleRevisit();
-    await processVectorJob(live ? undefined : provider);
+    await processVectorJob(live ? undefined : provider,Date.now(),diagnose);
     const after=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
       JOIN vector_version v ON v.item_id=i.id WHERE i.kind!='observation' ORDER BY v.id`).all();
     if (live) {
       const report=process.env.INTRA_LIVE_REPORT;
       if (!report) throw new Error('Задайте INTRA_LIVE_REPORT вне рабочего дерева.');
-      writeFileSync(report,JSON.stringify({before,after,usage:usageTotals(),
-        jobs:database.prepare('SELECT state,error,count(*) n FROM vector_job GROUP BY state,error').all()},null,2),{flag:'wx',mode:0o600});
-      expect(before.some(({kind})=>kind==='profile')).toBe(true);
-      expect(before.some(({kind,edition})=>kind==='forecast' && edition===1)).toBe(true);
+      const jobs=database.prepare('SELECT state,stage,error,count(*) n FROM vector_job GROUP BY state,stage,error').all();
+      const names=before.filter(({kind})=>kind==='profile').map(({payload})=>JSON.parse(String(payload)).title);
+      const forecast=before.find(({kind,edition})=>kind==='forecast' && edition===1);
+      const checks={modelExtraction:Boolean(database.prepare(`SELECT 1 FROM vector_evidence e JOIN vector_version v ON v.id=e.result_version
+          JOIN vector_job j ON j.id=v.job_id WHERE j.baseline=1 AND e.source_id=?`).get(refs[0].id)),
+        names:names.includes('Александр Ветров') && names.includes('Александр Сомов'),
+        forecast:Boolean(forecast),forecastReview:Boolean(forecast && database.prepare(
+          'SELECT 1 FROM vector_forecast_review WHERE version_id=?').get(forecast.version)),
+        quiet:!database.prepare(`SELECT 1 FROM vector_item i JOIN vector_version v ON v.item_id=i.id
+          JOIN vector_synthesis s ON s.job_id=v.job_id JOIN vector_job j ON j.id=s.job_id
+          WHERE i.publication=1 AND j.root_id=?`).get(refs[7].id)};
+      const outcome=diagnostics.some(({code})=>code==='budget') ? 'budget_incomplete' :
+        jobs.some(({state})=>state!=='done') ? 'pipeline_error' :
+        Object.values(checks).every(Boolean) ? 'passed' : 'criteria_failed';
+      writeFileSync(report,JSON.stringify({outcome,checks,before,after,usage:usageTotals(),jobs,diagnostics,
+        usageByRole:database.prepare('SELECT role,status,count(*) requests,sum(charged_micro) charged_micro FROM vector_usage GROUP BY role,status').all()},
+        null,2),{flag:'wx',mode:0o600});
+      expect(outcome).toBe('passed');
       return;
     }
     const update=save(['Маяк · редакция и обратная связь','Александр Ветров попросил разделить проверку фактов и правки стиля. Согласовал оба списка по отдельности.']);

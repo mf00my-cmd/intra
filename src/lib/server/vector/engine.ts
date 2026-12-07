@@ -19,6 +19,8 @@ import { compatibleProvider, meteredCall, providerSettings, VectorFault, type Ai
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
   role:z.enum(['basis','support','against']).default('basis')}).strict();
 const bounded = (size:number) => z.string().trim().max(size);
+const optional = <T extends z.ZodType>(schema:T) =>
+  z.preprocess((value)=>value===null ? undefined : value,schema.optional());
 const statement = z.object({
   title:bounded(120).min(3), summary:bounded(480).min(3),
   origin:z.enum(origins), occurred:z.string().max(40).nullable().default(null),
@@ -31,14 +33,14 @@ const profileHeadings = ['Характер и поведение','Мотива�
   'Повторяющиеся закономерности','Гипотезы и альтернативы','Противоречащие наблюдения','Динамика взаимодействия',
   'Условные прогнозы','Стратегии взаимодействия','Научные основания','Хронология'] as const;
 const resultSchema = statement.extend({
-  profile:z.object({type:z.enum(['person','project','event','concept','question','other']),
-    identity:bounded(120).min(8),aliases:z.array(bounded(70).min(2)).max(8),prior:z.uuid().optional()}).strict().optional(),
-  narrative:bounded(4200).optional(),
-  subject:bounded(140).optional(), significance:bounded(450).optional(),
-  sections:z.array(z.object({heading:bounded(90).min(2),text:bounded(1900).min(10),
-    basis:z.enum(['observation','interpretation','inference','forecast','science'])}).strict()).max(11).optional(),
-  horizon:bounded(120).optional(), conditions:bounded(340).optional(),
-  scenarios:z.array(z.object({path:bounded(300).min(3),signal:bounded(280).min(3),window:bounded(150).min(3)}).strict()).max(4).optional(),
+  profile:optional(z.object({type:z.enum(['person','project','event','concept','question','other']),
+    identity:bounded(120).min(8),aliases:z.array(bounded(70).min(2)).max(8),prior:optional(z.uuid())}).strict()),
+  narrative:optional(bounded(4200)),
+  subject:optional(bounded(140)), significance:optional(bounded(450)),
+  sections:optional(z.array(z.object({heading:bounded(90).min(2),text:bounded(1900).min(10),
+    basis:z.enum(['observation','interpretation','inference','forecast','science'])}).strict()).max(11)),
+  horizon:optional(bounded(120)), conditions:optional(bounded(340)),
+  scenarios:optional(z.array(z.object({path:bounded(300).min(3),signal:bounded(280).min(3),window:bounded(150).min(3)}).strict()).max(4)),
   kind:z.enum([...analyticKinds,'profile']).exclude(['observation']),
   strength:z.enum(['tentative','supported','strong']),
   relation:z.enum(['unknown','correlation','causation','coincidence']),
@@ -71,7 +73,7 @@ const observationFormat = '{"title":"…","summary":"…","origin":"direct|repor
 const prompts = {
   extract:basePrompt + '\nИзвлеки проверяемые наблюдения. Формат {"observations":[' + observationFormat + ']} (до 8). Не дополняй неизвестные данные.',
   analyse:basePrompt + '\nПроверь связи, изменения во времени и сведения против вывода. Формат {"results":[объект]} (до 6). Поля объекта: '
-    + observationFormat + '\nПлюс kind (claim|hypothesis|contradiction|conclusion|forecast|pattern|change|risk|opportunity|connection|event),'
+    + observationFormat + '\nПлюс kind (profile только при явном разрешении в задании, иначе claim|hypothesis|contradiction|conclusion|forecast|pattern|change|risk|opportunity|connection|event),'
     + ' strength (tentative|supported|strong), relation (unknown|correlation|causation|coincidence), grounds, alternatives, limitations, verification (строки).'
     + ' Для гипотезы и условного прогноза нужны основания, конкурирующее объяснение, ограничения и условие проверки. Для противоречия нужны точные сведения с обеих сторон.',
   critique:basePrompt + '\nБудь независимым критиком: снижай уверенность, ищи сведения против, проверяй альтернативы, отвергай недоказанное. '
@@ -351,13 +353,17 @@ const hasEdition = (value:{kind:string}) => value.kind!=='observation' && 'subje
 const evidenceSourceCount = (evidence:Evidence[]) => new Set(evidence.map(({fragment})=>sourceKey(fragment.source))).size;
 
 let active:{id:string;controller:AbortController}|undefined;
-export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
+const diagnosticFields = new Set(('observations results reviews title summary origin occurred evidence key quote role profile type identity aliases prior narrative subject significance sections heading text basis horizon conditions scenarios path signal window kind strength relation grounds alternatives limitations verification index accept against value novelty timeliness actionability importance cluster question prompt reason editorial action urgent research researchIntent field lens revisitDays outcome version status').split(' '));
+type Diagnostic = {stage:string;code:string;attempt?:number;schema?:string[];budget?:VectorFault['budget'];
+  candidates?:number;verified?:number;accepted?:number};
+export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagnostic?:(value:Diagnostic)=>void) {
   if (active) return;
   const config = providerSettings();
   const job = claimJob(now,Math.max(600000,6*config.timeout+60000));
   if (!job) return;
   const controller = new AbortController();
   active = {id:job.id,controller};
+  let stage = 'context';
   try {
     const spec = analysisSpec.parse(JSON.parse(job.specification));
     const seed = Number(db().prepare('SELECT seed_version FROM vector_synthesis WHERE job_id=?').get(job.id)?.seed_version ?? 0);
@@ -401,25 +407,45 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update|retire,prior?,reason,urgent?}. При retire перемести устаревший вывод в историю только с новым проверяемым основанием; при update укажи ID материала и существенное изменение с новыми основаниями. Если общеизвестный механизм требует проверки, выбери researchIntent {field,lens} только из vocabulary, либо research — ID публичного вопроса. Никогда не передавай имена, даты, цитаты или свободный текст реестрам. Укажи importance ordinary|elevated|critical отдельно от уверенности, по последствиям и сроку действия. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. ownerInterpretations — мнение владельца, не установленный факт. Используй feedback как калибровку полезности, а не как критерий истины. При ошибке или опоздании сравни прогноз с тем, что было известно на момент выпуска. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку и в уже предоставленных свежих материалах нет ответа. Сначала используй новые записи. При сверке назови пропущенный сигнал, если это следует из источников, и отдели ошибку прогноза от ненаступившего условия. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
     const synthesisPrompt = ' Сопоставь memory, прежние гипотезы и научные сведения с первичными цитатами и хронологией. Ищи опровержения и укажи практическое следствие. Для публикации дай subject, significance, narrative. Для прогноза дай horizon, conditions и минимум два scenarios [{path,signal,window}]. Не предсказывай уже случившееся. Допустим kind=profile с profile {type,identity,aliases,prior?}. Тип person|project|event|concept|question|other. identity — различающий контекст, включая роль, связи и ситуацию. Используй реальное имя при однозначности. prior — ID из memory только при доказанной идентичности. Процитируй прежнее свидетельство об идентичности и новое наблюдение. При сомнении сохрани отдельные сущности или оставь конкретный вопрос критику. Сохраняй обоснованные детали из прежних разделов, явно пересматривай опровергнутые. Не дополняй имя отсутствующими частями. summary — текущее понимание, sections [{heading,text,basis}] — только обоснованные разделы: ' + profileHeadings.join(', ') + '. basis: observation|interpretation|inference|forecast|science. Для имени и каждого варианта дай точную цитату. Мотивы и механизмы — гипотезы. Научные основания только из исследований.';
+    const replyRules = ' Только объявленные поля и точные значения перечислений. Необязательные поля опускай. Самые содержательные результаты первыми.';
+    const fieldLimits = {
+      extract:' Цитата до 280 знаков, title до 120, summary до 480. На короткий фрагмент достаточно 1–3 наблюдений.',
+      analyse:' Цитата до 280 знаков. title до 120, summary до 480. grounds до 380, alternatives/limitations/verification/conditions до 340. subject до 140, significance до 450. Достаточно 2–3 сильных результатов, если они подтверждаются.',
+      critique:' limitations и editorial.reason до 340 знаков. Возвращай массив against даже без возражений.'
+    };
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
-      (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '');
+      (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '') + replyRules + fieldLimits[role];
     const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items}),
       prompt('analyse'),config.inputBytes-500);
     const reviewForecasts = prior.filter((item)=>item.kind==='forecast');
-    const request = (role:Exclude<Role,'probe'|'embedding'|'research'>,data:unknown,retry=false) => {
-      db().prepare('UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state=\'running\'').run(role,Date.now(),job.id);
-      return meteredCall(config,provider,{role,model:config.models[role],data,system:prompt(role),recovery:retry,depth:retry?'low':role==='extract'?'low':preview.truncated || prior.length?'high':'medium',maxOutput:config.output,signal:controller.signal},job.id,check);
-    };
-    async function structured<S extends z.ZodType>(schema:S,role:Exclude<Role,'probe'|'embedding'|'research'>,data:unknown) {
+    const outputLimits = {extract:850,analyse:2400,critique:1150};
+    async function structured<S extends z.ZodType>(
+      schema:S,role:keyof typeof outputLimits,data:unknown,
+      valid:(result:z.output<S>)=>boolean = ()=>true
+    ) {
+      stage=role;
+      db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
+      let failure:VectorFault|undefined;
+      let correction='';
       for(let attempt=0;attempt<2;attempt++) {
+        const system=prompt(role)+(attempt ? ' Повтори в точном формате. Сократи формулировки и число результатов анализа. Для critique нужны все индексы.'+correction : '');
         try {
-          const parsed=schema.safeParse(await request(role,data,attempt===1));
-          if(parsed.success) return parsed;
+          const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,
+            depth:attempt || role!=='analyse' ? 'low' : 'medium',maxOutput:Math.min(config.output,outputLimits[role]),signal:controller.signal},job.id,check);
+          const parsed=schema.safeParse(content);
+          if(parsed.success && valid(parsed.data)) return parsed;
+          const issues = parsed.success ? undefined : parsed.error.issues.slice(0,12).map(({code,path})=>
+            [code,...path.map((key)=>typeof key==='number' ? '#' : diagnosticFields.has(String(key)) ? String(key) : '?')].join(':'));
+          diagnostic?.({stage,code:parsed.success ? 'review_indexes' : 'schema',attempt:attempt+1,schema:issues});
+          correction = issues?.length ? ' Исправь поля: '+issues.slice(0,3).join(', ').slice(0,110)+'.' : '';
+          failure=new VectorFault('response');
         } catch(reason) {
-          if(!(reason instanceof VectorFault) || !['response','truncated'].includes(reason.code) || attempt) throw reason;
+          if(!(reason instanceof VectorFault) || !['response','truncated'].includes(reason.code)) throw reason;
+          diagnostic?.({stage,code:reason.code,attempt:attempt+1});
+          failure=reason;
         }
       }
-      throw new VectorFault('response');
+      throw failure ?? new VectorFault('response');
     }
     const extraction = seed || spec.question===revisitQuestion ? [] : (await structured(extractionSchema,'extract',supplied)).data.observations;
     const observations = extraction.map((value) => ({value:{...value,kind:'observation' as const},
@@ -447,7 +473,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const researchMemory = autonomous ? priorResearch(sources.map(({source})=>source)) : [];
     const remembered = fit(researchMemory,(items)=>({...makeAnalysis([]),memory,researchMemory:items}),prompt('analyse'),config.inputBytes-700);
     const analysisInput = (observed:typeof compact) => ({...makeAnalysis(observed),...(memory.length ? {memory} : {}),...(remembered.length ? {researchMemory:remembered} : {})});
-    const passed = fit(compact,analysisInput,prompt('analyse'),config.inputBytes);
+    const passed = fit(compact,analysisInput,prompt('analyse'),config.inputBytes-360);
     const analysis = await structured(analysisSchema,'analyse',analysisInput(passed));
     const machine = analysis.data.results.map((value) => ({value:{...value,origin:'inference' as const,sections:value.kind==='profile' ? profileHeadings.flatMap((heading)=>value.sections?.filter((section)=>section.heading===heading).slice(0,1).map((section)=>({...section,
         basis:['Мотивация и ценности','Когнитивные и психологические механизмы'].includes(heading) ? 'inference' as const : section.basis})) ?? []) : value.sections},
@@ -465,16 +491,16 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       evidence:evidence.map(({fragment,role}) => ({key:fragment.key,role}))
     }))});
     const offeredTopics = fit(seed ? [] : topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-1100);
-    const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes);
+    const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes-360);
     const researchIds = new Set(offeredTopics.map(({id})=>id));
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
-    const submitted = fit(machine,makeCriticalInput,prompt('critique'),config.inputBytes);
+    const submitted = fit(machine,makeCriticalInput,prompt('critique'),config.inputBytes-360);
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
     if (submitted.length) {
-      const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(submitted));
+      const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(submitted),({reviews})=>
+        reviews.length===submitted.length && new Set(reviews.map(({index})=>index)).size===submitted.length &&
+        reviews.every(({index})=>index<submitted.length));
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
-      if (reviews.size!==submitted.length || checkResponse.data.reviews.length!==reviews.size ||
-          submitted.some((_,index) => !reviews.has(index))) throw new VectorFault('response');
       for (let index=0;index<submitted.length;index++) {
         const review = reviews.get(index)!;
         if (!review.accept) continue;
@@ -485,6 +511,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
       }
     }
+    diagnostic?.({stage:'validation',code:'counts',candidates:analysis.data.results.length,verified:machine.length,accepted:accepted.length});
     transaction(db(),() => {
       check();
       persist(job,spec,[...dependencyMap.values()],Boolean(seed),[...observations,...accepted],
@@ -492,6 +519,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     });
   } catch (reason) {
     const code = reason instanceof VectorFault ? reason.code : 'response';
+    diagnostic?.({stage,code,budget:reason instanceof VectorFault ? reason.budget : undefined});
     const retry = job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
     const state = retry ? 'queued' : code==='budget' || code==='configuration' ? 'blocked' : 'failed';
     db().prepare(`UPDATE vector_job SET state=?,error=?,lease_until=?,updated_at=?
