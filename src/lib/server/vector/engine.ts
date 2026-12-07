@@ -14,6 +14,7 @@ import { queueResearch, researchTopics, processResearch, priorResearch } from '.
 import { scheduleAutonomy } from './autonomy';
 import { nextSynthesis, synthesisMemory } from './synthesis';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
+import { checkpointHash, readCheckpoint, writeCheckpoint } from './checkpoints';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
@@ -470,6 +471,16 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     ) {
       stage=role;
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
+      const checkpointKey = {jobId:job.id,stage:role,packetId:'input',formatVersion:1,
+        inputHash:checkpointHash({digest,role,data,prompt:prompt(role),model:config.models[role],
+          endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
+          reasoning:config.reasoningEffort,dependencies:[...dependencyMap.values()]})};
+      check();
+      const saved = readCheckpoint(checkpointKey);
+      if (saved) {
+        const parsed = schema.safeParse(saved.raw);
+        if (parsed.success && valid(parsed.data)) return parsed;
+      }
       let failure:VectorFault|undefined;
       let correction='';
       for(let attempt=0;attempt<2;attempt++) {
@@ -478,7 +489,13 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,
             depth:attempt || role!=='analyse' ? 'low' : 'medium',maxOutput:Math.min(config.output,outputLimits[role]),signal:controller.signal},job.id,check);
           const parsed=schema.safeParse(content);
-          if(parsed.success && valid(parsed.data)) return parsed;
+          if(parsed.success && valid(parsed.data)) {
+            transaction(db(),()=>{
+              check();
+              writeCheckpoint(checkpointKey,content,parsed.data);
+            });
+            return parsed;
+          }
           const issues = parsed.success ? undefined : parsed.error.issues.slice(0,12).map(({code,path})=>
             [code,...path.map((key)=>typeof key==='number' ? '#' : diagnosticFields.has(String(key)) ? String(key) : '?')].join(':'));
           diagnostic?.({stage,code:parsed.success ? 'review_indexes' : 'schema',attempt:attempt+1,schema:issues});
