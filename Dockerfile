@@ -13,7 +13,7 @@ FROM dependencies AS acceptance
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN npx playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node . .
-RUN npm run build && install -d -o node -g node /app/test-results
+RUN npm run build && chown node:node /app
 USER node
 
 FROM node:24-bookworm-slim
