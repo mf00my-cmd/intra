@@ -467,11 +467,11 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const outputLimits = {extract:850,analyse:2400,critique:1150};
     async function structured<S extends z.ZodType>(
       schema:S,role:keyof typeof outputLimits,data:unknown,
-      valid:(result:z.output<S>)=>boolean = ()=>true, packetId='input'
+      valid:(result:z.output<S>)=>boolean = ()=>true, packetId='input', packetDependencies: typeof dependencyMap extends Map<string,infer D> ? D[] : never = [...dependencyMap.values()]
     ) {
       stage=role;
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
-      const checkpointDependencies = [...dependencyMap.values()];
+      const checkpointDependencies = packetDependencies;
       const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
         inputHash:checkpointHash({digest,role,data,prompt:prompt(role),model:config.models[role],
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
@@ -516,7 +516,15 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       if (checkpoint?.digest===digest) {
         observedVersions=checkpoint.versions;
       } else {
-        const {data:{observations:extracted}}=await structured(extractionSchema,'extract',supplied);
+        const extracted: z.output<typeof extractionSchema>['observations'] = [];
+        for (const fragment of sources) {
+          const packetSources=[fragment];
+          const packetDependencies=[{source:fragment.source,stamp:fragment.stamp}];
+          const packetId='source-'+checkpointHash({source:fragment.source,key:fragment.key,text:fragment.text});
+          const packetInput={...supplied,sources:providerSources(packetSources)};
+          const response=await structured(extractionSchema,'extract',packetInput,()=>true,packetId,packetDependencies);
+          extracted.push(...response.data.observations);
+        }
         const observations=extracted.map((value)=>({value:{...value,kind:'observation' as const},
           evidence:verifyEvidence(value.evidence,sources)})).filter(({evidence})=>evidence.length>0);
         diagnostic({stage,code:'counts',candidates:extracted.length,verified:observations.length});
