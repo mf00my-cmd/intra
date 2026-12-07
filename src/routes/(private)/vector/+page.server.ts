@@ -3,6 +3,8 @@ import { db } from '../../../lib/server/db';
 import { pageNumber } from '../../../lib/server/library';
 import { findVectorSources, readVectorSource, settings, sourceHref } from '../../../lib/server/vector/context';
 import type { SourceRef } from '../../../lib/library/vector';
+import { autonomyProgress } from '../../../lib/server/vector/autonomy';
+import { availableQuestions } from '../../../lib/server/vector/initiatives';
 import { feed } from '../../../lib/server/vector/memory';
 import { faultText, providerSettings, usageTotals } from '../../../lib/server/vector/provider';
 
@@ -32,7 +34,7 @@ export const load:PageServerLoad = ({url}) => {
   const sources = ['run','settings'].includes(tab) ? findVectorSources('') : [];
   const selectedKind = url.searchParams.get('kind');
   const selectedId = url.searchParams.get('source');
-  return {tab,settingsReturn,page,feed: ['settings','run'].includes(tab) ? {items:[],more:false} : feed(tab,page),
+  return {tab,settingsReturn,page,progress:autonomyProgress(),questions:tab==='new'?availableQuestions():[],feed: ['settings','run'].includes(tab) ? {items:[],more:false} : feed(tab,page),
     settings:settings(),available:config.configured,models:config.models,usage:usageTotals(),budget:config.budget,
     requestLimit:config.requests,jobs,probe,activity,sources,selectedKind,selectedId};
 };

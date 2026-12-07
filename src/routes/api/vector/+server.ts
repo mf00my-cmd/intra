@@ -8,6 +8,7 @@ import { analysisSpec, configuredPolicy, findVectorSources, settings, setPolicy,
 import { enqueue, previewJob, resumeJob, stopJob } from '../../../lib/server/vector/engine';
 import { compatibleProvider, faultText, meteredCall, providerSettings, VectorFault } from '../../../lib/server/vector/provider';
 import { changeMemoryState, promoteMemory, reorganiseProfile, saveOwnerItem } from '../../../lib/server/vector/memory';
+import { respondToQuestion } from '../../../lib/server/vector/initiatives';
 import { feedbackActions } from '../../../lib/library/vector';
 import type { RequestHandler } from './$types';
 
@@ -15,6 +16,8 @@ const id = z.uuid();
 const title = z.string().trim().min(1).max(120);
 const command = z.discriminatedUnion('action',[
   z.object({action:z.literal('settings'),external:z.boolean(),automatic:z.boolean(),paused:z.boolean()}),
+  z.object({action:z.literal('autonomy'),enabled:z.boolean(),paused:z.boolean(),push:z.boolean()}),
+  z.object({action:z.literal('question'),id,value:z.enum(['answer','later','dismiss']),answer:z.string().trim().max(8000).optional()}),
   z.object({action:z.literal('policy'),source:sourceRef,mode:validMode.nullable()}),
   z.object({action:z.literal('preview'),spec:analysisSpec}),
   z.object({action:z.literal('enqueue'),spec:analysisSpec,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
@@ -66,9 +69,18 @@ export const POST:RequestHandler = async ({request,url}) => {
     const data = parsed.data;
     switch (data.action) {
       case 'settings':
-        db().prepare('UPDATE vector_settings SET external=?,automatic=?,paused=? WHERE id=1')
-          .run(Number(data.external),Number(data.external && data.automatic),Number(data.paused));
+        db().prepare('UPDATE vector_settings SET external=?,automatic=?,paused=?,autonomy_at=CASE WHEN ? THEN autonomy_at ELSE NULL END WHERE id=1')
+          .run(Number(data.external),Number(data.external && data.automatic),Number(data.paused),Number(data.external));
         return json(settings());
+      case 'autonomy': {
+        const wasAutonomous = settings().autonomy_at;
+        db().prepare(`UPDATE vector_settings SET external=?,automatic=?,paused=?,vector_push=?,
+          autonomy_at=CASE WHEN ? THEN coalesce(autonomy_at,?) ELSE NULL END WHERE id=1`)
+          .run(Number(data.enabled),Number(data.enabled),Number(data.paused),Number(data.push),Number(data.enabled),Date.now());
+        if (data.enabled && !wasAutonomous) db().prepare('UPDATE vector_scan SET baseline_cursor=0,baseline_done=0 WHERE id=1').run();
+        return json(settings());
+      }
+      case 'question': return json(respondToQuestion(data.id,data.value,data.answer));
       case 'policy': setPolicy(data.source,data.mode); return json({});
       case 'preview': return json(previewJob(data.spec));
       case 'enqueue': return json(enqueue(data.spec,data.digest),{status:201});

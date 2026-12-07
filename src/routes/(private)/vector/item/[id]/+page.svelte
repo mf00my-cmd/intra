@@ -65,11 +65,11 @@
   {#if data.payload.origin}<p class="task-meta">Характер сведения · {originLabels[data.payload.origin]}</p>{/if}
   {#if data.payload.occurred}<p class="task-meta">Время события · {data.payload.occurred}</p>{/if}
   <section class="library-block"><h2>{data.item.kind==='profile'?'Общая картина':'Содержание'}</h2>
-    {#if data.payload.summary}<p class="vector-summary">{data.payload.summary}</p>{:else}<p class="library-empty">Описание пока не добавлено.</p>{/if}
+    {#if data.payload.narrative || data.payload.summary}<p class="vector-summary">{data.payload.narrative || data.payload.summary}</p>{:else}<p class="library-empty">Описание пока не добавлено.</p>{/if}
     {#if data.payload.strength}<p>Обоснованность · {strength[data.payload.strength]}</p>{/if}
     {#if data.payload.relation}<p>{relation[data.payload.relation]}</p>{/if}
   </section>
-  {#each [['Основания',data.payload.grounds],['Альтернативы',data.payload.alternatives],['Ограничения',data.payload.limitations],['Условия проверки',data.payload.verification]] as [label,value] (label)}
+  {#each [['Основания',data.payload.grounds],['Альтернативы',data.payload.alternatives],['Ограничения',data.payload.limitations],['Условия проверки',data.payload.verification],['Горизонт',data.payload.horizon],['Условия реализации',data.payload.conditions]] as [label,value] (label)}
     {#if value}<section class="library-block"><h2>{label}</h2><p class="vector-summary">{value}</p></section>{/if}
   {/each}
   {#if data.evidence.length}
@@ -165,6 +165,12 @@
   {/if}
 {/if}
 <details class="vector-disclosure"><summary>История пересмотров и действий</summary>
+  {#each data.assessments as assessment (String(assessment.id))}
+    <a class="material-result" href={'/vector/item/'+assessment.item_id+'?version='+assessment.version_id}>
+      {assessment.outcome==='supported'?'Подтвердилось':assessment.outcome==='refuted'?'Не подтвердилось':'Смешанные свидетельства'}
+      · {date(Number(assessment.at))}
+    </a>
+  {/each}
   {#each data.versions as version (version.id)}
     <a class="material-result" href={'?version='+version.id} aria-current={data.selected===version.id?'page':undefined}>
       {date(version.at)}{version.scrubbed?' · содержимое снято':''}

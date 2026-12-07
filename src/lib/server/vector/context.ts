@@ -15,8 +15,8 @@ export const analysisSpec = z.object({
 export type AnalysisSpec = z.infer<typeof analysisSpec>;
 export const sourceKey = (ref:SourceRef) => ref.kind + ':' + ref.id;
 export const hash = (value:string) => createHash('sha256').update(value).digest('hex');
-export const settings = () => db().prepare('SELECT external,automatic,paused FROM vector_settings WHERE id=1').get() as
-  {external:number;automatic:number;paused:number};
+export const settings = () => db().prepare('SELECT external,automatic,paused,autonomy_at,vector_push FROM vector_settings WHERE id=1').get() as
+  {external:number;automatic:number;paused:number;autonomy_at:number|null;vector_push:number};
 export const configuredPolicy = (ref:SourceRef) => db().prepare('SELECT mode FROM vector_policy WHERE kind=? AND object_id=?')
   .get(ref.kind,ref.id)?.mode as PrivacyMode|undefined;
 export const setPolicy = (ref:SourceRef,mode:PrivacyMode|null) => {
@@ -24,12 +24,17 @@ export const setPolicy = (ref:SourceRef,mode:PrivacyMode|null) => {
     throw new KnowledgeError(404,'Источник не найден.');
   if (mode === null) db().prepare('DELETE FROM vector_policy WHERE kind=? AND object_id=?').run(ref.kind,ref.id);
   else db().prepare('INSERT INTO vector_policy VALUES(?,?,?) ON CONFLICT(kind,object_id) DO UPDATE SET mode=excluded.mode').run(ref.kind,ref.id,mode);
+  if (settings().autonomy_at) {
+    if (ref.kind==='section') db().prepare('UPDATE vector_scan SET baseline_cursor=0,baseline_done=0 WHERE id=1').run();
+    else db().prepare(`INSERT INTO vector_study VALUES(?,?,?) ON CONFLICT(kind,source_id) DO UPDATE SET ready_at=excluded.ready_at`)
+      .run(ref.kind,ref.id,Date.now());
+  }
 };
 
-export function policyFor(ref:SourceRef,section?:string|null):PrivacyMode {
+export function policyFor(ref:SourceRef,section?:string|null,inheritedDefault:PrivacyMode='closed'):PrivacyMode {
   const direct = configuredPolicy(ref);
   if (direct === 'closed') return 'closed';
-  if (!section) return direct ?? 'closed';
+  if (!section) return direct ?? inheritedDefault;
   const policies = db().prepare(`WITH RECURSIVE tree(id,depth) AS (
     SELECT ?,0 UNION ALL SELECT s.parent_id,t.depth+1 FROM section s JOIN tree t ON t.id=s.id
     WHERE s.parent_id IS NOT NULL AND t.depth<100
@@ -39,26 +44,31 @@ export function policyFor(ref:SourceRef,section?:string|null):PrivacyMode {
   const inherited = policies.filter((row) => row.mode);
   // A descendant can narrow an explicit ancestor's permission.
   const available = [...inherited.map((row) => row.mode as PrivacyMode), ...(direct ? [direct] : [])];
-  return available.sort((a,b) => privacyModes.indexOf(a) - privacyModes.indexOf(b))[0] ?? 'closed';
+  return available.sort((a,b) => privacyModes.indexOf(a) - privacyModes.indexOf(b))[0] ?? inheritedDefault;
 }
 
 type SourceRow = SourceRef & {title:string; text:string; time:number|null; revision:number|null; section?:string|null; mode:PrivacyMode; stamp:string};
 const reads:Record<SourceRef['kind'],string> = {
   entry:`SELECT title,substr(plain,1,65601) text,updated_at time,revision,section_id section
-    FROM entry WHERE id=? AND draft=0 AND state='active' AND id IN (SELECT id FROM visible_entry)`,
+    FROM entry WHERE id=? AND draft=0 AND state IN ('active','archive') AND id IN (SELECT id FROM visible_entry)`,
   section:`SELECT name title,'' text,created_at time,NULL revision,id section FROM section
     WHERE id=? AND id IN (SELECT id FROM visible_section)`,
-  task:`SELECT title,description text,updated_at time,NULL revision FROM task WHERE id=? AND state='active'`,
-  material:`SELECT title,description text,updated_at time,NULL revision FROM material WHERE id=? AND state='active'`
+  task:`SELECT title,description text,updated_at time,NULL revision FROM task WHERE id=? AND state IN ('active','archive')`,
+  material:`SELECT title,description text,updated_at time,NULL revision FROM material WHERE id=? AND state='active'`,
+  vector:`SELECT i.title,coalesce(json_extract(v.payload,'$.summary'),'') text,i.updated_at time,NULL revision
+    FROM vector_item i JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
+    WHERE i.id=? AND i.kind='direction' AND i.origin='owner' AND i.merged_into IS NULL`
 };
-export function readVectorSource(ref:SourceRef) {
+export function readVectorSource(ref:SourceRef, autonomous=false) {
   const record = db().prepare(reads[ref.kind]).get(ref.id) as Omit<SourceRow,keyof SourceRef|'mode'|'stamp'>|undefined;
   if (!record) return undefined;
-  const mode = policyFor(ref,record.section);
+  if (!autonomous && (ref.kind==='entry' || ref.kind==='task') &&
+      db().prepare('SELECT state FROM '+ref.kind+' WHERE id=?').get(ref.id)?.state==='archive') return undefined;
+  const mode = policyFor(ref,record.section,settings().autonomy_at ? 'full' : 'closed');
   const stamp = hash(JSON.stringify([ref.kind,ref.id,record.revision,record.time,record.section,record.title,record.text,mode]));
   return {...record,kind:ref.kind,id:ref.id,mode,stamp};
 }
-const hrefs = {entry:'/entry/',section:'/',task:'/tasks/',material:'/materials/item/'};
+const hrefs = {entry:'/entry/',section:'/',task:'/tasks/',material:'/materials/item/',vector:'/vector/item/'};
 export const sourceHref = (ref:SourceRef,version?:number|null) =>
   hrefs[ref.kind] + encodeURIComponent(ref.id) + (ref.kind === 'entry' && version ? '?history=1&version=' + version : '');
 
@@ -68,15 +78,15 @@ export interface SemanticRanker {
 }
 const tokens = (query:string) => query.match(/[\p{L}\p{M}\p{N}]+/gu)?.slice(0,12) ?? [];
 const match = (words:string[], operator:string) => words.map((word) => '"' + word + '"*').join(operator);
-export function findVectorSources(query:string,limit=20):RankedSource[] {
+export function findVectorSources(query:string,limit=20,autonomous=false,asOf=Number.MAX_SAFE_INTEGER):RankedSource[] {
   const words = tokens(query);
   const candidates:RankedSource[] = [];
   if (words.length) {
     for (const [kind,table] of [['entry','entry'],['task','task'],['material','material']] as const) {
       const rows = db().prepare(`SELECT t.id,t.title,t.updated_at `+' "when" '+`FROM ${table}_fts
-        JOIN ${table} t ON t.rowid=${table}_fts.rowid WHERE ${table}_fts MATCH ? AND t.state='active'
+        JOIN ${table} t ON t.rowid=${table}_fts.rowid WHERE ${table}_fts MATCH ? AND (t.state='active' OR (? AND t.state='archive')) AND t.updated_at<=?
         ${kind==='entry' ? 'AND draft=0 AND id IN (SELECT id FROM visible_entry)' : ''} ORDER BY rank,t.id LIMIT ?`)
-        .all(match(words,' OR '),limit) as Omit<RankedSource,'kind'>[];
+        .all(match(words,' OR '),Number(autonomous && kind!=='material'),asOf,limit) as Omit<RankedSource,'kind'>[];
       candidates.push(...rows.map((row) => ({...row,kind})));
     }
   } else {
@@ -86,7 +96,11 @@ export function findVectorSources(query:string,limit=20):RankedSource[] {
   }
   const sections = db().prepare(`SELECT id,name title,created_at "when" FROM section WHERE id IN (SELECT id FROM visible_section)
     AND instr(intra_fold(name),intra_fold(?))>0 ORDER BY position,id LIMIT ?`).all(query,limit) as Omit<RankedSource,'kind'>[];
-  return [...candidates,...sections.map((row) => ({...row,kind:'section' as const}))].slice(0,limit);
+  const directions = db().prepare(`SELECT id,title,updated_at "when" FROM vector_item WHERE kind='direction'
+    AND merged_into IS NULL AND updated_at<=? AND instr(intra_fold(title),intra_fold(?))>0 ORDER BY updated_at DESC LIMIT 3`)
+    .all(asOf,query) as Omit<RankedSource,'kind'>[];
+  return [...directions.map((row) => ({...row,kind:'vector' as const})),...candidates,
+    ...sections.map((row) => ({...row,kind:'section' as const}))].slice(0,limit);
 }
 
 function priorEvidence(root:SourceRef):SourceRef[] {
@@ -104,20 +118,23 @@ export type VectorFragment = {
   key:string; source:SourceRef; stamp:string; title:string; displayTitle:string; content:string;
   mode:PrivacyMode; offset:number; when:number|null; events:string[]; revision:number|null; clipped:boolean;
 };
-export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=false) {
+export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=false,asOf=Number.MAX_SAFE_INTEGER) {
   const spec = analysisSpec.parse(input);
-  const root = readVectorSource(spec.root);
-  if (!root || root.mode === 'closed') throw new KnowledgeError(409,'Откройте доступ к выбранному источнику в настройках Вектора.');
-  const initial = automatic ? [] : extractContext(spec.root,{depth:Math.min(2,contextLimits.depth),limit:Math.min(16,contextLimits.objects),includeArchive:false});
-  const localMatches = automatic ? [] : findVectorSources(spec.question || root.title,12);
-  const references = [spec.root,...spec.selected.map((s) => s.source),...(automatic ? [] : priorEvidence(spec.root)),...('objects' in initial ? initial.objects : []),...localMatches]
+  const autonomous = automatic && Boolean(settings().autonomy_at);
+  const root = readVectorSource(spec.root,autonomous);
+  if (!root || (root.time ?? 0)>asOf || root.mode === 'closed') throw new KnowledgeError(409,'Откройте доступ к выбранному источнику в настройках Вектора.');
+  const initial = (automatic && !autonomous) || asOf!==Number.MAX_SAFE_INTEGER ? [] : extractContext(spec.root,{depth:Math.min(2,contextLimits.depth),limit:Math.min(16,contextLimits.objects),includeArchive:autonomous});
+  const localMatches = automatic && !autonomous ? [] : findVectorSources(spec.question || root.title || root.text.slice(0,180),12,autonomous,asOf);
+  const directions = autonomous ? db().prepare(`SELECT id,'vector' kind FROM vector_item WHERE kind='direction'
+    AND origin='owner' AND merged_into IS NULL AND updated_at<=? ORDER BY updated_at DESC,id LIMIT 2`).all(asOf) as SourceRef[] : [];
+  const references = [spec.root,...spec.selected.map((s) => s.source),...directions,...((!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),...localMatches,...('objects' in initial ? initial.objects : [])]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
   const fragments:VectorFragment[] = [];
   let truncated = ('truncated' in initial && initial.truncated) || unique.size > 10;
   for (const ref of unique.values()) {
-    const row = readVectorSource(ref);
-    if (!row || row.mode === 'closed' || (automatic && row.mode !== 'full')) { truncated = true; continue; }
+    const row = readVectorSource(ref,autonomous);
+    if (!row || (row.time ?? 0)>asOf || row.mode === 'closed' || (automatic && row.mode !== 'full')) { truncated = true; continue; }
     const picked = spec.selected.find((choice) => sourceKey(choice.source) === sourceKey(ref));
     if (row.mode === 'selected' && !picked) { truncated = true; continue; }
     if (fragments.length >= 10) { truncated = true; break; }
@@ -128,7 +145,7 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
     const content = masked ? '' : row.text.slice(offset,offset+length);
     if (row.mode === 'selected' && !content) { truncated = true; continue; }
     const events = masked || row.mode === 'selected' ? [] : db().prepare(`SELECT action,at FROM knowledge_event
-      WHERE object_kind=? AND object_id=? ORDER BY id DESC LIMIT 4`).all(ref.kind,ref.id).map((event) => event.action + ' ' + new Date(Number(event.at)).toISOString());
+      WHERE object_kind=? AND object_id=? AND at<=? ORDER BY id DESC LIMIT 4`).all(ref.kind,ref.id,asOf).map((event) => event.action + ' ' + new Date(Number(event.at)).toISOString());
     fragments.push({key:'S' + (fragments.length+1),source:{kind:ref.kind,id:ref.id},stamp:row.stamp,title,
       displayTitle:row.title,content,mode:row.mode,offset,when:masked || row.mode === 'selected' ? null : row.time,
       events,revision:row.revision,clipped:masked || offset>0 || offset+length<row.text.length});
