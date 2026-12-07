@@ -520,8 +520,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
         for (const fragment of sources) {
           const packetSources=[fragment];
           const packetDependencies=[{source:fragment.source,stamp:fragment.stamp}];
-          const packetId='source-'+checkpointHash({source:fragment.source,key:fragment.key,text:fragment.text});
-          const packetInput={...supplied,sources:providerSources(packetSources)};
+          const packetId='source-'+checkpointHash({source:fragment.source,offset:fragment.offset});
+          const packetInput={question:supplied.question,contextIncomplete:supplied.contextIncomplete,sources:providerSources(packetSources)};
           const response=await structured(extractionSchema,'extract',packetInput,()=>true,packetId,packetDependencies);
           extracted.push(...response.data.observations);
         }
