@@ -13,9 +13,8 @@ FROM dependencies AS acceptance
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN npx playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node . .
-RUN mkdir -p /app/test-results /app/.svelte-kit && chown node:node /app /app/test-results /app/.svelte-kit
+RUN npm run build && install -d -o node -g node /app/test-results
 USER node
-RUN npm run build
 
 FROM node:24-bookworm-slim
 WORKDIR /app
