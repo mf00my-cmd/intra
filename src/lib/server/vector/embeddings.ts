@@ -9,7 +9,26 @@ import type { SourceRef } from '../../library/vector';
 
 const shape=z.object({data:z.array(z.object({embedding:z.array(z.number().finite()).min(8).max(4096)})).length(1),
   usage:z.object({prompt_tokens:z.number().int().nonnegative().max(10000000)}).optional()});
+const nativeShape=z.object({embedding:z.array(z.number().finite()).min(8).max(4096),
+  numTokens:z.union([z.number(),z.string()]).transform(Number).pipe(z.number().int().nonnegative().max(10000000)).optional()});
 const block=1000;
+export async function fetchEmbedding(options:ReturnType<typeof embeddingConfig>,input:string,request:typeof fetch=fetch) {
+  if(!options.endpoint || !options.enabled)throw new VectorFault('configuration');
+  const response=await request(options.endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+    headers:{authorization:(options.native?'Api-Key ':'Bearer ')+options.key,'content-type':'application/json','x-data-logging-enabled':'false'},
+    body:JSON.stringify(options.native?{modelUri:options.model,text:input}:{model:options.model,input})});
+  if(!response.ok){await response.body?.cancel();throw new VectorFault(response.status===429?'rate':'provider');}
+  const body=await readBounded(response);
+  if(options.native) {
+    const parsed=nativeShape.safeParse(body);
+    if(!parsed.success)throw new VectorFault('response');
+    return {content:parsed.data.embedding,usage:parsed.data.numTokens===undefined?undefined:{input:parsed.data.numTokens,output:0}};
+  }
+  const parsed=shape.safeParse(body);
+  if(!parsed.success)throw new VectorFault('response');
+  const {data,usage}=parsed.data;
+  return {content:data[0].embedding,usage:usage && {input:usage.prompt_tokens,output:0}};
+}
 let active=false, next=0;
 export function embeddingConfig() {
   const model=process.env.INTRA_EMBEDDING_MODEL?.trim() ?? '';
@@ -22,7 +41,9 @@ export function embeddingConfig() {
   } catch { /* Embeddings are optional. */ }
   const key=process.env.INTRA_EMBEDDING_KEY?.trim() ?? '';
   const input=Number(price);
-  return {endpoint,key,model,input,enabled:Boolean(endpoint && key && /^[\w./:-]{1,120}$/.test(model) && price && Number.isFinite(input) && input>=0 && input<=1e6),
+  const native=endpoint?.pathname==='/foundationModels/v1/textEmbedding' &&
+    ['llm.api.cloud.yandex.net','ai.api.cloud.yandex.net'].includes(endpoint.hostname);
+  return {endpoint,key,model,input,native,enabled:Boolean(endpoint && key && (!native || /^emb:\/\/[a-z0-9-]+\//i.test(model)) && /^[\w./:-]{1,120}$/.test(model) && price && Number.isFinite(input) && input>=0 && input<=1e6),
     namespace:hash((endpoint?.href ?? '')+':'+model)};
 }
 export async function indexNextEmbedding(injected?:AiProvider,now=Date.now()) {
@@ -54,16 +75,7 @@ export async function indexNextEmbedding(injected?:AiProvider,now=Date.now()) {
         if(!preference.external || !preference.autonomy_at || preference.paused || readVectorSource(ref,true)?.stamp!==source.stamp)
           throw new VectorFault('context');
       };
-      const backend:AiProvider=injected ?? {async complete() {
-        const response=await fetch(options.endpoint!,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
-          headers:{authorization:'Bearer '+options.key,'content-type':'application/json','x-data-logging-enabled':'false'},
-          body:JSON.stringify({model:options.model,input})});
-        if(!response.ok) {await response.body?.cancel();throw new VectorFault(response.status===429?'rate':'provider');}
-        const parsed=shape.safeParse(await readBounded(response));
-        if(!parsed.success) throw new VectorFault('response');
-        const {data,usage}=parsed.data;
-        return {content:data[0].embedding,usage:usage && {input:usage.prompt_tokens,output:0}};
-      }};
+      const backend:AiProvider=injected ?? {complete:()=>fetchEmbedding(options,input)};
       const combined=providerSettings();
       const raw=await meteredCall({...combined,configured:options.enabled,inputPrice:options.input,outputPrice:0},
         backend,{role:'embedding',model:options.model,maxOutput:0,system:'',data:{input}},null,before);

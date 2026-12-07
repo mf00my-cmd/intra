@@ -8,6 +8,7 @@ on:
         type: string
 permissions:
   contents: read
+  checks: read
 concurrency:
   group: intra-production
   cancel-in-progress: false
@@ -31,6 +32,9 @@ jobs:
           [[ "$TARGET" =~ ^[a-f0-9]{40}$ ]]
           [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$TARGET" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" ]]
+          check=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET/check-runs" \
+            --jq '[.check_runs[] | select(.name == "INTRA typecheck, build and tests" and .app.slug == "github-actions")][0].conclusion // ""')
+          [[ "$check" == success ]] || { echo "Проверки целевого коммита ещё не завершились успешно." >&2; exit 1; }
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf -- "$ssh_dir"' EXIT

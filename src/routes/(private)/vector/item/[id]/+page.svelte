@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import Icon from '../../../../../lib/components/Icon.svelte';
+  import EditionReader from '../../../../../lib/components/EditionReader.svelte';
   import ContextExchange from '../../../../../lib/components/ContextExchange.svelte';
   import Connections from '../../../../../lib/components/Connections.svelte';
   import type { PageProps } from './$types';
@@ -50,13 +51,14 @@
 </script>
 
 <svelte:head><title>INTRA · {data.item.title}</title></svelte:head>
+{#if data.item.origin==='ai'}<EditionReader {data} />{:else}
 <a class="back" href={data.item.kind==='profile'?'/vector?tab=profiles':data.item.kind==='direction'?'/vector?tab=directions':'/vector'}><Icon name="back" size={18} />Вектор</a>
 <div class="vector-header library-heading">
   <h1>{data.payload.title ?? data.item.title}</h1>
   {#if !data.item.merged_into}<Connections object={{kind:'vector',id:data.item.id}} text />{/if}
 </div>
 <p class="task-meta">{kindLabels[data.item.kind]}{data.item.kind==='profile' && data.payload.profileType?' · '+(profileTypes[data.payload.profileType] ?? data.payload.profileType):''}
-  · {data.item.origin==='ai'?'Создано ИИ':'Создано владельцем'}</p>
+  · Создано владельцем</p>
 {#if data.item.merged_into}<a class="quiet" href={'/vector/item/'+data.item.merged_into}>Открыть объединённый профиль</a>{/if}
 {#if error}<p role="alert" class="library-alert">{error}</p>{/if}
 {#if data.unavailable || data.scrubbed}
@@ -81,7 +83,7 @@
   {#if data.payload.scenarios?.length}<details class="library-block"><summary>Сценарии и ранние признаки</summary>
     {#each data.payload.scenarios as scenario}<p>{scenario.path}</p><p class="task-meta">{scenario.signal} · {scenario.window}</p>{/each}
   </details>{/if}
-  {#if data.item.origin==='ai'}<details class="library-block"><summary>Оценить качество</summary>
+  {#if false}<details class="library-block"><summary>Оценить качество</summary>
     <div class="library-utilities">{#each Object.entries(quality) as [verdict,label]}
       <button class="quiet" aria-pressed={data.ratings.includes(verdict)} disabled={busy || data.ratings.includes(verdict)}
         onclick={()=>send({action:'quality',id:data.item.id,version:data.selected,verdict})}>{label}</button>
@@ -156,7 +158,7 @@
       </form>
     </details>
   {/if}
-  {#if data.item.origin==='ai'}
+  {#if false}
     <section class="library-block"><h2>Действия</h2>
       <div class="library-utilities">
         {#each feedbackActions as action (action)}
@@ -193,3 +195,5 @@
   {/each}
   {#each data.history as event (event.id)}<p class="task-meta">{date(event.at)} · {statusLabels[event.action] ?? event.action}</p>{/each}
 </details>
+
+{/if}

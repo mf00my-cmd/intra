@@ -29,7 +29,7 @@ export const load:PageServerLoad=({url})=>{
   const rows=mode==='library' ? scienceLibrary(page) : researchList(page,subject?.id);
   const materials=db().prepare("SELECT id,title FROM material WHERE state='active' AND asset_id IS NOT NULL ORDER BY updated_at DESC LIMIT 40").all()
     .map(({id,title})=>({id:String(id),title:String(title)}));
-  return {page,item:subject?.id ?? null,itemTitle:subject?.title ?? '',mode,statuses,study,fragmentPage,fragmentQuery,pdfAsset:source?.mime==='application/pdf'?source.asset_id:null,documentId:selected?.document_id ? String(selected.document_id) : null,fragments:fragments.slice(0,12),moreFragments:fragments.length>12,topics:researchTopics(),materials,rows:rows.slice(0,20),more:rows.length>20,
+  return {page,compose:url.searchParams.get('compose'),item:subject?.id ?? null,itemTitle:subject?.title ?? '',mode,statuses,study,fragmentPage,fragmentQuery,pdfAsset:source?.mime==='application/pdf'?source.asset_id:null,documentId:selected?.document_id ? String(selected.document_id) : null,fragments:fragments.slice(0,12),moreFragments:fragments.length>12,topics:researchTopics(),materials,rows:rows.slice(0,20),more:rows.length>20,
     selected:selected ? {id:String(selected.id),query:String(selected.query),origin:String(selected.origin),state:String(selected.state),
       provenance:String(selected.provenance ?? ''),report:selected.report && researchVisible(selected.document_id,selected.document_stamp,selected.item_id,selected.item_version) ? JSON.parse(String(selected.report)) as {summary:string;limits:string;incomplete?:boolean} : null,
       sources:researchVisible(selected.document_id,selected.document_stamp,selected.item_id,selected.item_version) ? researchSources(String(selected.id)) : []} : null};

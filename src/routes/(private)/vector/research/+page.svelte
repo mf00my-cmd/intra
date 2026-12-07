@@ -87,7 +87,7 @@
       </form>
     </details>
     {#if source.material_id}
-      <button class="quiet" onclick={()=>{document=String(source.material_id);void goto('?view=projects'+itemQuery);}}>Изучить загруженный документ</button>
+      <button class="quiet" onclick={()=>{document=String(source.material_id);void goto('?view=projects&compose=ask'+itemQuery);}}>Изучить загруженный документ</button>
     {/if}
   </article>
 {/snippet}
@@ -132,8 +132,12 @@
       {#each data.selected.sources as source (source.id)}{@render sourceCard(source)}{/each}
     </section>
   {/if}
-  <details class="library-block" open={(!!data.item || !!document) && !data.selected}>
-    <summary>Новое исследование</summary>
+  {#if !data.compose}<div class="library-utilities">
+    <a class="quiet" href={'?view=projects&compose=ask'+itemQuery}>Новое исследование</a>
+    <a class="quiet" href={'?view=projects&compose=import'+itemQuery}>Импортировать внешнее исследование</a>
+  </div>{/if}
+  {#if data.compose==='ask'}<section class="library-block">
+    <h2>Новое исследование</h2>
     <form onsubmit={submit}>
       <label>Публичный научный вопрос <input bind:value={query} minlength="5" maxlength="160" required placeholder="Например, исследования эффекта интервального обучения" /></label>
       <label class="check"><input type="checkbox" bind:checked={approved} required /> Вопрос можно отправить научным реестрам</label>
@@ -149,16 +153,16 @@
         <p>{topic.query} <button class="quiet" onclick={()=>act({action:'researchTopic',query:topic.query,add:false,public:true})}>Убрать</button></p>
       {/each}
     {/if}
-  </details>
-  <details class="library-block">
-    <summary>Импортировать внешнее исследование</summary>
+  </section>{/if}
+  {#if data.compose==='import'}<section class="library-block">
+    <h2>Импортировать внешнее исследование</h2>
     <form onsubmit={(event)=>{event.preventDefault();void act({action:'researchImport',query:importedTitle,text:imported,provenance,item:data.item},true);}}>
       <label>Вопрос <input bind:value={importedTitle} required minlength="5" maxlength="160" /></label>
       <label>Происхождение <input bind:value={provenance} required minlength="2" maxlength="180" placeholder="Модель, автор или адрес" /></label>
       <label>Результат <textarea bind:value={imported} required maxlength="9500" rows="7"></textarea></label>
       <button class="quiet" type="submit" disabled={busy}>Сохранить для проверки</button>
     </form>
-  </details>
+  </section>{/if}
   {#if !data.rows.length}<p class="library-empty">Исследований пока нет.</p>{/if}
   {#each data.rows as research (research.id)}
     <article class="vector-card science">

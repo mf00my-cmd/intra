@@ -6,7 +6,7 @@
   import { vectorAction } from '../../../lib/library/vector-client';
   import { feedbackActions, feedbackLabels, kindLabels, privacyLabels, type PrivacyMode, type SourceRef } from '../../../lib/library/vector';
   let {data}:PageProps = $props();
-  const tabs = [['new','Новое'],['focus','Фокус'],['working','В работе'],['history','История']];
+  const importance={ordinary:'Обычная',elevated:'Повышенная',critical:'Критическая'};
   const statuses:Record<string,string> = {queued:'В очереди',running:'Выполняется',done:'Завершено',failed:'Ошибка',blocked:'Приостановлено',cancelled:'Отменено'};
   const stages:Record<string,string> = {queued:'ожидание',extract:'наблюдения',analyse:'анализ',critique:'критическая проверка',done:'сохранено'};
   const sourceTypes = {entry:'Запись',section:'Тема',task:'Задача',material:'Материал',vector:'Ориентир'};
@@ -100,6 +100,18 @@
       await invalidateAll();
     });
   }
+  async function preference(kind:'enabled'|'paused'|'push',value:boolean) {
+    await perform(async () => {
+      try {
+        await vectorAction({action:'autonomy',enabled:kind==='enabled'?value:external,paused:kind==='paused'?value:paused,push:kind==='push'?value:notifications});
+      } finally {
+        await invalidateAll();
+        external=Boolean(data.settings.autonomy_at);
+        paused=Boolean(data.settings.paused);
+        notifications=Boolean(data.settings.vector_push);
+      }
+    });
+  }
   function update(command:Record<string,unknown>,text?:string) {
     void perform(async () => { await vectorAction(command); if (text) message = text; await invalidateAll(); });
   }
@@ -116,9 +128,12 @@
   <a class="quiet" href="/vector/research?view=library">Научная база</a>
   <a class="quiet" href="?tab=profiles" aria-current={data.tab==='profiles'?'page':undefined}>Профили</a>
 </nav>
-<nav class="library-tabs vector-tabs" aria-label="Вкладки Вектора">
-  {#each tabs as [id,label] (id)}<a href={'?tab='+id} aria-current={data.tab===id?'page':undefined}>{label}</a>{/each}
-</nav>
+{#if data.tab==='new'}<div class="edition-status">
+  <div><p aria-live="polite">{data.activityLabel}</p><a class="quiet" href="?tab=history">История</a></div>
+  {#if !['Наблюдение активно','Обработка приостановлена'].includes(data.activityLabel)}
+    <progress aria-label={data.activityLabel}></progress>
+  {/if}
+</div>{:else if data.tab==='history'}<a class="back" href="/vector">Актуальная лента</a>{/if}
 {#if error}<p role="alert" class="library-alert">{error}</p>{/if}
 {#if message}<p role="status">{message}</p>{/if}
 
@@ -147,8 +162,26 @@
   </section>
 {/if}
 
-{#if data.tab==='run' || data.tab==='settings'}
+{#if data.tab==='run' || data.tab==='settings' || data.tab==='diagnostics'}
   {#if data.tab==='settings'}
+    <section class="library-block">
+      <h2>Автономная работа</h2>
+      <dl class="vector-diagnostics">
+        <dt>Состояние</dt><dd>{data.activityLabel}</dd>
+        <dt>Архив</dt><dd>{!data.settings.autonomy_at ? 'Обход приостановлен' : data.progress?.baseline_done && !Number(data.progress?.pending ?? 0) ? 'Первичный обход завершён' : 'Обход и изучение продолжаются'}</dd>
+        <dt>Основная модель</dt><dd>{data.models.analyse || 'Требуется настройка сервера'}</dd>
+        <dt>Семантическая память</dt><dd>{data.semantic ? (data.embedded ? 'Доступна' : 'Индекс готовится') : 'Полнотекстовый поиск'}</dd>
+        <dt>Расходы за месяц</dt><dd>{(data.usage.estimated_micro/1000000).toFixed(2)} ₽ / {data.budget} ₽</dd>
+      </dl>
+      <div class="stack-form vector-preferences">
+        <label><input type="checkbox" checked={external} disabled={busy} onchange={(event)=>preference('enabled',event.currentTarget.checked)} /> Разрешить внешнему провайдеру анализ данных</label>
+        <p class="task-meta">Доступ включает разрешённый архив. Явные исключения источников сохраняются. Согласие можно отозвать.</p>
+        <label><input type="checkbox" checked={paused} disabled={busy || !external} onchange={(event)=>preference('paused',event.currentTarget.checked)} /> Приостановить обработку</label>
+        <label><input type="checkbox" checked={notifications} disabled={busy || !external} onchange={(event)=>preference('push',event.currentTarget.checked)} /> Уведомлять о значимых результатах</label>
+      </div>
+      <a class="quiet" href="?tab=diagnostics">Диагностика</a>
+    </section>
+  {:else if data.tab==='diagnostics'}
     <section class="library-block">
       <h2>Провайдер и очередь</h2>
       <dl class="vector-diagnostics">
@@ -159,20 +192,15 @@
         <dt>Последний анализ</dt><dd>{data.activity?.last ? date(Number(data.activity.last)) : '—'}</dd>
         <dt>Запросы за месяц</dt><dd>{data.usage.requests} / {data.requestLimit}</dd>
         <dt>Токены по отчётам API</dt><dd>{data.usage.input_tokens} вход · {data.usage.output_tokens} выход</dd>
-        <dt>Оценка расходов</dt><dd>{(data.usage.charged_micro/1000000).toFixed(2)} ₽ / {data.budget} ₽</dd>
+        <dt>Задания</dt><dd>{Number(data.activity?.queued ?? 0)} готовы или отложены · {Number(data.activity?.running ?? 0)} выполняются</dd>
+        <dt>Исходники в обходе</dt><dd>{Number(data.progress?.pending ?? 0)}</dd>
+        <dt>Оценка по отчётам API</dt><dd>{(data.usage.estimated_micro/1000000).toFixed(2)} ₽</dd>
+        <dt>Временный резерв</dt><dd>{(data.usage.reserved_micro/1000000).toFixed(2)} ₽</dd>
+        <dt>Вызовы без точного отчёта</dt><dd>{(data.usage.uncertain_micro/1000000).toFixed(2)} ₽</dd>
       </dl>
       <button class="quiet" disabled={busy || !data.available} onclick={() => update({action:'probe'},'Провайдер ответил на тестовый запрос без личных данных.')}>Проверить подключение</button>
     </section>
-    <section class="library-block">
-      <h2>Передача данных</h2>
-      <form class="stack-form vector-preferences" onsubmit={(event) => { event.preventDefault(); update({action:'autonomy',enabled:external,push:notifications,paused},'Настройки сохранены.'); }}>
-        <label><input type="checkbox" bind:checked={external} /> Разрешить Вектору фоновый анализ тем, записей, задач, материалов, ориентиров и архива у настроенного провайдера</label>
-        <p class="task-meta">Скрытые ветки входят в фоновый анализ. Корзина и закрытые источники исключаются. Действующие лимиты расходов сохраняются.</p>
-        <label><input type="checkbox" bind:checked={notifications} disabled={!external} /> Уведомлять о значимых результатах на устройствах с активной подпиской</label>
-        <label><input type="checkbox" bind:checked={paused} /> Приостановить обработку</label>
-        <button class="quiet" disabled={busy}>Сохранить разрешения</button>
-      </form>
-    </section>
+    <a class="quiet" href="?tab=run">Ручной анализ</a>
     {#if data.jobs.length}<section class="library-block"><h2>Последние задания</h2>
       {#each data.jobs as job (job.id)}
         <article class="vector-card">
@@ -190,7 +218,7 @@
       <button class="quiet" onclick={() => invalidateAll()}>Обновить состояние</button>
     </section>{/if}
   {/if}
-  <section class="library-block vector-context">
+  {#if data.tab!=='settings'}<section class="library-block vector-context">
     <h2>{data.tab==='run'?'Новый анализ':'Разрешения источников'}</h2>
     {#if data.tab==='run' && (!data.available || !data.settings.external)}
       <p class="library-empty">Для запуска настройте провайдера и разрешите передачу данных.</p>
@@ -209,7 +237,7 @@
     {#if source && activeChoice}
       <h3>{source.title || 'Без заголовка'}</h3>
       <p class="task-meta">{privacyLabels[source.effective]}</p>
-      {#if data.tab==='settings'}
+      {#if data.tab==='diagnostics'}
         <form class="stack-form" onsubmit={(event) => {
           event.preventDefault();
           if (!activeChoice) return;
@@ -240,6 +268,7 @@
       {/if}
     {/if}
   </section>
+  {/if}
   {#if preview}<section class="library-block">
     <h2>Контекст для передачи</h2>
     {#if preview.truncated}<p class="task-meta">Контекст неполон. Часть источников или текста исключена по правилам доступа и объёму.</p>{/if}
@@ -255,20 +284,7 @@
     <button class="quiet" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={() => { launch(); confirmed=false; }}>Запустить анализ</button>
   </section>{/if}
 {:else}
-  {#if ['new','focus','working','history'].includes(data.tab)}
-    <div class="library-utilities vector-run"><a class="quiet" href="?tab=run">Новый анализ</a></div>
-  {/if}
   {#if data.tab==='new'}
-    <p class="vector-work-status" aria-live="polite">
-      {#if !data.settings.autonomy_at}<a href="?tab=settings&return=new">Фоновая работа выключена</a>
-      {:else if !data.available}Фоновая работа ожидает подключения провайдера
-      {:else if data.settings.paused}Фоновая работа на паузе
-      {:else if Number(data.activity?.blocked ?? 0)>0}Фоновая работа ожидает настройки или доступного бюджета
-      {:else if Number(data.activity?.running ?? 0)>0}Вектор сопоставляет сведения
-      {:else if !data.progress?.baseline_done || Number(data.progress?.pending ?? 0)>0 || Number(data.activity?.queued ?? 0)>0}
-        Вектор изучает материалы · в ожидании {Number(data.progress?.pending ?? 0)}
-      {:else}Вектор отслеживает изменения{/if}
-    </p>
     {#each data.questions as item (String(item.id))}
       {@const id = String(item.id)}
       <article class="vector-card vector-editorial">
@@ -291,29 +307,18 @@
   {/if}
   {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':'Здесь пока нет аналитических результатов.'}</p>{/if}
   {#each data.feed.items as item (item.id)}
-    <article class="vector-card vector-editorial">
-      <small>{kindLabels[item.kind]}{item.review || item.changed ? ' · нужен пересмотр' : ''}</small>
-      <h3><a href={'/vector/item/'+item.id}>{item.title}</a></h3>
-      {#each (item.payload.narrative || item.payload.summary || '').split(/\n\s*\n/).filter(Boolean) as paragraph}
-        <p class="vector-summary">{paragraph}</p>
-      {/each}
-      {#if item.sources.length || item.payload.grounds || item.payload.alternatives || item.payload.verification}
-        <details class="vector-disclosure"><summary>Основания и источники</summary>
-          {#if item.payload.grounds}<p>{item.payload.grounds}</p>{/if}
-          {#if item.payload.alternatives}<p><strong>Альтернатива</strong> · {item.payload.alternatives}</p>{/if}
-          {#if item.payload.verification}<p><strong>Когда пересмотреть</strong> · {item.payload.verification}</p>{/if}
-          <div class="library-utilities">{#each item.sources as citation}<a class="back" href={citation.href}>{citation.label}</a>{/each}</div>
-        </details>
-      {/if}
-      {#if item.origin==='ai' && !item.unavailable && !item.scrubbed}
-        <details class="vector-disclosure"><summary>Действия</summary>
-          <div class="library-utilities">
-            {#each feedbackActions as action (action)}
-              <button class="quiet" disabled={busy || item.state===action} onclick={() => update({action:'feedback',id:item.id,value:action})}>{feedbackLabels[action]}</button>
-            {/each}
-          </div>
-        </details>
-      {/if}
+    {@const level=item.payload.importance ?? 'ordinary'}
+    <article class="edition-story" data-importance={level}>
+      <a href={'/vector/item/'+item.id}>
+        <p class="task-meta">{kindLabels[item.kind]} · <time datetime={new Date(item.updated_at).toISOString()}>{date(item.updated_at)}</time>
+           · {importance[level]} важность</p>
+        <h3>{item.title}</h3>
+        {#if item.payload.subject}<p class="edition-subject">{item.payload.subject}</p>{/if}
+        {#if item.payload.summary}<p>{item.payload.summary}</p>{/if}
+        {#if item.payload.significance}<p class="edition-significance">{item.payload.significance}</p>{/if}
+        {#if data.tab==='history' && !item.edition}<small>Предыдущая редакция</small>{/if}
+        {#if item.sourceCount && !item.unavailable && !item.scrubbed}<small>Источники · {item.sourceCount}</small>{/if}
+      </a>
     </article>
   {/each}
   <nav class="library-utilities" aria-label="Страницы Вектора">
@@ -321,3 +326,15 @@
     {#if data.feed.more}<a class="quiet" href={'?tab='+data.tab+'&p='+(data.page+1)}>Дальше</a>{/if}
   </nav>
 {/if}
+
+<style>
+.edition-status{margin-block:.8rem 1.4rem}.edition-status>div{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.edition-status progress{display:block;width:100%;height:.2rem;accent-color:#aaa}
+.edition-story{margin-block:1rem;border-top:1px solid #292929;border-inline-start:1px solid transparent}
+.edition-story[data-importance=elevated]{border-inline-start-color:#b28e56}
+.edition-story[data-importance=critical]{border-inline-start-color:#af6666}
+.edition-story>a{display:block;padding:1rem .75rem;text-decoration:none;color:inherit;overflow-wrap:anywhere}
+.edition-story h3{text-transform:uppercase;font-size:clamp(1.25rem,5.3vw,1.85rem);line-height:1.13;margin:.55rem 0}
+.edition-story p{margin-block:.55rem}.edition-story small{color:#aaa}.edition-subject{font-weight:650}.edition-significance{color:#bbb}
+@media(prefers-reduced-motion:reduce){progress:indeterminate{visibility:hidden}}
+</style>

@@ -44,10 +44,51 @@ export function clearDraft(id: string) {
 
 export function clearDrafts() {
   endingSession = true;
+  try { indexedDB.deleteDatabase('intra-voice-drafts'); } catch { /* Storage is optional. */ }
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index--) {
       const key = sessionStorage.key(index);
       if (key?.startsWith(prefix)) sessionStorage.removeItem(key);
     }
   } catch { /* Storage is optional. */ }
+}
+
+type VoiceDraft={id:string;blob:Blob;keep:boolean};
+const voiceDb='intra-voice-drafts';
+function voiceStorage() {
+  return new Promise<IDBDatabase>((resolve,reject)=>{
+    const pending=indexedDB.open(voiceDb,1);
+    pending.onupgradeneeded=()=>pending.result.createObjectStore('audio');
+    pending.onsuccess=()=>resolve(pending.result);
+    pending.onerror=()=>reject(pending.error);
+  });
+}
+async function voiceAccess<T>(mode:IDBTransactionMode,execute:(store:IDBObjectStore)=>IDBRequest<T>) {
+  const database=await voiceStorage();
+  try {
+    return await new Promise<T>((resolve,reject)=>{
+      const op=database.transaction('audio',mode);
+      const request=execute(op.objectStore('audio'));
+      op.oncomplete=()=>resolve(request.result);
+      op.onerror=()=>reject(op.error);
+      op.onabort=()=>reject(op.error);
+    });
+  } finally {database.close();}
+}
+export async function writeVoiceDraft(entry:string,key:string,draft:VoiceDraft) {
+  if(endingSession)return;
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await cryptoKey(key),await draft.blob.arrayBuffer());
+  if(!endingSession)await voiceAccess('readwrite',(store)=>store.put({iv,data,id:draft.id,mime:draft.blob.type,keep:draft.keep},entry));
+}
+export async function readVoiceDraft(entry:string,key:string):Promise<VoiceDraft|undefined> {
+  const saved=await voiceAccess('readonly',(store)=>store.get(entry));
+  if(!saved)return;
+  try {
+    const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:saved.iv},await cryptoKey(key),saved.data);
+    return {id:saved.id,blob:new Blob([data],{type:saved.mime}),keep:saved.keep};
+  } catch {await clearVoiceDraft(entry);}
+}
+export async function clearVoiceDraft(entry:string) {
+  await voiceAccess('readwrite',(store)=>store.delete(entry));
 }

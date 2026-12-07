@@ -10,10 +10,10 @@ import type { ObjectRef } from '../../library/connections';
 
 export type MemoryItem = {
   id:string; kind:typeof vectorKinds[number]; origin:'owner'|'ai'; title:string; state:string;
-  created_at:number;updated_at:number;review:number;publication:number; merged_into:string|null; due_at:number|null;
+  created_at:number;updated_at:number;review:number;publication:number;edition:number; merged_into:string|null; due_at:number|null;
 };
 type MemoryPayload = {
-  title?:string;revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
+  title?:string;subject?:string;significance?:string;importance?:'ordinary'|'elevated'|'critical';sections?:{heading:string;text:string;basis:string}[];revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
   scenarios?:{path:string;signal:string;window:string}[];grounds?:string;alternatives?:string;limitations?:string;verification?:string;
   strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;
 };
@@ -48,7 +48,7 @@ export function feed(tab:string,page:number) {
   const condition = tab==='profiles' ? "kind='profile'" : tab==='directions' ? "kind='direction'" :
     "kind NOT IN ('profile','direction') AND publication=1 AND " + (
       tab==='focus' ? "state='focus'" : tab==='working' ? "state IN ('working','disagree')" :
-      tab==='history' ? "(state IN ('later','accounted','irrelevant') OR kind='observation')" : "(kind!='observation' AND (state='new' OR (state='later' AND due_at<=?)))"
+      tab==='history' ? "(edition=0 OR state IN ('later','accounted','irrelevant') OR kind='observation')" : "(edition=1 AND kind!='observation' AND (state IN ('new','focus','working','disagree') OR (state='later' AND due_at<=?)))"
     );
   const filter = tab === 'new' ? [Date.now()] : [];
   const rows = db().prepare(`SELECT i.*,v.id version_id,v.at,v.payload,v.scrubbed FROM vector_item i
@@ -59,7 +59,7 @@ export function feed(tab:string,page:number) {
     const content = contentOf({id:version_id,at,payload,scrubbed});
     const citations = db().prepare('SELECT * FROM vector_evidence WHERE result_version=? ORDER BY id LIMIT 3')
       .all(version_id) as Evidence[];
-    return {...row,...content,title:content.unavailable ? 'Источник временно недоступен' : row.title,
+    return {...row,...content,sourceCount:Number(db().prepare("SELECT count(DISTINCT source_kind||':'||source_id) n FROM vector_evidence WHERE result_version=?").get(version_id)?.n ?? 0),title:content.unavailable ? 'Источник временно недоступен' : row.title,
       sources:content.unavailable ? [] : citations.flatMap((evidence) => {
         const ref = {kind:evidence.source_kind,id:evidence.source_id};
         return readSource(ref) ? [{href:sourceHref(ref,evidence.entry_version_id),label:'Источник'}] : [];
@@ -85,7 +85,7 @@ export function memoryDetail(id:string,versionId?:number) {
     // Current non-note records may have changed since they were cited.
     const quote = row.fragment_start>=0 && (snapshot || !detail.changed) ? fragment.slice(row.fragment_start,row.fragment_end) : '';
     return {id:row.id,title:String(snapshot?.title ?? source?.title ?? 'Источник'),role:row.role,quote,
-      href:source ? sourceHref(ref,row.entry_version_id) : '',version:row.entry_version_id};
+      href:source ? sourceHref(ref,row.entry_version_id)+(quote && ref.kind==='entry' && row.entry_version_id ? '&find='+encodeURIComponent(quote.slice(0,120)) : '') : '',version:row.entry_version_id};
   });
   const related = connectionsFor({kind:'vector',id});
   const profileItems = item.kind==='profile' ? related.filter((edge) => edge.kind==='vector').map((edge) => {

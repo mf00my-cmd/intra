@@ -46,7 +46,8 @@ export function scheduleAutonomy(ready:boolean,enqueue:(spec:AnalysisSpec,baseli
   database.prepare(`UPDATE vector_job SET state='queued',error=NULL,lease_until=NULL,attempts=0,updated_at=?
     WHERE state='blocked' AND error='budget' AND automatic=1 AND updated_at<?`).run(now,month);
   if (database.prepare(`SELECT 1 FROM vector_job WHERE automatic=1 AND (state IN ('queued','running') OR state='blocked')
-    LIMIT 1`).get()) return;
+    AND (baseline=0 OR NOT EXISTS (SELECT 1 FROM vector_study WHERE baseline=0 AND ready_at<=?))
+    LIMIT 1`).get(now)) return;
   // Back off after a provider failure to avoid draining the budget on a broken integration.
   if (database.prepare(`SELECT 1 FROM vector_job WHERE automatic=1 AND state='failed' AND error IN ('provider','rate','network','timeout','configuration','response')
     AND updated_at>? LIMIT 1`).get(now-300000)) return;
