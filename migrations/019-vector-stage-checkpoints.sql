@@ -30,3 +30,20 @@ WHEN NEW.scrubbed <> OLD.scrubbed
 BEGIN
   DELETE FROM vector_stage_checkpoint;
 END;
+
+CREATE TABLE vector_checkpoint_dependency (
+  job_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  packet_id TEXT NOT NULL,
+  input_hash TEXT NOT NULL,
+  format_version INTEGER NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_stamp TEXT NOT NULL,
+  PRIMARY KEY(job_id,stage,packet_id,input_hash,format_version,source_kind,source_id),
+  FOREIGN KEY(job_id,stage,packet_id,input_hash,format_version)
+    REFERENCES vector_stage_checkpoint(job_id,stage,packet_id,input_hash,format_version)
+    ON DELETE CASCADE
+) STRICT;
+CREATE INDEX vector_checkpoint_dependency_source
+  ON vector_checkpoint_dependency(source_kind,source_id);
