@@ -471,10 +471,11 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     ) {
       stage=role;
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
+      const checkpointDependencies = [...dependencyMap.values()];
       const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
         inputHash:checkpointHash({digest,role,data,prompt:prompt(role),model:config.models[role],
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
-          reasoning:config.reasoningEffort,dependencies:[...dependencyMap.values()]})};
+          reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
       check();
       const saved = readCheckpoint(checkpointKey);
       if (saved) {
@@ -492,7 +493,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           if(parsed.success && valid(parsed.data)) {
             transaction(db(),()=>{
               check();
-              writeCheckpoint(checkpointKey,content,parsed.data);
+              writeCheckpoint(checkpointKey,content,parsed.data,checkpointDependencies);
             });
             return parsed;
           }
