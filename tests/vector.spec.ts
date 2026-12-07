@@ -7,7 +7,7 @@ import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server
 import { setPolicy } from '../src/lib/server/vector/context';
 import { memoryDetail } from '../src/lib/server/vector/memory';
 import { mutate } from '../src/lib/server/library';
-import { type AiProvider,VectorFault } from '../src/lib/server/vector/provider';
+import { type AiProvider,VectorFault,compatibleProvider,providerSettings } from '../src/lib/server/vector/provider';
 import { openDatabase } from '../scripts/database.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -28,6 +28,55 @@ const analysis = {results:[{title:'Проверяемая гипотеза',summ
 const critique = {reviews:[{index:0,accept:true,limitations:'Другие причины остаются возможными.',
   against:[{key:'S1',quote:'Повторения пока нет',role:'against'}]}]};
 const replies = {extract:extraction,analyse:analysis,critique,probe:{ok:true}};
+
+test('Yandex AI Studio получает ключ, каталог, запрет логирования и JSON-параметры', async () => {
+  const values = {
+    INTRA_VECTOR_ENDPOINT:'https://ai.api.cloud.yandex.net/v1/chat/completions',
+    INTRA_VECTOR_KEY:'test-only-not-a-real-key',INTRA_VECTOR_MODEL:'gpt://folder-test/glm-5.4',
+    INTRA_VECTOR_MODEL_EXTRACT:'',INTRA_VECTOR_MODEL_ANALYSE:'',INTRA_VECTOR_MODEL_CRITIQUE:'',
+    INTRA_VECTOR_INPUT_RUB_PER_MILLION:'600',INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'1200',
+    INTRA_VECTOR_MONTHLY_RUB:'2000',INTRA_VECTOR_REASONING_EFFORT:'medium',INTRA_VECTOR_TIMEOUT_MS:'120000'
+  };
+  const saved = {...process.env};
+  const originalFetch = globalThis.fetch;
+  const calls:Request[] = [];
+  try {
+    Object.assign(process.env,values);
+    globalThis.fetch = async (target,init) => {
+      calls.push(new Request(target,init));
+      return Response.json({choices:[{message:{content:'{"ok":true}',reasoning_content:'test'}}],
+        usage:{prompt_tokens:20,completion_tokens:140,completion_tokens_details:{reasoning_tokens:120}}});
+    };
+    const config = providerSettings();
+    expect(config.configured).toBe(true);
+    expect(config.timeout).toBe(120000);
+    const request = {role:'analyse' as const,model:config.models.analyse,maxOutput:3000,system:'JSON',data:{}};
+    expect(await compatibleProvider(config).complete(request)).toEqual({content:{ok:true},usage:{input:20,output:140}});
+    expect(calls[0].url).toBe(values.INTRA_VECTOR_ENDPOINT);
+    expect(calls[0].redirect).toBe('error');
+    expect(calls[0].headers.get('authorization')).toBe('Api-Key test-only-not-a-real-key');
+    expect(calls[0].headers.get('openai-project')).toBe('folder-test');
+    expect(calls[0].headers.get('x-data-logging-enabled')).toBe('false');
+    const body = await calls[0].json();
+    expect(body).toMatchObject({model:values.INTRA_VECTOR_MODEL,max_completion_tokens:3000,
+      reasoning_effort:'medium',response_format:{type:'json_object'}});
+    expect(body).not.toHaveProperty('max_tokens');
+    expect(body).not.toHaveProperty('temperature');
+
+    process.env.INTRA_VECTOR_ENDPOINT = 'https://other.invalid/v1/chat/completions';
+    delete process.env.INTRA_VECTOR_REASONING_EFFORT;
+    process.env.INTRA_VECTOR_MODEL = 'another-model';
+    await compatibleProvider(providerSettings()).complete({...request,model:'another-model'});
+    expect(calls[1].headers.get('authorization')).toBe('Bearer test-only-not-a-real-key');
+    expect(calls[1].headers.has('x-data-logging-enabled')).toBe(false);
+    expect(await calls[1].json()).toMatchObject({temperature:0,max_tokens:3000,response_format:{type:'json_object'}});
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of Object.keys(values)) {
+      if (saved[key]===undefined) delete process.env[key]; else process.env[key]=saved[key];
+    }
+  }
+});
 
 test('очередь Вектора, происхождение, противоречия, бюджет и конфиденциальность', async () => {
   const folder = mkdtempSync(join(tmpdir(),'intra-vector-'));
@@ -194,7 +243,14 @@ for (const width of [360,393,412]) {
     await expect(page.getByRole('heading',{name:'Проект '+width})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-profile.png'),scale:'css'});
-    await page.goto('/vector?tab=settings');
+    await page.goto('/vector?tab=focus');
+    const settings = page.getByRole('link',{name:'Настройки',exact:true});
+    await settings.tap();
+    await expect(page.getByRole('heading',{name:'Провайдер и очередь'})).toBeVisible();
+    await settings.tap();
+    await expect(page).toHaveURL(/tab=focus$/);
+    await expect(page.getByRole('heading',{name:'Провайдер и очередь'})).toHaveCount(0);
+    await settings.tap();
     await expect(page.getByText('Требуется настройка сервера')).toBeVisible();
     await expect(page.getByRole('button',{name:'Проверить подключение'})).toBeDisabled();
     if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-settings.png'),scale:'css'});

@@ -102,7 +102,7 @@
 <a class="back" href="/"><Icon name="back" size={18} />Главная</a>
 <div class="vector-header library-heading">
   <h1>Вектор</h1>
-  <a class="quiet" href="?tab=settings" aria-current={data.tab==='settings'?'page':undefined}>Настройки</a>
+  <a class="quiet" href={data.tab==='settings' ? '?tab='+data.settingsReturn : '?tab=settings&return='+data.tab} aria-current={data.tab==='settings'?'page':undefined}>Настройки</a>
 </div>
 <nav class="library-utilities vector-nav" aria-label="Пространства Вектора">
   <a class="quiet" href="?tab=directions" aria-current={data.tab==='directions'?'page':undefined}>Ориентиры</a>
