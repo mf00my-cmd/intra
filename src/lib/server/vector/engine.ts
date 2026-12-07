@@ -107,7 +107,7 @@ const prompts = {
   critique:basePrompt + '\nБудь независимым критиком: снижай уверенность, ищи сведения против, проверяй альтернативы, отвергай недоказанное. '
     + 'Дай по одной проверке на каждый индекс. Формат {"reviews":[{"index":0,"accept":true,"limitations":"ограничения","against":[{"key":"S1","quote":"точная цитата","role":"against"}]}]}.'
 };
-type Job = {id:string;question:string;specification:string;digest:string;state:string;automatic:number;baseline:number;attempts:number;lease_until:number};
+type Job = {id:string;question:string;specification:string;digest:string;state:string;automatic:number;baseline:number;attempts:number;lease_until:number;extraction_checkpoint:string|null};
 type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'support'|'against'};
 type Profile = NonNullable<z.infer<typeof resultSchema>['profile']>;
 type Draft<T> = {value:T;evidence:Evidence[];review?:{
@@ -169,26 +169,30 @@ export function stopJob(id:string) {
     .run(Date.now(),id);
   if (active?.id===id) active.controller.abort();
 }
+export const retryableJobErrors = ['rate','network','timeout','provider','configuration','expired','response','truncated','evidence','storage'];
 export function resumeJob(id:string) {
   db().prepare(`UPDATE vector_job SET state='queued',stage='queued',error=NULL,updated_at=?,attempts=0,lease_until=NULL
-    WHERE id=? AND (state='blocked' OR (state='failed' AND error IN ('rate','network','timeout','provider','configuration','expired')))`)
-    .run(Date.now(),id);
+    WHERE id=? AND (state='blocked' OR (state='failed' AND error IN (SELECT value FROM json_each(?))))
+    AND NOT EXISTS (SELECT 1 FROM vector_job other WHERE other.digest=vector_job.digest
+      AND other.id!=vector_job.id AND other.state IN ('queued','running','blocked','done'))`)
+    .run(Date.now(),id,JSON.stringify(retryableJobErrors));
 }
 
 function claimJob(now:number,lease:number) {
   return transaction(db(),() => {
     const database = db();
-    if (settings().paused || !settings().external) return undefined;
+    const preferences=settings();
+    if (preferences.paused || !preferences.external) return undefined;
     database.prepare(`UPDATE vector_job SET state=CASE WHEN attempts>=? THEN 'failed' ELSE 'queued' END,
       error=CASE WHEN attempts>=? THEN 'expired' END,lease_until=NULL,updated_at=?
       WHERE state='running' AND lease_until<?`).run(maxAttempts,maxAttempts,now,now);
     if (database.prepare("SELECT 1 FROM vector_research WHERE state='running' AND lease>=? LIMIT 1").get(now) ||
         database.prepare("SELECT 1 FROM vector_job WHERE state='running' LIMIT 1").get()) return undefined;
     return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
-      WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?)
+      WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?) AND (automatic=0 OR ?)
         AND (baseline=0 OR NOT EXISTS(SELECT 1 FROM vector_research WHERE state='queued' AND (lease IS NULL OR lease<=?)))
         ORDER BY automatic,baseline,created_at,id LIMIT 1)
-      RETURNING *`).get(now+lease,now,now,now) as Job|undefined;
+      RETURNING *`).get(now+lease,now,now,preferences.automatic,now) as Job|undefined;
   });
 }
 function checkedSources(job:Job,spec:AnalysisSpec,fragments:VectorFragment[],signal:AbortSignal) {
@@ -223,9 +227,10 @@ function fit<T>(rows:T[],make:(rows:T[])=>unknown,system:string,limit:number) {
   while (permitted.length && Buffer.byteLength(system)+Buffer.byteLength(JSON.stringify(make(permitted)))>limit) permitted.pop();
   return permitted;
 }
-function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:string}[],synthesis:boolean,outputs:Draft<{kind:string;title:string;profile?:Profile}>[],truncated:boolean,autonomous:boolean) {
+function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:string}[],synthesis:boolean,outputs:Draft<{kind:string;title:string;profile?:Profile}>[],truncated:boolean,autonomous:boolean,finish=true) {
   const database = db();
   const now = Date.now();
+  const versions:number[] = [];
   const pinned = new Map<string,number|null>();
   const existing = new Set<string>();
   const ranked = outputs.filter(({review,evidence,value}) => value.kind!=='profile' && (!synthesis || hasEdition(value)) && (value.kind!=='forecast' ||
@@ -306,7 +311,10 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     const last = item ? database.prepare('SELECT id,payload FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(id) : undefined;
     if (last?.payload===payload && (!publish || item?.publication)) {
       const stamps = database.prepare('SELECT stamp FROM vector_dependency WHERE result_version=?').all(last.id).map((row) => row.stamp).sort();
-      if (JSON.stringify(stamps)===JSON.stringify(dependencies.map((source) => source.stamp).sort())) continue;
+      if (JSON.stringify(stamps)===JSON.stringify(dependencies.map((source) => source.stamp).sort())) {
+        versions.push(Number(last.id));
+        continue;
+      }
     }
     if (!item) database.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,fingerprint,created_at,updated_at,publication)
       VALUES(?,?,'ai',?,'new',?,?,?,?)`).run(id,value.kind,value.title,fingerprint,now,now,Number(publish));
@@ -316,6 +324,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     if (value.kind!=='profile' && review?.editorial?.action==='retire') database.prepare("UPDATE vector_item SET state='accounted' WHERE id=? AND state IN ('new','later')").run(id);
     if (autonomous && publish && !item?.publication) database.prepare('UPDATE vector_item SET published_at=? WHERE id=?').run(now,id);
     const version = database.prepare('INSERT INTO vector_version(item_id,at,payload,job_id) VALUES(?,?,?,?)').run(id,now,payload,job.id).lastInsertRowid;
+    versions.push(Number(version));
     const dependency = database.prepare('INSERT INTO vector_dependency VALUES(?,?,?,?)');
     for (const source of dependencies) dependency.run(version,source.source.kind,source.source.id,source.stamp);
     const citation = database.prepare('INSERT INTO vector_evidence VALUES(?,?,?,?,?,?,?,?)');
@@ -372,8 +381,9 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
         .run(outcome.version,version,outcome.status,now);
     }
   }
-  database.prepare("UPDATE vector_job SET state='done',stage='done',lease_until=NULL,error=NULL,updated_at=? WHERE id=?")
+  if (finish) database.prepare("UPDATE vector_job SET state='done',stage='done',lease_until=NULL,error=NULL,updated_at=? WHERE id=?")
     .run(now,job.id);
+  return versions;
 }
 
 const hasEdition = (value:{kind:string}) => value.kind!=='observation' && 'subject' in value && value.subject &&
@@ -383,19 +393,24 @@ const evidenceSourceCount = (evidence:Evidence[]) => new Set(evidence.map(({frag
 let active:{id:string;controller:AbortController}|undefined;
 const diagnosticFields = new Set(('observations results reviews title summary origin occurred evidence key quote role profile type identity aliases prior narrative subject significance sections heading text basis horizon conditions scenarios path signal window kind strength relation grounds alternatives limitations verification index accept against value novelty timeliness actionability importance cluster question prompt reason editorial action urgent research researchIntent field lens revisitDays outcome version status').split(' '));
 type Diagnostic = {stage:string;code:string;attempt?:number;schema?:string[];budget?:VectorFault['budget'];
-  candidates?:number;verified?:number;accepted?:number};
-export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagnostic?:(value:Diagnostic)=>void) {
+  candidates?:number;verified?:number;submitted?:number;accepted?:number};
+export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void) {
   if (active) return;
   const config = providerSettings();
+  if (!config.configured) return;
   const job = claimJob(now,Math.max(600000,6*config.timeout+60000));
   if (!job) return;
   const controller = new AbortController();
   active = {id:job.id,controller};
+  const trace:Diagnostic[]=[];
+  const diagnostic=(value:Diagnostic)=>{
+    if (trace.length<24) trace.push(value);
+    observe?.(value);
+  };
   let stage = 'context';
   try {
     const spec = analysisSpec.parse(JSON.parse(job.specification));
     const seed = Number(db().prepare('SELECT seed_version FROM vector_synthesis WHERE job_id=?').get(job.id)?.seed_version ?? 0);
-    if (!config.configured) throw new VectorFault('configuration');
     const provider = injected ?? compatibleProvider(config);
     let preview:ReturnType<typeof contextPreview>;
     try { preview = contextPreview(spec,seed ? synthesisBudget() : previewBudget(),Boolean(job.automatic),undefined,Boolean(job.baseline && spec.selected.length)); }
@@ -477,18 +492,34 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
       }
       throw failure ?? new VectorFault('response');
     }
-    const extraction = seed || spec.question===revisitQuestion ? [] : (await structured(extractionSchema,'extract',supplied)).data.observations;
-    const observations = extraction.map((value) => ({value:{...value,kind:'observation' as const},
-      evidence:verifyEvidence(value.evidence,sources)})).filter((item) => item.evidence.length>0);
-    if (job.baseline) {
-      transaction(db(),()=>{
-        check();
-        persist(job,spec,[...dependencyMap.values()],false,observations,preview.truncated,autonomous);
-      });
-      return;
+    let observedVersions:number[] = [];
+    if (!seed && spec.question!==revisitQuestion) {
+      const checkpoint=job.extraction_checkpoint ? JSON.parse(job.extraction_checkpoint) as {digest:string;versions:number[]} : undefined;
+      if (checkpoint?.digest===digest) {
+        observedVersions=checkpoint.versions;
+      } else {
+        const {data:{observations:extracted}}=await structured(extractionSchema,'extract',supplied);
+        const observations=extracted.map((value)=>({value:{...value,kind:'observation' as const},
+          evidence:verifyEvidence(value.evidence,sources)})).filter(({evidence})=>evidence.length>0);
+        diagnostic({stage,code:'counts',candidates:extracted.length,verified:observations.length});
+        if (extracted.length && !observations.length) throw new VectorFault('evidence');
+        stage='persist';
+        observedVersions=transaction(db(),()=>{
+          check();
+          const versions=persist(job,spec,[...dependencyMap.values()],false,observations,preview.truncated,autonomous,Boolean(job.baseline));
+          db().prepare('UPDATE vector_job SET extraction_checkpoint=? WHERE id=?').run(JSON.stringify({digest,versions}),job.id);
+          return versions;
+        });
+      }
+      if (job.baseline) return;
     }
-    const compact = observations.map(({value,evidence}) => ({title:value.title,summary:value.summary,origin:value.origin,occurred:value.occurred,
-      sources:[...new Set(evidence.map(({fragment}) => fragment.key))]}));
+    const sourceKeys=new Map(sources.map(({source,key})=>[sourceKey(source),key]));
+    const compact=db().prepare(`SELECT id,payload FROM vector_version WHERE scrubbed=0 AND id IN (SELECT value FROM json_each(?)) ORDER BY id`)
+      .all(JSON.stringify(observedVersions)).map(({id,payload})=>{
+        const {title,summary,origin,occurred}=JSON.parse(String(payload));
+        const keys=db().prepare('SELECT DISTINCT source_kind kind,source_id id FROM vector_evidence WHERE result_version=?').all(id) as SourceRef[];
+        return {title,summary,origin,occurred,sources:keys.flatMap((ref)=>sourceKeys.get(sourceKey(ref)) ?? [])};
+      });
     const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
       ...(autonomous ? {priorUnderstanding:prior} : {})});
     
@@ -510,6 +541,10 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
         basis:['Мотивация и ценности','Когнитивные и психологические механизмы'].includes(heading) ? 'inference' as const : section.basis})) ?? []) : value.sections},
       evidence:verifyEvidence(value.evidence,sources)})).filter(({value,evidence}) =>
         evidence.length>0 && (value.kind!=='profile' || Boolean(seed && value.profile && (!value.profile.prior || memory.some((prior)=>prior.kind==='profile' && prior.id===value.profile?.prior)))) && (value.kind!=='contradiction' || evidence.some(({role}) => role==='against') && evidence.some(({role}) => role!=='against')));
+    if (analysis.data.results.length && !machine.length && analysis.data.results.every((value)=>!verifyEvidence(value.evidence,sources).length)) {
+      diagnostic({stage,code:'counts',candidates:analysis.data.results.length,verified:0});
+      throw new VectorFault('evidence');
+    }
     const history = autonomous ? editorialHistory(sources.map(({source})=>source),machine.map(({value})=>value.title+' '+value.summary).join(' ')) : [];
     const topics = autonomous && !job.baseline ? researchTopics() : [];
     const feedback = autonomous ? qualitySignals(history.map(({id})=>id)) : [];
@@ -526,6 +561,11 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
     const researchIds = new Set(offeredTopics.map(({id})=>id));
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
     const submitted = fit(machine,makeCriticalInput,prompt('critique'),config.inputBytes-360);
+    if (machine.length && !submitted.length) {
+      stage='critique';
+      diagnostic({stage,code:'critique_input',verified:machine.length,submitted:0});
+      throw new VectorFault('context');
+    }
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
     if (submitted.length) {
       const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(submitted),({reviews})=>
@@ -542,20 +582,24 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
       }
     }
-    diagnostic?.({stage:'validation',code:'counts',candidates:analysis.data.results.length,verified:machine.length,accepted:accepted.length});
+    diagnostic?.({stage:'validation',code:'counts',candidates:analysis.data.results.length,verified:machine.length,submitted:submitted.length,accepted:accepted.length});
+    stage='persist';
     transaction(db(),() => {
       check();
-      persist(job,spec,[...dependencyMap.values()],Boolean(seed),[...observations,...accepted],
+      persist(job,spec,[...dependencyMap.values()],Boolean(seed),accepted,
         preview.truncated || prior.length<priorCandidates.length || passed.length<compact.length || submitted.length<machine.length,autonomous);
     });
   } catch (reason) {
-    const code = reason instanceof VectorFault ? reason.code : 'response';
+    const code = reason instanceof VectorFault ? reason.code : stage==='persist' ? 'storage' : 'internal';
     diagnostic?.({stage,code,budget:reason instanceof VectorFault ? reason.budget : undefined});
     const retry = job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
     const state = retry ? 'queued' : code==='budget' || code==='configuration' ? 'blocked' : 'failed';
     db().prepare(`UPDATE vector_job SET state=?,error=?,lease_until=?,updated_at=?
       WHERE id=? AND state='running' AND lease_until=?`).run(state,code,retry ? Date.now()+retryDelays[job.attempts-1] : null,Date.now(),job.id,job.lease_until);
-  } finally { active = undefined; }
+  } finally {
+    active=undefined;
+    db().prepare('UPDATE vector_job SET diagnostics=? WHERE id=?').run(JSON.stringify(trace),job.id);
+  }
 }
 
 export function scheduleRevisit(now=Date.now()) {
