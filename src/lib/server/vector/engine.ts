@@ -85,7 +85,7 @@ const critiqueSchema = z.object({reviews:z.array(z.object({
   against:z.array(evidenceSchema).max(4),
   value:valueSchema.optional(), importance:z.enum(['ordinary','elevated','critical']).optional(), cluster:z.string().trim().min(3).max(100).optional(),
   question:z.object({prompt:bounded(220).min(12),reason:bounded(240).min(12)}).optional(),
-  editorial:z.object({action:z.enum(['new','memory','duplicate','update','retire']),prior:z.uuid().optional(),reason:bounded(340),urgent:z.boolean().optional()}).optional(),
+  editorial:z.object({action:z.enum(['new','memory','duplicate','update','retire']),prior:z.string().max(128).optional(),reason:bounded(340),urgent:z.boolean().optional()}).optional(),
   research:z.number().int().positive().optional(),
   researchIntent:publicIntent.optional(),
   revisitDays:z.number().int().min(1).max(90).optional(),
@@ -105,7 +105,7 @@ const prompts = {
     + ' strength (tentative|supported|strong), relation (unknown|correlation|causation|coincidence), grounds, alternatives, limitations, verification (строки).'
     + ' Для гипотезы и условного прогноза нужны основания, конкурирующее объяснение, ограничения и условие проверки. Для противоречия нужны точные сведения с обеих сторон.',
   critique:basePrompt + '\nБудь независимым критиком: снижай уверенность, ищи сведения против, проверяй альтернативы, отвергай недоказанное. '
-    + 'Дай по одной проверке на каждый индекс. Не добавляй произвольные поля. editorial.prior указывай только как точный UUID существующего материала из входных данных; если такого UUID нет, опусти поле. Не придумывай ссылки. Формат {"reviews":[{"index":0,"accept":true,"limitations":"ограничения","against":[{"key":"S1","quote":"точная цитата","role":"against"}]}]}.'
+    + 'Дай по одной проверке на каждый индекс. editorial.prior — только ID из editorialHistory. Формат {"reviews":[{"index":0,"accept":true,"limitations":"ограничения","against":[{"key":"S1","quote":"точная цитата","role":"against"}]}]}.'
 };
 type Job = {id:string;question:string;specification:string;digest:string;state:string;automatic:number;baseline:number;attempts:number;lease_until:number;extraction_checkpoint:string|null};
 type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'support'|'against'};
@@ -556,7 +556,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       profileClaims:value.kind==='profile' ? value.sections?.map(({heading,text})=>[heading,text.slice(0,95)]) : undefined,
       evidence:evidence.map(({fragment,role}) => ({key:fragment.key,role}))
     }))});
-    const offeredTopics = fit(seed ? [] : topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-1100);
+    const offeredTopics = fit(seed ? [] : topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-360);
     const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes-360);
     const researchIds = new Set(offeredTopics.map(({id})=>id));
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
