@@ -112,10 +112,19 @@ export async function uploadAttachment(request: Request, material = false) {
   let mime = '';
   let prefix = Buffer.alloc(0);
   let published = false;
+  const filename = nameFromHeader(request.headers.get('x-intra-filename'));
   async function sniff() {
     const type = await fileTypeFromBuffer(prefix).catch(() => undefined);
-    if (!type || (!allowed.has(type.mime) && !(material && libraryFormats.has(type.mime)))) throw new AttachmentError(415, 'Этот формат вложения не поддерживается.');
-    mime = type.mime;
+    const ext=/\.(txt|md|markdown)$/i.exec(filename)?.[1]?.toLowerCase();
+    const validText=ext && material && !type && !prefix.some((value)=>value<32 && ![9,10,13].includes(value));
+    if (validText) {
+      try { new TextDecoder('utf-8',{fatal:true}).decode(prefix,{stream:true}); }
+      catch {throw new AttachmentError(415,'Текстовый файл должен быть в UTF-8.');}
+      mime=ext==='txt'?'text/plain':'text/markdown';
+    } else {
+      if (!type || (!allowed.has(type.mime) && !(material && libraryFormats.has(type.mime)))) throw new AttachmentError(415, 'Этот формат вложения не поддерживается.');
+      mime = type.mime;
+    }
   }
   const verify = new Transform({
     transform(chunk: Buffer, _encoding, done) {
@@ -140,7 +149,6 @@ export async function uploadAttachment(request: Request, material = false) {
     request.signal.throwIfAborted();
     await rename(temporary, final);
     published = true;
-    const filename = nameFromHeader(request.headers.get('x-intra-filename'));
     const kind = mime.startsWith('video/') ? 'video' : mime.startsWith('image/') ? 'image' : 'file';
     db().prepare('INSERT INTO attachment VALUES(?,?,?,?,?,?)').run(id, filename, mime, kind, size, Date.now());
     return { id, filename, mime, kind, size } satisfies Attachment;

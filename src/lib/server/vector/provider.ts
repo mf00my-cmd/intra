@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { db } from '../db';
 import { transaction } from '../../../../scripts/database.mjs';
 
-export const roles = ['extract','analyse','critique'] as const;
-export type Role = typeof roles[number] | 'probe';
+export const roles = ['extract','analyse','critique','research'] as const;
+export type Role = typeof roles[number] | 'probe' | 'embedding';
 export type Usage = { input:number; output:number };
-export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal };
+export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal; depth?:'low'|'medium'|'high' };
 export interface AiProvider { complete(request:ProviderRequest):Promise<{content:unknown;usage?:Usage}> }
 export class VectorFault extends Error {
   constructor(public code:string,public retryable=false,public delay=0) { super(code); }
@@ -44,7 +44,7 @@ export function providerSettings() {
   const base = process.env.INTRA_VECTOR_MODEL?.trim() ?? '';
   const models:Record<Role,string> = {
     extract:process.env.INTRA_VECTOR_MODEL_EXTRACT?.trim() || base,analyse:process.env.INTRA_VECTOR_MODEL_ANALYSE?.trim() || base,
-    critique:process.env.INTRA_VECTOR_MODEL_CRITIQUE?.trim() || base,probe:base
+    critique:process.env.INTRA_VECTOR_MODEL_CRITIQUE?.trim() || base,research:process.env.INTRA_VECTOR_MODEL_RESEARCH?.trim() || process.env.INTRA_VECTOR_MODEL_ANALYSE?.trim() || base,probe:base,embedding:base
   };
   let target:URL|undefined;
   try {
@@ -74,7 +74,7 @@ const response = z.object({
   choices:z.array(z.object({message:z.object({content:z.string().max(80000)})})).min(1),
   usage:z.object({prompt_tokens:z.number().int().nonnegative().max(10000000),completion_tokens:z.number().int().nonnegative().max(10000000)}).optional()
 });
-async function readBounded(response:Response) {
+export async function readBounded(response:Response) {
   const reader = response.body?.getReader();
   if (!reader) throw new VectorFault('response');
   const decoder = new TextDecoder();
@@ -109,7 +109,7 @@ export function compatibleProvider(config:Configuration):AiProvider {
         headers.set('x-data-logging-enabled','false');
       }
       const generation = config.yandex || config.reasoningEffort
-        ? {max_completion_tokens:request.maxOutput,reasoning_effort:config.reasoningEffort}
+        ? {max_completion_tokens:request.maxOutput,reasoning_effort:process.env.INTRA_VECTOR_ADAPTIVE_REASONING==='1' && config.reasoningEffort ? request.depth ?? config.reasoningEffort : config.reasoningEffort}
         : {temperature:0,max_tokens:request.maxOutput};
       const result = await fetch(config.target,{method:'POST',redirect:'error',signal,headers,
         body:JSON.stringify({model:request.model,...generation,

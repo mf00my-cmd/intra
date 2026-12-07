@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db';
 import { extractContext } from '../knowledge-context';
+import { semanticMatches } from './semantic-rank';
 import { contextLimits } from '../knowledge-limits';
 import { KnowledgeError } from '../knowledge-objects';
 import { getEntry, writeVersion } from '../library';
@@ -137,9 +138,12 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
   const directions = autonomous ? db().prepare(`SELECT id,'vector' kind FROM vector_item WHERE kind='direction'
     AND origin='owner' AND merged_into IS NULL AND updated_at<=? ORDER BY updated_at DESC,id LIMIT 2`).all(asOf) as SourceRef[] : [];
   const linked = 'objects' in initial ? initial.objects.filter((item)=>sourceKey(item)!==sourceKey(spec.root)) : [];
-  const related = [...localMatches.slice(0,3),...linked.slice(0,3),...directions,
+  const semantic=autonomous && asOf===Number.MAX_SAFE_INTEGER && process.env.INTRA_EMBEDDING_ENDPOINT
+    ? semanticMatches(spec.root,spec.selected.find((item)=>sourceKey(item.source)===sourceKey(spec.root))?.start ?? 0) : [];
+  const semanticOffsets=new Map(semantic.map((item)=>[sourceKey(item),item.offset]));
+  const related = [...localMatches.slice(0,2),...linked.slice(0,2),...semantic,...directions,
     ...((!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),
-    ...localMatches.slice(3),...linked.slice(3)];
+    ...localMatches.slice(2),...linked.slice(2)];
   const references = [spec.root,...spec.selected.map((s) => s.source),...related]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
@@ -151,7 +155,7 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
     const picked = spec.selected.find((choice) => sourceKey(choice.source) === sourceKey(ref));
     if (row.mode === 'selected' && !picked) { truncated = true; continue; }
     if (fragments.length >= 10) { truncated = true; break; }
-    const offset = picked?.start ?? 0;
+    const offset = picked?.start ?? semanticOffsets.get(sourceKey(ref)) ?? 0;
     const length = picked?.length ?? 1600;
     const masked = row.mode === 'masked';
     const title = masked ? 'Источник ' + (fragments.length + 1) : row.mode === 'selected' ? 'Выбранный фрагмент' : row.title.slice(0,180);

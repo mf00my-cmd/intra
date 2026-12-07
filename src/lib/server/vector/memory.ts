@@ -14,7 +14,7 @@ export type MemoryItem = {
 };
 type MemoryPayload = {
   title?:string;revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
-  grounds?:string;alternatives?:string;limitations?:string;verification?:string;
+  scenarios?:{path:string;signal:string;window:string}[];grounds?:string;alternatives?:string;limitations?:string;verification?:string;
   strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;
 };
 type Version = {id:number;at:number;payload:string;scrubbed:number};

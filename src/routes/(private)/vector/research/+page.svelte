@@ -9,7 +9,7 @@
   let document=$state('');
   let importedTitle=$state(''), provenance=$state(''), imported=$state('');
   const states:Record<string,string>={queued:'В очереди',running:'Источники и анализ',done:'Готово',blocked:'Ожидает настройки или бюджета',failed:'Требует внимания',cancelled:'Отменено'};
-  const errors:Record<string,string>={search:'Научные реестры недоступны.',budget:'Лимит обращений к ИИ исчерпан.',context:'Разрешения или доступность сведений изменились.',response:'Ответ модели не прошёл проверку.',expired:'Задание прервано.',source:'Первичный источник удалён.',document:'Из PDF не удалось извлечь текст.'};
+  const errors:Record<string,string>={search:'Научные реестры недоступны.',budget:'Лимит обращений к ИИ исчерпан.',context:'Разрешения или доступность сведений изменились.',response:'Ответ модели не прошёл проверку.',expired:'Задание прервано.',source:'Первичный источник удалён.',document:'Документ недоступен или текст не извлечён.'};
   const itemQuery=$derived(data.item ? '&item='+encodeURIComponent(data.item) : '');
   async function act(command:Record<string,unknown>,navigate=false) {
     if (busy) return;
@@ -87,7 +87,7 @@
       </form>
     </details>
     {#if source.material_id}
-      <button class="quiet" onclick={()=>{document=String(source.material_id);void goto('?view=projects'+itemQuery);}}>Изучить загруженный PDF</button>
+      <button class="quiet" onclick={()=>{document=String(source.material_id);void goto('?view=projects'+itemQuery);}}>Изучить загруженный документ</button>
     {/if}
   </article>
 {/snippet}
@@ -108,6 +108,27 @@
         </details>
         <ContextExchange kind="research" id={data.selected.id} />
       {/if}
+      {#if data.study}<details class="library-block" open={!!data.fragmentQuery || data.fragmentPage>1}>
+        <summary>Прогресс чтения · {data.study.chunks} фрагм.</summary>
+        <p class="task-meta">{data.study.complete ? (data.study.missing ? 'Изучено частично' : 'Извлечение завершено') : 'Чтение продолжается'}
+          {data.study.missing ? ' · недоступные части: '+data.study.missing : ''}</p>
+        <form method="GET">
+          <input type="hidden" name="id" value={data.selected.id} />
+          {#if data.item}<input type="hidden" name="item" value={data.item} />{/if}
+          <label>Поиск по документу <input name="q" value={data.fragmentQuery} maxlength="120" /></label>
+          <button class="quiet" type="submit">Найти</button>
+        </form>
+        {#if data.documentId}<a class="quiet" href={'/materials/item/'+data.documentId}>Открыть оригинал</a>{/if}
+        {#each data.fragments as fragment}
+          {@const pageNumber=/^Страница (\d+)/.exec(String(fragment.locator))?.[1]}
+          {#if data.pdfAsset && pageNumber}
+            <a class="quiet" href={'/media/'+data.pdfAsset+'#page='+pageNumber} target="_blank" rel="noopener">{fragment.locator}</a>
+          {:else}<p class="task-meta">{fragment.locator}</p>{/if}
+          <p>{fragment.summary}</p>
+        {/each}
+        {#if data.fragmentPage>1}<a class="quiet" href={'?id='+data.selected.id+itemQuery+'&fragments='+(data.fragmentPage-1)+'&q='+encodeURIComponent(data.fragmentQuery)}>Назад</a>{/if}
+        {#if data.moreFragments}<a class="quiet" href={'?id='+data.selected.id+itemQuery+'&fragments='+(data.fragmentPage+1)+'&q='+encodeURIComponent(data.fragmentQuery)}>Далее</a>{/if}
+      </details>{/if}
       {#each data.selected.sources as source (source.id)}{@render sourceCard(source)}{/each}
     </section>
   {/if}
