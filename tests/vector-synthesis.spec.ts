@@ -30,8 +30,9 @@ test('архивный синтез хранит профиль и прогно�
   const live=process.env.INTRA_LIVE_SYNTHESIS==='1';
   const directory=mkdtempSync(join(tmpdir(),'intra-synthesis-'));
   const saved={...process.env};
+  const fixturePath=join(directory,'db.sqlite');
   try {
-    Object.assign(process.env,{INTRA_DB:join(directory,'db.sqlite'),INTRA_MEDIA_DIR:join(directory,'media'),
+    Object.assign(process.env,{INTRA_DB:fixturePath,INTRA_MEDIA_DIR:join(directory,'media'),
       INTRA_VECTOR_MONTHLY_REQUESTS:live ? '30' : '100000',INTRA_VECTOR_INPUT_BYTES:live ? '16000' : '12000',
       INTRA_VECTOR_OUTPUT_TOKENS:live ? '3000' : '1600'});
     if (!live) Object.assign(process.env,{INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
@@ -168,7 +169,7 @@ test('архивный синтез хранит профиль и прогно�
       VALUES(?,'profile','ai',?,'new',?,?,0)`).run(profile.id,'Александр Ветров',Date.now(),Date.now());
     const webVersion=web.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)')
       .run(profile.id,Date.now(),profile.payload).lastInsertRowid;
-    web.prepare('ATTACH DATABASE ? AS fixture').run(process.env.INTRA_DB);
+    web.prepare('ATTACH DATABASE ? AS fixture').run(fixturePath);
     const citations=web.prepare(`SELECT e.*,d.stamp FROM fixture.vector_evidence e JOIN fixture.vector_dependency d
       ON d.result_version=e.result_version AND d.source_kind=e.source_kind AND d.source_id=e.source_id
       WHERE e.result_version=? AND e.source_kind='entry'`).all(profile.version);

@@ -105,13 +105,18 @@ export async function searchScience(query:string,request:typeof fetch=fetch) {
   const unique=new Map<string,ScienceSource>();
   for (const result of results) if (result.status==='fulfilled') for (const source of result.value) {
     const prior=unique.get(source.id) ?? [...unique.values()].find((item)=>source.isbn && source.isbn===item.isbn);
-    if (!prior || (!prior.excerpt && source.excerpt) || /retract|errat|correct|concern/i.test(source.kind)) unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id});
+    if (!prior || (!prior.excerpt && source.excerpt) || /retract|errat|correct|concern/i.test(source.kind)) {
+      unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id,openTextId:source.openTextId ?? prior?.openTextId});
+    } else if (source.openTextId) {
+      prior.openTextId=source.openTextId;
+    }
   }
   const sources=[...unique.values()].slice(0,20);
   const articles=sources.filter((source)=>source.openTextId).slice(0,2);
   const readings=await Promise.allSettled(articles.map(async (source)=>{
     source.fullTextExcerpt=await openText(source.openTextId!,request);
   }));
+  sources.sort((left,right)=>Number(Boolean(right.fullTextExcerpt))-Number(Boolean(left.fullTextExcerpt)));
   return {sources,incomplete:results.some((result)=>result.status==='rejected') || readings.some((result)=>result.status==='rejected'),
     unavailable:results.every((result)=>result.status==='rejected')};
 }
