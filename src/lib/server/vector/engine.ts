@@ -467,11 +467,11 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const outputLimits = {extract:850,analyse:2400,critique:1150};
     async function structured<S extends z.ZodType>(
       schema:S,role:keyof typeof outputLimits,data:unknown,
-      valid:(result:z.output<S>)=>boolean = ()=>true
+      valid:(result:z.output<S>)=>boolean = ()=>true, packetId='input'
     ) {
       stage=role;
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
-      const checkpointKey = {jobId:job.id,stage:role,packetId:'input',formatVersion:1,
+      const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
         inputHash:checkpointHash({digest,role,data,prompt:prompt(role),model:config.models[role],
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
           reasoning:config.reasoningEffort,dependencies:[...dependencyMap.values()]})};
@@ -577,27 +577,33 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes-360);
     const researchIds = new Set(offeredTopics.map(({id})=>id));
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
-    const submitted = fit(machine,makeCriticalInput,prompt('critique'),config.inputBytes-360);
-    if (machine.length && !submitted.length) {
-      stage='critique';
-      diagnostic({stage,code:'critique_input',verified:machine.length,submitted:0});
-      throw new VectorFault('context');
-    }
+    const submitted:typeof machine = [];
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
-    if (submitted.length) {
-      const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(submitted),({reviews})=>
-        reviews.length===submitted.length && new Set(reviews.map(({index})=>index)).size===submitted.length &&
-        reviews.every(({index})=>index<submitted.length));
+    // Each bounded critique packet has its own durable response. Never
+    // silently discard candidates that did not fit the first packet.
+    for (let offset=0;offset<machine.length;) {
+      const packet = fit(machine.slice(offset),makeCriticalInput,prompt('critique'),config.inputBytes-360);
+      if (!packet.length) {
+        stage='critique';
+        diagnostic({stage,code:'critique_input',verified:machine.length,submitted:submitted.length});
+        throw new VectorFault('context');
+      }
+      const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(packet),({reviews})=>
+        reviews.length===packet.length && new Set(reviews.map(({index})=>index)).size===packet.length &&
+        reviews.every(({index})=>index<packet.length), 'candidate-'+offset);
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
-      for (let index=0;index<submitted.length;index++) {
+      for (let index=0;index<packet.length;index++) {
         const review = reviews.get(index)!;
         if (!review.accept) continue;
-        const {value,evidence} = submitted[index];
+        const {value,evidence} = packet[index];
         const against = verifyEvidence(review.against,sources).map((item) => ({...item,role:'against' as const}));
         accepted.push({value:{...value,strength:against.length ? 'tentative' : value.strength,
           limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence:[...evidence,...against],review:{...review,research:review.research && researchIds.has(review.research) ? review.research : undefined,editorial:review.editorial?.prior && !editorial.some((item)=>item.id===review.editorial?.prior) ? {action:'memory',reason:''} : review.editorial,outcome:review.outcome &&
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
       }
+
+      submitted.push(...packet);
+      offset+=packet.length;
     }
     diagnostic?.({stage:'validation',code:'counts',candidates:analysis.data.results.length,verified:machine.length,submitted:submitted.length,accepted:accepted.length});
     stage='persist';
