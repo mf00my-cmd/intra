@@ -59,7 +59,7 @@ export function providerSettings() {
   const inputPrice = numberEnv('INTRA_VECTOR_INPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const outputPrice = numberEnv('INTRA_VECTOR_OUTPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const budget = numberEnv('INTRA_VECTOR_MONTHLY_RUB',0,0,2000,false);
-  const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100,1,10000);
+  const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100,1,100000);
   const priced = inputPrice>=0 && outputPrice>=0;
   const configured = Boolean(target && key && Object.values(models).every(permittedModel) && priced && (!reasoning || reasoningEffort) &&
     (!yandex || Object.values(models).every(yandexFolder)) &&

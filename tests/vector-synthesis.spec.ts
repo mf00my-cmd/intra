@@ -1,0 +1,174 @@
+import { test, expect } from '@playwright/test';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { db } from '../src/lib/server/db';
+import { mutate } from '../src/lib/server/library';
+import { enqueue, processVectorJob } from '../src/lib/server/vector/engine';
+import { nextSynthesis } from '../src/lib/server/vector/synthesis';
+import { providerSettings, usageTotals, type AiProvider } from '../src/lib/server/vector/provider';
+import { changeConnection } from '../src/lib/server/connections';
+
+const diary = [
+  ['Маяк · редакция', 'Александр Ветров, редактор «Маяка», предложил перенести проверку макета на четверг. Команда согласилась.'],
+  ['Маяк · встреча', 'Саша Ветров назвал себя редактором «Маяка» и попросил прислать список правок заранее.'],
+  ['Маяк · противоречие', 'Ветров спокойно принял правки, когда получил список заранее. Это расходится с моим мнением, что он отвергает любую критику.'],
+  ['Маяк · конфликт', 'Проверку перенесли второй раз, а типография ждёт утверждение в пятницу. Саша и координатор перестали отвечать друг другу напрямую.'],
+  ['Маяк · срок', 'До четверга можно перенести слот типографии. Без подтверждения к четвергу пятничный выпуск рискует сорваться.'],
+  ['Маяк · развязка', 'Резервный согласующий утвердил макет в среду. Пятничный выпуск вышел вовремя. Причиной задержки был доступ к файлу.'],
+  ['Хор · репетиция', 'Александр Сомов ведёт репетицию хора и просит приходить за десять минут.'],
+  ['Хор · афиша', 'Саша Сомов представился дирижёром хора и утвердил афишу.'],
+  ['Обычный день · покупки', 'Купил хлеб по дороге домой.'],
+  ['Обычный день · прогулка', 'Прошёл через парк. Погода была облачной.']
+];
+
+test('архивный синтез хранит профиль и прогноз с первичными цитатами и рисует мобильный профиль', async ({page})=>{
+  test.setTimeout(360000);
+  const live=process.env.INTRA_LIVE_SYNTHESIS==='1';
+  const directory=mkdtempSync(join(tmpdir(),'intra-synthesis-'));
+  const saved={...process.env};
+  try {
+    Object.assign(process.env,{INTRA_DB:join(directory,'db.sqlite'),INTRA_MEDIA_DIR:join(directory,'media'),
+      INTRA_VECTOR_MONTHLY_REQUESTS:live ? '30' : '100000',INTRA_VECTOR_INPUT_BYTES:'16000',
+      INTRA_VECTOR_OUTPUT_TOKENS:live ? '3000' : '1600'});
+    if (!live) Object.assign(process.env,{INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
+      INTRA_VECTOR_KEY:'test-only-not-a-real-key',INTRA_VECTOR_MODEL:'test-model',
+      INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0'});
+    if (live) {
+      expect(Number(saved.INTRA_VECTOR_MONTHLY_RUB)).toBeGreaterThan(0);
+      expect(Number(saved.INTRA_VECTOR_MONTHLY_RUB)).toBeLessThanOrEqual(2000);
+      expect(providerSettings().configured).toBe(true);
+    } else expect(providerSettings().requests).toBe(100000);
+
+    const database=db();
+    database.exec('UPDATE vector_settings SET automatic=1,external=1,autonomy_at=1; UPDATE vector_scan SET baseline_done=1');
+    const slots:number[]=[];
+    const publish={novelty:3,significance:3,timeliness:3,evidence:3,actionability:3};
+    const provider:AiProvider={async complete({role,data}) {
+      const input=data as {sources:{key:string;content:string}[];memory?:unknown[];proposed?:{kind:string}[]};
+      const refs = (needle:string,role='support') => {
+        const source=input.sources.find(({content})=>content.includes(needle));
+        return source ? [{key:source.key,quote:needle,role}] : [];
+      };
+      if (role==='critique') return {content:{reviews:input.proposed?.map(({kind},index)=>({
+        index,accept:true,limitations:'Вывод ограничен доступными записями.',against:[],value:publish,cluster:'маяк: '+kind,
+        editorial:{action:kind==='profile'?'memory':'new',reason:'Синтез первичных свидетельств'},revisitDays:2
+      }))}};
+      const result = (kind:string,title:string,evidence:unknown[],summary:string) => ({
+        kind,title,summary,origin:'inference',occurred:null,evidence,strength:'tentative',relation:'unknown',
+        grounds:'Последовательность решений в журнале.',alternatives:'Временный сбой доступа.',
+        limitations:'Мало наблюдений вне проекта.',verification:'Проверить дату выхода выпуска.'
+      });
+      const first=refs('Александр Ветров, редактор «Маяка»');
+      const alias=refs('Саша Ветров назвал себя редактором');
+      const against=refs('Ветров спокойно принял правки','against');
+      const choir=refs('Александр Сомов ведёт репетицию');
+      const choirAlias=refs('Саша Сомов представился дирижёром');
+      const conflict=refs('координатор перестали отвечать друг другу напрямую');
+      const signal=refs('До четверга можно перенести слот типографии');
+      if (!input.memory?.length) return {content:{results:[]}};
+      slots.push(input.memory.length);
+      const results=[];
+      if (first.length && alias.length) results.push({...result('profile','Александр Ветров',[...first,...alias,...against],
+        'Редактор «Маяка» принимает правки, когда получает их заранее. Мотивы остаются неопределёнными.'),
+        profile:{type:'person',identity:'редактор проекта Маяк',aliases:['Саша Ветров']},
+        sections:[{heading:'Стратегии взаимодействия',text:'Отправлять список правок до созвона и письменно уточнять срок.',basis:'inference'}]});
+      if (choir.length && choirAlias.length) results.push({...result('profile','Александр Сомов',[...choir,...choirAlias],
+        'Дирижёр ведёт репетиции и согласует афишу. Предпочтения за пределами хора неизвестны.'),
+        profile:{type:'person',identity:'дирижёр местного хора',aliases:['Саша Сомов']}});
+      if (conflict.length && signal.length) results.push({...result('forecast','Риск переноса выпуска',[...conflict,...signal],
+        'Если согласование не закроется к четвергу, пятничный выпуск под угрозой.'),
+        subject:'Типография проекта «Маяк»',significance:'Резервный согласующий или перенос слота ещё доступны.',
+        narrative:'Два переноса проверки и разрыв прямой коммуникации совпали с приближением срока типографии.',
+        horizon:'До пятницы',conditions:'К четвергу отсутствует подтверждение.',scenarios:[
+          {path:'Выпуск переносится',signal:'Нет подтверждения к четвергу',window:'До четверга'},
+          {path:'Выпуск по плану',signal:'Резервный согласующий подтверждает макет',window:'До четверга'}]});
+      return {content:{results}};
+    }};
+
+    const save = ([title,text]:string[])=>{
+      const entry=mutate({action:'create',section:'notes'});
+      if (!('id' in entry) || !entry.id) throw new Error('Создание синтетической записи');
+      mutate({action:'save',id:entry.id,revision:0,title,finish:true,
+        document:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]}});
+      const at=Date.now();
+      const id='observation-'+entry.id;
+      database.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication)
+        VALUES(?,'observation','ai',?,'new',?,?,0)`).run(id,title,at,at);
+      const version=database.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)')
+        .run(id,at,JSON.stringify({title,summary:text})).lastInsertRowid;
+      database.prepare("INSERT INTO vector_dependency VALUES(?,'entry',?,?)").run(version,entry.id,'fixture');
+      database.prepare("INSERT INTO vector_evidence VALUES(? ,?,'entry',?,NULL,0,?,'basis')")
+        .run(id,version,entry.id,text.length);
+      return {kind:'entry' as const,id:entry.id};
+    };
+    const refs=diary.filter((_,index)=>index!==5).map(save);
+    for (const [left,right] of [[0,1],[0,2],[0,3],[3,4],[5,6],[7,8]])
+      changeConnection(refs[left],refs[right],'semantic',true);
+    async function run(limit:number) {
+      for (let index=0;index<limit;index++) {
+        let queued=false;
+        nextSynthesis((spec,seed)=>{enqueue(spec,'',true,false,true,seed);queued=true;});
+        if (!queued) break;
+        await processVectorJob(live ? undefined : provider);
+      }
+    }
+    await run(9);
+    const before=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
+      JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
+      WHERE i.kind IN ('forecast','profile') ORDER BY v.id`).all();
+    const later=save(diary[5]);
+    changeConnection(later,refs[4],'semantic',true);
+    await run(1);
+    const after=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
+      JOIN vector_version v ON v.item_id=i.id WHERE i.kind!='observation' ORDER BY v.id`).all();
+    if (live) {
+      const report=process.env.INTRA_LIVE_REPORT;
+      if (!report) throw new Error('Задайте INTRA_LIVE_REPORT вне рабочего дерева.');
+      writeFileSync(report,JSON.stringify({before,after,usage:usageTotals(),
+        jobs:database.prepare('SELECT state,error,count(*) n FROM vector_job GROUP BY state,error').all()},null,2),{flag:'wx',mode:0o600});
+      expect(before.some(({kind})=>kind==='profile')).toBe(true);
+      expect(before.some(({kind,edition})=>kind==='forecast' && edition===1)).toBe(true);
+      return;
+    }
+    expect(slots.length).toBeGreaterThan(0);
+    const profiles=before.filter(({kind})=>kind==='profile');
+    expect(profiles.map(({payload})=>JSON.parse(String(payload)).title).sort()).toEqual(['Александр Ветров','Александр Сомов']);
+    const profile=profiles.find(({payload})=>JSON.parse(String(payload)).title==='Александр Ветров')!;
+    expect(database.prepare("SELECT count(*) n FROM vector_evidence WHERE result_version=? AND role='against'").get(profile.version)?.n).toBeGreaterThan(0);
+    expect(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1 AND title LIKE '%Обычный день%'").get()?.n).toBe(0);
+    const forecast=before.find(({kind,edition})=>kind==='forecast' && edition===1)!;
+    expect(profile).toBeTruthy();
+    expect(forecast).toBeTruthy();
+    expect(after.find(({version})=>version===forecast.version)?.payload).toBe(forecast.payload);
+    expect(database.prepare("SELECT count(*) n FROM vector_job WHERE state!='done'").get()?.n).toBe(0);
+    const count=usageTotals().requests;
+    await run(1);
+    expect(usageTotals().requests).toBe(count);
+
+    const fixtures=JSON.parse(readFileSync('test-results/server.json','utf8'));
+    await page.request.post('/login',{headers:{origin:'http://localhost:4173'},form:{password:fixtures.password}});
+    const { DatabaseSync } = await import('node:sqlite');
+    const web=new DatabaseSync(fixtures.database);
+    web.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication)
+      VALUES(?,'profile','ai',?,'new',?,?,0)`).run(profile.id,'Александр Ветров',Date.now(),Date.now());
+    web.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)').run(profile.id,Date.now(),profile.payload);
+    web.close();
+    for (const width of [360,393,412]) {
+      await page.setViewportSize({width,height:850});
+      await page.goto('/vector/item/'+profile.id);
+      await expect(page.getByRole('heading',{name:'Текущее понимание'})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Стратегии взаимодействия'})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Научные основания'})).toHaveCount(0);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (process.env.INTRA_PROFILE_SCREENS) {
+        mkdirSync(process.env.INTRA_PROFILE_SCREENS,{recursive:true});
+        await page.screenshot({path:join(process.env.INTRA_PROFILE_SCREENS,'profile-'+width+'.png'),fullPage:true});
+      }
+    }
+  } finally {
+    for (const key of Object.keys(process.env)) if (saved[key]===undefined) delete process.env[key];
+    Object.assign(process.env,saved);
+    rmSync(directory,{recursive:true,force:true});
+  }
+});

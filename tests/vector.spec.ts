@@ -220,7 +220,9 @@ test('очередь Вектора, происхождение, противо�
           narrative:'Договор оставляет дату доставки открытой.\n\nПри отсутствии альтернативы это ставит запуск под угрозу.',
           evidence:cites,kind:'forecast',strength:'supported',relation:'unknown',grounds:'Открытая дата и один поставщик.',
           alternatives:'Поставщик может успеть.',limitations:'Даты нет.',verification:'Сверить новую дату доставки.',
-          horizon:'Эта неделя',conditions:'Если поставка задержится и замены не будет.'
+          horizon:'Эта неделя',conditions:'Если поставка задержится и замены не будет.',
+          scenarios:[{path:'Запуск переносится',signal:'Нет подтверждения доставки',window:'До запуска'},
+            {path:'Запуск по плану',signal:'Поставщик подтвердил срок',window:'До запуска'}]
         }]}};
         return {content:{reviews:[{index:0,accept:true,limitations:'Открытая дата.',against:[],value:priority,cluster:'зависимость запуска от поставки',
           question:{prompt:'Есть ли резервный поставщик для запуска?',reason:'Резерв снизит риск переноса.'}}]}};

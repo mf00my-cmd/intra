@@ -55,7 +55,7 @@
 
 {#snippet sourceCard(source:Record<string,unknown>)}
   <article class="vector-card science">
-    <small>{String(source.registry)} · {source.access==='abstract'?'Доступна аннотация':'Библиографическая запись'}</small>
+    <small>{String(source.registry)} · {source.full_text_excerpt?'Изучен фрагмент полного текста':source.access==='abstract'?'Доступна аннотация':'Библиографическая запись'}</small>
     <h3><a href={String(source.url)} rel="noreferrer">{String(source.title)}</a></h3>
     <p class="task-meta">{[source.authors,source.year,source.venue,source.kind].filter(Boolean).join(' · ')}</p>
     {#if source.doi}<p class="task-meta">DOI {source.doi}</p>{/if}
