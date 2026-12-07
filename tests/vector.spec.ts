@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { db } from '../src/lib/server/db';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
-import { setPolicy } from '../src/lib/server/vector/context';
+import { contextPreview,setPolicy } from '../src/lib/server/vector/context';
+import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
+import { availableQuestions,respondToQuestion } from '../src/lib/server/vector/initiatives';
 import { memoryDetail } from '../src/lib/server/vector/memory';
 import { mutate } from '../src/lib/server/library';
 import { type AiProvider,VectorFault,compatibleProvider,providerSettings } from '../src/lib/server/vector/provider';
@@ -172,6 +174,83 @@ test('очередь Вектора, происхождение, противо�
     expect(removed.evidence).toEqual([]);
     expect(database.prepare('SELECT question FROM vector_job WHERE id=?').get(queued.id)?.question).toBe('');
     expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    await test.step('архив, прогноз до события и оценка по более позднему свидетельству', async () => {
+      const archived = create('notes','Поставка · контракт','Договор не гарантирует дату доставки.');
+      mutate({action:'state',ids:[archived.id],state:'archive'});
+      const lead = create('notes','Поставка · запуск','Запуск зависит от поставки. Резервного поставщика нет.');
+      const baseline = Date.now();
+      const seen:unknown[] = [];
+      scheduleAutonomy(true,(source)=>seen.push(source),baseline);
+      expect(seen).toEqual([]);
+      database.prepare('UPDATE vector_settings SET external=1,automatic=1,autonomy_at=?').run(baseline);
+      scheduleAutonomy(true,(source)=>seen.push(source),baseline);
+      expect(seen).toHaveLength(1);
+      const spec = {root:lead,question:'',selected:[]};
+      const preview = contextPreview(spec,5100,true);
+      expect(preview.fragments.some(({source})=>source.id===archived.id)).toBe(true);
+      expect(preview.fragments.some(({source})=>source.id===hidden.id || source.id===restricted.id)).toBe(false);
+      const forecastJob = enqueue(spec,'',true);
+      const priority = {novelty:3,significance:3,timeliness:3,evidence:2,actionability:3};
+      type Source = {key:string;title:string;content:string};
+      const initialProvider:AiProvider = {async complete(request) {
+        const payload = request.data as {sources:Source[]};
+        expect(JSON.stringify(payload)).not.toContain('поставку задержали');
+        const launch = payload.sources.find((source)=>source.title==='Поставка · запуск')!;
+        const contract = payload.sources.find((source)=>source.title==='Поставка · контракт')!;
+        const cites = [{key:launch.key,quote:'Резервного поставщика нет',role:'support'},
+          {key:contract.key,quote:'Договор не гарантирует дату доставки',role:'basis'}];
+        if (request.role==='extract') return {content:{observations:[{title:'Один поставщик',summary:'Запуск зависит от поставки.',
+          origin:'reported',evidence:cites}]}};
+        if (request.role==='analyse') return {content:{results:[{
+          title:'Риск переноса запуска',summary:'Без резерва поставка может задержать запуск.',origin:'inference',
+          narrative:'Договор оставляет дату доставки открытой.\n\nПри отсутствии альтернативы это ставит запуск под угрозу.',
+          evidence:cites,kind:'forecast',strength:'supported',relation:'unknown',grounds:'Открытая дата и один поставщик.',
+          alternatives:'Поставщик может успеть.',limitations:'Даты нет.',verification:'Сверить новую дату доставки.',
+          horizon:'Эта неделя',conditions:'Если поставка задержится и замены не будет.'
+        }]}};
+        return {content:{reviews:[{index:0,accept:true,limitations:'Открытая дата.',against:[],value:priority,cluster:'зависимость запуска от поставки',
+          question:{prompt:'Есть ли резервный поставщик для запуска?',reason:'Резерв снизит риск переноса.'}}]}};
+      }};
+      await processVectorJob(initialProvider,baseline+130000);
+      expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(forecastJob.id)).toEqual({state:'done',error:null});
+      const original = database.prepare("SELECT id FROM vector_item WHERE kind='forecast' AND publication=1").get()!;
+      expect(original).toBeTruthy();
+      const duplicateSpec = {root:archived,question:'',selected:[]};
+      enqueue(duplicateSpec,'',true);
+      await processVectorJob(initialProvider,baseline+130000);
+      expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(1);
+      const originalVersion = memoryDetail(String(original.id)).selected;
+      expect(database.prepare("SELECT count(*) n FROM vector_item WHERE title='Один поставщик' AND publication=0").get()?.n).toBe(1);
+      expect(database.prepare('SELECT count(*) n FROM vector_notification').get()?.n).toBe(1);
+
+      const later = create('notes','Поставка · итог запуска','Поставку задержали. Запуск перенесён.');
+      const observedAt = Date.now()+60000;
+      database.prepare('UPDATE entry SET updated_at=? WHERE id=?').run(observedAt,later.id);
+      const replay = contextPreview(spec,5100,true,baseline);
+      expect(replay.fragments.some(({source})=>source.id===later.id)).toBe(false);
+      const laterSpec = {root:later,question:'',selected:[]};
+      const second = enqueue(laterSpec,'',true);
+      await processVectorJob({async complete(request) {
+        const payload = request.data as {sources:Source[];priorForecasts?:{version:number}[]};
+        const recorded = payload.sources.find((source)=>source.title==='Поставка · итог запуска')!;
+        if (request.role==='extract') return {content:{observations:[]}};
+        if (request.role==='analyse') return {content:{results:[{title:'Записан перенос',summary:'Подтверждающий результат.',
+          kind:'conclusion',origin:'inference',evidence:[{key:recorded.key,quote:'Запуск перенесён',role:'basis'}],
+          strength:'supported',relation:'unknown',grounds:'Запись об итоге.',alternatives:'',limitations:'',verification:''}]}};
+        expect(payload.priorForecasts?.some(({version})=>version===originalVersion)).toBe(true);
+        return {content:{reviews:[{index:0,accept:true,limitations:'',against:[],value:priority,
+          cluster:'зависимость запуска от поставки',outcome:{version:originalVersion,status:'supported'}}]}};
+      }},observedAt+130000);
+      expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(second.id)).toEqual({state:'done',error:null});
+      expect(memoryDetail(String(original.id)).selected).toBe(originalVersion);
+      expect(memoryDetail(String(original.id)).assessments[0]?.outcome).toBe('supported');
+      expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(1);
+      const questions = availableQuestions();
+      expect(questions).toHaveLength(1);
+      expect(respondToQuestion(String(questions[0].id),'answer','Резерв пока согласовывается.')).toHaveProperty('href');
+      expect(availableQuestions()).toEqual([]);
+      expect(database.prepare("SELECT count(*) n FROM entry WHERE plain='Резерв пока согласовывается.'").get()?.n).toBe(1);
+    });
     database.close();
   } finally {
     for (const key of keys) {
@@ -181,7 +260,7 @@ test('очередь Вектора, происхождение, противо�
   }
 });
 
-test('миграция 011 сохраняет Stage 05 и восстанавливается из копии', () => {
+test('миграции 011 и 012 сохраняют прежние данные, согласие и восстановление', () => {
   const folder = mkdtempSync(join(tmpdir(),'intra-vector-migrate-'));
   const originals = {db:process.env.INTRA_DB,migrations:process.env.INTRA_MIGRATIONS};
   try {
@@ -214,11 +293,22 @@ test('миграция 011 сохраняет Stage 05 и восстанавли
     const backup = spawnSync(process.execPath,['deploy/sqlite.mjs','backup']);
     expect(backup.status).toBe(0);
     process.env.INTRA_DB = join(folder,'restored.sqlite');
-    expect(spawnSync(process.execPath,['deploy/sqlite.mjs','restore'],{input:backup.stdout}).status).toBe(0);
+    const restoration = spawnSync(process.execPath,['deploy/sqlite.mjs','restore'],{input:backup.stdout});
+    expect(restoration.status,restoration.stderr?.toString()).toBe(0);
     const restored = openDatabase();
     expect(snapshot(restored)).toEqual(expected);
     expect(restored.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    restored.prepare('UPDATE vector_settings SET external=1,automatic=1 WHERE id=1').run();
+    restored.prepare("INSERT INTO vector_policy VALUES('entry','n','closed')").run();
     restored.close();
+    copyFileSync('migrations/012-vector-autonomy.sql',join(migrations,'012-vector-autonomy.sql'));
+    const stage08 = openDatabase();
+    expect(snapshot(stage08)).toEqual(expected);
+    expect(stage08.prepare('SELECT external,automatic,autonomy_at FROM vector_settings').get())
+      .toEqual({external:1,automatic:1,autonomy_at:null});
+    expect(stage08.prepare("SELECT mode FROM vector_policy WHERE object_id='n'").get()?.mode).toBe('closed');
+    expect(stage08.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    stage08.close();
   } finally {
     if (originals.db===undefined) delete process.env.INTRA_DB; else process.env.INTRA_DB=originals.db;
     if (originals.migrations===undefined) delete process.env.INTRA_MIGRATIONS; else process.env.INTRA_MIGRATIONS=originals.migrations;
@@ -233,6 +323,7 @@ for (const width of [360,393,412]) {
     await page.goto('/vector');
     await expect(page.getByRole('heading',{name:'Вектор'})).toBeVisible();
     await expect(page.getByRole('navigation',{name:'Вкладки Вектора'}).getByRole('link')).toHaveCount(4);
+    await expect(page.getByRole('link',{name:'Фоновая работа выключена'})).toBeVisible();
     if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-home.png'),scale:'css'});
     await page.getByRole('link',{name:'Профили',exact:true}).tap();
     await page.getByText('Новый профиль',{exact:true}).tap();

@@ -4,16 +4,16 @@ import { db } from '../db';
 import { applyLibraryCommand } from '../library';
 import { changeConnection, connectionsFor } from '../connections';
 import { KnowledgeError } from '../knowledge-objects';
-import { readVectorSource, sourceHref } from './context';
+import { readVectorSource, settings, sourceHref } from './context';
 import { origins, vectorKinds, type SourceRef, type feedbackActions } from '../../library/vector';
 import type { ObjectRef } from '../../library/connections';
 
 export type MemoryItem = {
   id:string; kind:typeof vectorKinds[number]; origin:'owner'|'ai'; title:string; state:string;
-  created_at:number;updated_at:number;review:number; merged_into:string|null; due_at:number|null;
+  created_at:number;updated_at:number;review:number;publication:number; merged_into:string|null; due_at:number|null;
 };
 type MemoryPayload = {
-  title?:string;summary?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
+  title?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
   grounds?:string;alternatives?:string;limitations?:string;verification?:string;
   strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;
 };
@@ -26,13 +26,14 @@ const requireMemory = (id:string) => {
   if (!item) throw new KnowledgeError(404,'Объект не найден.');
   return item;
 };
+const readSource = (ref:SourceRef) => readVectorSource(ref,Boolean(settings().autonomy_at));
 function sourceState(version:number) {
   const refs = db().prepare('SELECT source_kind,source_id,stamp FROM vector_dependency WHERE result_version=?').all(version);
   let unavailable = false;
   let changed = false;
   for (const row of refs) {
     const ref = {kind:row.source_kind,id:row.source_id} as SourceRef;
-    const source = readVectorSource(ref);
+    const source = readSource(ref);
     if (!source) unavailable = true;
     else if (source.stamp!==row.stamp) changed = true;
   }
@@ -45,7 +46,7 @@ function contentOf(version:Version) {
 }
 export function feed(tab:string,page:number) {
   const condition = tab==='profiles' ? "kind='profile'" : tab==='directions' ? "kind='direction'" :
-    "kind NOT IN ('profile','direction') AND " + (
+    "kind NOT IN ('profile','direction') AND publication=1 AND " + (
       tab==='focus' ? "state='focus'" : tab==='working' ? "state IN ('working','disagree')" :
       tab==='history' ? "(state IN ('later','accounted','irrelevant') OR kind='observation')" : "(kind!='observation' AND (state='new' OR (state='later' AND due_at<=?)))"
     );
@@ -61,7 +62,7 @@ export function feed(tab:string,page:number) {
     return {...row,...content,title:content.unavailable ? 'Источник временно недоступен' : row.title,
       sources:content.unavailable ? [] : citations.flatMap((evidence) => {
         const ref = {kind:evidence.source_kind,id:evidence.source_id};
-        return readVectorSource(ref) ? [{href:sourceHref(ref,evidence.entry_version_id),label:'Источник'}] : [];
+        return readSource(ref) ? [{href:sourceHref(ref,evidence.entry_version_id),label:'Источник'}] : [];
       })};
   }),more:rows.length>20};
 }
@@ -77,7 +78,7 @@ export function memoryDetail(id:string,versionId?:number) {
     db().prepare('SELECT * FROM vector_evidence WHERE result_version=? ORDER BY id').all(version.id) as Evidence[];
   const evidence = rows.map((row) => {
     const ref = {kind:row.source_kind,id:row.source_id};
-    const source = readVectorSource(ref);
+    const source = readSource(ref);
     const snapshot = row.entry_version_id ?
       db().prepare('SELECT plain,title FROM entry_version WHERE id=? AND entry_id=?').get(row.entry_version_id,ref.id) : undefined;
     const fragment = snapshot ? String(snapshot.plain) : source?.text ?? '';
@@ -93,7 +94,11 @@ export function memoryDetail(id:string,versionId?:number) {
   }) : [];
   const history = db().prepare('SELECT id,at,action FROM vector_feedback WHERE item_id=? ORDER BY id DESC LIMIT 50').all(id) as
     {id:number;at:number;action:string}[];
-  return {item:{...item,title:detail.unavailable ? 'Источник временно недоступен' : item.title},...detail,versions,
+  const assessments = detail.unavailable || detail.scrubbed ? [] : db().prepare(`
+    SELECT r.id,r.outcome,r.at,v.item_id,v.id version_id FROM vector_forecast_review r
+    JOIN vector_version v ON v.id=r.finding_version AND v.scrubbed=0 WHERE r.version_id=? ORDER BY r.at DESC LIMIT 20`)
+    .all(version.id).filter((row)=>!sourceState(Number(row.version_id)).unavailable);
+  return {assessments,item:{...item,title:detail.unavailable ? 'Источник временно недоступен' : item.title},...detail,versions,
     selected:version.id,evidence,related,profileItems,history};
 }
 

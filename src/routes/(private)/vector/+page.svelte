@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack,onMount } from 'svelte';
   import { goto, invalidateAll } from '$app/navigation';
   import Icon from '../../../lib/components/Icon.svelte';
   import type { PageProps } from './$types';
@@ -9,19 +9,26 @@
   const tabs = [['new','Новое'],['focus','Фокус'],['working','В работе'],['history','История']];
   const statuses:Record<string,string> = {queued:'В очереди',running:'Выполняется',done:'Завершено',failed:'Ошибка',blocked:'Приостановлено',cancelled:'Отменено'};
   const stages:Record<string,string> = {queued:'ожидание',extract:'наблюдения',analyse:'анализ',critique:'критическая проверка',done:'сохранено'};
-  const sourceTypes = {entry:'Запись',section:'Тема',task:'Задача',material:'Материал'};
+  const sourceTypes = {entry:'Запись',section:'Тема',task:'Задача',material:'Материал',vector:'Ориентир'};
   const date = (value:number) => new Date(value).toLocaleString('ru');
   let error = $state('');
   let message = $state('');
   let busy = $state(false);
   let external = $state(false);
-  let auto = $state(false);
+  let notifications = $state(false);
+  let answers = $state<Record<string,string>>({});
   let paused = $state(false);
   let confirmed = $state(false);
   $effect(() => {
-    external = Boolean(data.settings.external);
-    auto = Boolean(data.settings.automatic);
+    external = Boolean(data.settings.autonomy_at);
+    notifications = Boolean(data.settings.vector_push);
     paused = Boolean(data.settings.paused);
+  });
+  onMount(() => {
+    const interval = setInterval(() => {
+      if (data.tab==='new' && data.settings.autonomy_at && !busy && document.visibilityState==='visible') void invalidateAll();
+    },12000);
+    return () => clearInterval(interval);
   });
   let activeChoice = $state<SourceRef>();
   type Choice = SourceRef & {title:string};
@@ -67,7 +74,7 @@
       const kind = data.selectedKind;
       const id = data.selectedId;
       if (ref) void untrack(() => perform(() => select(ref)));
-      else if (kind==='entry' || kind==='task' || kind==='section' || kind==='material') void untrack(() => perform(() => select({kind,id})));
+      else if (kind==='entry' || kind==='task' || kind==='section' || kind==='material' || kind==='vector') void untrack(() => perform(() => select({kind,id})));
     }
   });
   function find(event:SubmitEvent) {
@@ -157,9 +164,10 @@
     </section>
     <section class="library-block">
       <h2>Передача данных</h2>
-      <form class="stack-form" onsubmit={(event) => { event.preventDefault(); update({action:'settings',external,automatic:auto,paused},'Настройки сохранены.'); }}>
-        <label><input type="checkbox" bind:checked={external} /> Разрешить передачу явно открытых источников настроенному провайдеру</label>
-        <label><input type="checkbox" bind:checked={auto} disabled={!external} /> После сохранения анализировать разрешённые записи</label>
+      <form class="stack-form vector-preferences" onsubmit={(event) => { event.preventDefault(); update({action:'autonomy',enabled:external,push:notifications,paused},'Настройки сохранены.'); }}>
+        <label><input type="checkbox" bind:checked={external} /> Разрешить Вектору фоновый анализ тем, записей, задач, материалов, ориентиров и архива у настроенного провайдера</label>
+        <p class="task-meta">Скрытые ветки, корзина и закрытые источники исключаются. Действующие лимиты расходов сохраняются.</p>
+        <label><input type="checkbox" bind:checked={notifications} disabled={!external} /> Уведомлять о значимых результатах на устройствах с активной подпиской</label>
         <label><input type="checkbox" bind:checked={paused} /> Приостановить обработку</label>
         <button class="quiet" disabled={busy}>Сохранить разрешения</button>
       </form>
@@ -249,17 +257,53 @@
   {#if ['new','focus','working','history'].includes(data.tab)}
     <div class="library-utilities vector-run"><a class="quiet" href="?tab=run">Новый анализ</a></div>
   {/if}
+  {#if data.tab==='new'}
+    <p class="vector-work-status" aria-live="polite">
+      {#if !data.settings.autonomy_at}<a href="?tab=settings&return=new">Фоновая работа выключена</a>
+      {:else if !data.available}Фоновая работа ожидает подключения провайдера
+      {:else if data.settings.paused}Фоновая работа на паузе
+      {:else if Number(data.activity?.blocked ?? 0)>0}Фоновая работа ожидает настройки или доступного бюджета
+      {:else if Number(data.activity?.running ?? 0)>0}Вектор сопоставляет сведения
+      {:else if !data.progress?.baseline_done || Number(data.progress?.pending ?? 0)>0 || Number(data.activity?.queued ?? 0)>0}
+        Вектор изучает материалы · в ожидании {Number(data.progress?.pending ?? 0)}
+      {:else}Вектор отслеживает изменения{/if}
+    </p>
+    {#each data.questions as item (String(item.id))}
+      {@const id = String(item.id)}
+      <article class="vector-card vector-editorial">
+        <small>Вопрос Вектора</small><h3>{item.prompt}</h3><p>{item.reason}</p>
+        <details class="vector-disclosure"><summary>Ответить</summary>
+          <form class="stack-form" onsubmit={(event) => {event.preventDefault(); void perform(async () => {
+            const result = await vectorAction<{href:string}>({action:'question',id,value:'answer',answer:answers[id]});
+            await goto(result.href);
+          });}}>
+            <label>Ваш ответ<textarea bind:value={answers[id]} rows="3" maxlength="8000" required></textarea></label>
+            <button class="quiet" disabled={busy}>Сохранить ответ</button>
+          </form>
+        </details>
+        <div class="library-utilities">
+          <button class="quiet" disabled={busy} onclick={() => update({action:'question',id,value:'later'})}>Отложить</button>
+          <button class="quiet" disabled={busy} onclick={() => update({action:'question',id,value:'dismiss'})}>Пропустить</button>
+        </div>
+      </article>
+    {/each}
+  {/if}
   {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':'Здесь пока нет аналитических результатов.'}</p>{/if}
   {#each data.feed.items as item (item.id)}
-    <article class="vector-card">
+    <article class="vector-card vector-editorial">
       <small>{kindLabels[item.kind]}{item.review || item.changed ? ' · нужен пересмотр' : ''}</small>
       <h3><a href={'/vector/item/'+item.id}>{item.title}</a></h3>
-      {#if item.payload.summary}<p class="vector-summary">{item.payload.summary}</p>{/if}
-      {#if item.payload.grounds}<p><strong>Основания</strong> · {item.payload.grounds}</p>{/if}
-      <div class="library-utilities">
-        <a class="quiet" href={'/vector/item/'+item.id}>Подробнее</a>
-        {#each item.sources as citation}<a class="back" href={citation.href}>{citation.label}</a>{/each}
-      </div>
+      {#each (item.payload.narrative || item.payload.summary || '').split(/\n\s*\n/).filter(Boolean) as paragraph}
+        <p class="vector-summary">{paragraph}</p>
+      {/each}
+      {#if item.sources.length || item.payload.grounds || item.payload.alternatives || item.payload.verification}
+        <details class="vector-disclosure"><summary>Основания и источники</summary>
+          {#if item.payload.grounds}<p>{item.payload.grounds}</p>{/if}
+          {#if item.payload.alternatives}<p><strong>Альтернатива</strong> · {item.payload.alternatives}</p>{/if}
+          {#if item.payload.verification}<p><strong>Когда пересмотреть</strong> · {item.payload.verification}</p>{/if}
+          <div class="library-utilities">{#each item.sources as citation}<a class="back" href={citation.href}>{citation.label}</a>{/each}</div>
+        </details>
+      {/if}
       {#if item.origin==='ai' && !item.unavailable && !item.scrubbed}
         <details class="vector-disclosure"><summary>Действия</summary>
           <div class="library-utilities">

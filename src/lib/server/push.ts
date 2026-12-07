@@ -62,6 +62,29 @@ async function dispatch() {
     }
     const subscriptions = database.prepare('SELECT * FROM push_subscription').all() as Subscription[];
     if (!subscriptions.length) return;
+    const preferences = database.prepare('SELECT vector_push,autonomy_at,external FROM vector_settings WHERE id=1').get();
+    if (preferences?.vector_push && preferences.autonomy_at && preferences.external) {
+      const claim = database.prepare('INSERT OR IGNORE INTO vector_push_attempt VALUES(?,?)');
+      const candidates = database.prepare(`SELECT n.item_id,n.created_at FROM vector_notification n JOIN vector_item i ON i.id=n.item_id
+        WHERE n.created_at>? AND i.publication=1 AND i.state='new' AND NOT i.review
+        ORDER BY n.created_at DESC LIMIT 5`).all(now-2*60*60*1000);
+      const vapidDetails = {...key(),subject:'https://'+new URL(process.env.ORIGIN ?? 'https://intra.invalid').hostname};
+      for (const subscription of subscriptions) {
+        for (const item of candidates) {
+          if (Number(item.created_at)<subscription.added_at || !claim.run(subscription.endpoint,item.item_id).changes) continue;
+          try {
+            await sendNotification({endpoint:subscription.endpoint,keys:{auth:subscription.auth,p256dh:subscription.p256dh}},
+              JSON.stringify({type:'vector'}),{vapidDetails,TTL:900,timeout:5000});
+          } catch (reason) {
+            if ([404,410].includes((reason as {statusCode?:number}).statusCode ?? 0)) {
+              database.prepare('DELETE FROM push_subscription WHERE endpoint=?').run(subscription.endpoint);
+              break;
+            }
+          }
+          break;
+        }
+      }
+    }
     const min = dayInZone(now - 2*86400000,'UTC');
     const max = dayInZone(now + 9*86400000,'UTC');
     const tasks = database.prepare(`SELECT id,due_at,due_day,timezone,reminder_minutes FROM task

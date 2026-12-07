@@ -32,7 +32,13 @@ worker.addEventListener('fetch', (event) => {
 
 worker.addEventListener('push', (event) => {
   try {
-    const value = event.data?.json() as {id?:string;due?:string}|undefined;
+    const value = event.data?.json() as {id?:string;due?:string;type?:string}|undefined;
+    if (value?.type==='vector') {
+      event.waitUntil(worker.registration.showNotification('INTRA', {
+        body:'Есть новое важное сообщение.',tag:'intra-vector',data:{type:'vector'},renotify:false
+      }));
+      return;
+    }
     if (!value?.id || !/^[a-f0-9-]{36}$/.test(value.id) || !value.due || !/^\d{10,16}$/.test(value.due)) return;
     event.waitUntil(worker.registration.showNotification('INTRA', {
       body:'Напоминание о задаче',tag:'intra-task-' + value.id + '-' + value.due,
@@ -42,6 +48,10 @@ worker.addEventListener('push', (event) => {
 });
 worker.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  if (event.notification.data?.type==='vector') {
+    event.waitUntil(worker.clients.openWindow('/vector'));
+    return;
+  }
   const id = event.notification.data?.id;
   if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) {
     event.waitUntil(worker.clients.openWindow('/tasks/' + id));

@@ -1,4 +1,4 @@
-export const sourceKinds = ['entry','section','task','material'] as const;
+export const sourceKinds = ['entry','section','task','material','vector'] as const;
 export type SourceRef = { kind: typeof sourceKinds[number]; id: string };
 export const privacyModes = ['closed','masked','selected','full'] as const;
 export type PrivacyMode = typeof privacyModes[number];

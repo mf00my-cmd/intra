@@ -493,3 +493,12 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: none; bor
 .vector-disclosure { margin:.75rem 0; border-top:1px solid #292929; padding:.65rem 0; }
 .vector-disclosure form,.vector-disclosure > div { margin-top:.75rem; }
 .vector-consent { display:block; margin:.75rem 0; }
+.vector-work-status { color:#aaa; margin:.5rem 0 1.25rem; font-size:.85rem; }
+.vector-work-status a { text-decoration:underline; text-underline-offset:.2em; }
+.vector-editorial { background:transparent; border:0; border-top:1px solid #292929; border-radius:0; padding:1.05rem 0; }
+.vector-editorial h3 { margin:.3rem 0 .65rem; font-size:1.2rem; line-height:1.25; }
+.vector-editorial p { margin:.6rem 0; line-height:1.58; }
+.vector-preferences label { display:flex; align-items:flex-start; gap:.65rem; }
+.vector-preferences input[type=checkbox], .vector-consent input[type=checkbox] {
+  flex:0 0 auto; inline-size:1.1rem; block-size:1.1rem; min-height:0; margin:.2rem 0 0; padding:0;
+}
