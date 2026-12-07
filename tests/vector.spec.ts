@@ -356,6 +356,7 @@ test('очередь Вектора, происхождение, противо�
       await run(6,'Повторное уведомление о том же периоде','update');
       expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
       database.prepare('DELETE FROM vector_research WHERE item_id=?').run(published);
+      setResearchTopic('public spaced learning',false);
     });
     await test.step('проверенный научный поиск, отзыв разрешения, восстановление очереди и локальный экспорт', async () => {
       const query='public spaced learning';

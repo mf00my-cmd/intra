@@ -40,6 +40,7 @@ function allowedContext(id:string,version:number) {
     detail.evidence.filter((source)=>source.quote).slice(0,5).map((source)=>source.quote.slice(0,230))};
 }
 export function queueResearch(query:string,item:string|null,origin:'owner'|'vector'='owner',document:string|null=null) {
+  if (origin==='vector' && (!settings().autonomy_at || !researchTopics().some((topic)=>topic.query===query))) return;
   const version=item && getMemory(item) ? memoryDetail(item).selected : null;
   const now=Date.now();
   const documentStamp=document ? readVectorSource({kind:'material',id:document},true)?.stamp : null;
@@ -49,7 +50,6 @@ export function queueResearch(query:string,item:string|null,origin:'owner'|'vect
   const existing=db().prepare('SELECT id FROM vector_research WHERE fingerprint=?').get(fingerprint);
   if (existing) return {id:String(existing.id)};
   if (item && !version) { if (origin==='vector') return; throw new KnowledgeError(404,'Материал Вектора не найден.'); }
-  if (origin==='vector' && (!settings().autonomy_at || !researchTopics().some((topic)=>topic.query===query))) return;
   if (Number(db().prepare("SELECT count(*) n FROM vector_research WHERE state IN ('queued','running','blocked')").get()?.n)>=limit) {
     if (origin==='vector') return;
     throw new KnowledgeError(409,'Очередь исследований заполнена.');
