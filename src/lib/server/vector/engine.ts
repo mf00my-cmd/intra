@@ -209,11 +209,13 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
       ?? (duplicate?.kind===value.kind ? duplicate : undefined);
     if (job.baseline && item?.publication) continue;
     const identityInJob = item ? String(item.id) : fingerprint;
-    if (existing.has(identityInJob)) continue;
+    if (existing.has(identityInJob) || existing.has(fingerprint)) continue;
     existing.add(identityInJob);
+    existing.add(fingerprint);
     const publish = !job.baseline && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
       (!duplicate?.publication || duplicate.id===item?.id)));
     const id = item ? String(item.id) : randomUUID();
+    existing.add(id);
     if (item?.publication && review?.editorial?.action==='memory') continue;
     const reason = substantial ? review?.editorial?.reason : undefined;
     const payload = JSON.stringify({...value,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
