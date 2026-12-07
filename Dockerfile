@@ -1,11 +1,21 @@
-FROM node:24-bookworm-slim AS build
+FROM node:24-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
+
+FROM dependencies AS build
 COPY . .
 RUN npm run build && npm prune --omit=dev && \
     mkdir /runtime && cp -R build node_modules package.json migrations scripts /runtime/ && \
     chmod -R a+rX /runtime
+
+FROM dependencies AS acceptance
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN npx playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+COPY --chown=node:node . .
+RUN mkdir -p /app/test-results /app/.svelte-kit && chown -R node:node /app
+USER node
+RUN npm run build
 
 FROM node:24-bookworm-slim
 WORKDIR /app

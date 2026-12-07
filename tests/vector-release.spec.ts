@@ -58,3 +58,54 @@ test('релиз запускает прежний контейнер при с�
     expect(readFileSync(join(temp,'state','pending'),'utf8').trim()).toBe(target);
   } finally { rmSync(temp,{recursive:true,force:true}); }
 });
+
+test('приёмка отделяет тестовый бюджет и снимок от рабочего контейнера', () => {
+  const temp=mkdtempSync(join(tmpdir(),'intra-acceptance-test-'));
+  const sha='a'.repeat(40);
+  try {
+    for(const dir of ['bin','state','deploy','candidate','candidate/deploy']) mkdirSync(join(temp,dir));
+    const fake=(name:string,body:string)=>writeFileSync(join(temp,'bin',name),'#!/bin/bash\n'+body,{mode:0o700});
+    writeFileSync(join(temp,'deploy','preflight'),'exit 0');
+    writeFileSync(join(temp,'deploy','intra'),'mkdir -p "$2"; printf snapshot > "$2/intra.sqlite"');
+    writeFileSync(join(temp,'candidate','deploy','sqlite.mjs'),'console.log("fixture")');
+    const script=readFileSync('deploy/acceptance','utf8')
+      .replace('cd /opt/intra','cd "$FAKE_ROOT"').replace('state=/var/lib/intra-ops','state="$FAKE_ROOT/state"');
+    fake('systemctl','[[ "$*" == "is-active --quiet intra-backup.timer" ]]');
+    fake('git',`case "$1" in
+      cat-file) exit 0;;
+      archive) tar -C "$FAKE_ROOT/candidate" -cf - .;;
+    esac`);
+    fake('docker',`printf '%s\\n' "$1" >> "$FAKE_ROOT/actions"
+      case "$1" in
+        inspect) echo healthy;;
+        compose)
+          case "$*" in
+            *" ps "*) echo app;;
+            *" exec "*) if [[ "$*" == *"prices.some"* ]]; then echo '{"INTRA_VECTOR_KEY":"synthetic-secret"}'; else echo '{"healthy":true}'; fi;;
+            *) exit 1;;
+          esac;;
+        run)
+          printf '%s\\n' "$*" >> "$FAKE_ROOT/run"
+          if [[ "$*" == *'INTRA_LIVE_SYNTHESIS=1'* ]]; then
+            [[ "$*" == *'INTRA_VECTOR_MONTHLY_RUB=7'* ]] || exit 1
+            read -r cfg
+            [[ "$cfg" == *'synthetic-secret'* ]] || exit 1
+            echo '{"synthetic":true}'
+          elif [[ "$*" == *'restored.sqlite'* ]]; then
+            [[ "$*" == *'--network none'* && "$(cat)" == snapshot ]] || exit 1
+          fi;;
+      esac`);
+    const run=(rub:string)=>spawnSync('bash',['-c',script,'acceptance',sha,rub],{encoding:'utf8',
+      env:{...process.env,FAKE_ROOT:temp,PATH:join(temp,'bin')+':'+process.env.PATH}});
+    expect(run('26').status).toBe(64);
+    const free=run('0');
+    expect(free.status,free.stderr).toBe(0);
+    expect(readFileSync(join(temp,'run'),'utf8')).not.toContain('INTRA_LIVE_SYNTHESIS=1');
+    const paid=run('7');
+    expect(paid.status,paid.stderr).toBe(0);
+    const log=readFileSync(join(temp,'run'),'utf8');
+    expect(log).toContain('INTRA_VECTOR_MONTHLY_RUB=7');
+    expect(log).not.toContain('synthetic-secret');
+    expect(log).not.toMatch(/--volume|--mount/);
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+});

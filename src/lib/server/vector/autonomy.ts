@@ -55,7 +55,7 @@ export function scheduleAutonomy(ready:boolean,enqueue:(spec:AnalysisSpec,baseli
     .all(now) as (SourceRef & {baseline:number;next_offset:number})[];
   for (const root of rows) {
     const source = readVectorSource(root,true);
-    if (source?.mode==='full') {
+    if (source?.mode==='full' && (!root.baseline || source.text.trim())) {
       const ref = {kind:root.kind,id:root.id};
       const start = root.next_offset;
       const length = Math.min(1600,Math.max(64,Math.floor((byteLimit-1100)/4)));

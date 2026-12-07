@@ -4,12 +4,12 @@ import { readVectorSource, sourceKey, synthesisQuestion, type AnalysisSpec, type
 
 
 type Seed = SourceRef & {version:number;position:number};
-type Memory = {id:string;version:number;kind:string;at:number;title:string;summary:string;aliases:string|null;keys:string[]};
+type Memory = {sections?:{heading:string;text:string}[];id:string;version:number;kind:string;at:number;title:string;summary:string;aliases:string|null;keys:string[]};
 
 export function nextSynthesis(enqueue:(spec:AnalysisSpec,seed:number)=>unknown) {
   const database = db();
   if (!database.prepare('SELECT baseline_done FROM vector_scan WHERE id=1').get()?.baseline_done ||
-      database.prepare('SELECT 1 FROM vector_study LIMIT 1').get() ||
+      database.prepare('SELECT 1 FROM vector_study WHERE baseline=1 OR ready_at<=? LIMIT 1').get(Date.now()) ||
       database.prepare("SELECT 1 FROM vector_job WHERE automatic=1 AND state IN ('queued','running','blocked') LIMIT 1").get()) return;
   const seeds = database.prepare(`WITH anchors AS (
     SELECT v.id version,e.source_kind kind,e.source_id id,max(0,e.fragment_start) position,
@@ -42,7 +42,7 @@ export function synthesisMemory(fragments:VectorFragment[]):Memory[] {
   const rows = database.prepare(`SELECT i.id,i.kind,v.id version,v.at,
     substr(json_extract(v.payload,'$.title'),1,120) title,
     substr(json_extract(v.payload,'$.summary'),1,340) summary,
-    json_extract(v.payload,'$.aliases') aliases
+    json_extract(v.payload,'$.aliases') aliases,json_extract(v.payload,'$.sections') sections
     FROM vector_item i JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
     WHERE i.merged_into IS NULL AND i.state!='irrelevant' AND v.scrubbed=0 AND EXISTS (
       SELECT 1 FROM vector_evidence e WHERE e.result_version=v.id
@@ -55,7 +55,10 @@ export function synthesisMemory(fragments:VectorFragment[]):Memory[] {
     if (!dependencies.length || dependencies.some((ref)=>readVectorSource(ref,true)?.mode!=='full')) return [];
     const refs = database.prepare('SELECT DISTINCT source_kind kind,source_id id FROM vector_evidence WHERE result_version=?')
       .all(row.version) as SourceRef[];
-    return [{id:String(row.id),kind:String(row.kind),version:Number(row.version),at:Number(row.at),
+    const sections = row.kind==='profile' && typeof row.sections==='string'
+      ? (JSON.parse(row.sections) as {heading:string;text:string}[]).slice(0,11)
+          .map(({heading,text})=>({heading,text:text.slice(0,130)})) : undefined;
+    return [{sections,id:String(row.id),kind:String(row.kind),version:Number(row.version),at:Number(row.at),
       title:String(row.title ?? ''),summary:String(row.summary ?? ''),aliases:typeof row.aliases==='string' ? row.aliases.slice(0,300) : null,
       keys:refs.flatMap((ref)=>keys.get(sourceKey(ref)) ?? [])}];
   });

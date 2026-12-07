@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { db } from '../src/lib/server/db';
 import { mutate } from '../src/lib/server/library';
 import { enqueue, processVectorJob, scheduleRevisit } from '../src/lib/server/vector/engine';
+import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
 import { nextSynthesis } from '../src/lib/server/vector/synthesis';
 import { providerSettings, usageTotals, type AiProvider } from '../src/lib/server/vector/provider';
 import { changeConnection } from '../src/lib/server/connections';
@@ -45,15 +46,20 @@ test('архивный синтез хранит профиль и прогно�
     } else expect(providerSettings().requests).toBe(100000);
 
     const database=db();
-    database.exec('UPDATE vector_settings SET automatic=1,external=1,autonomy_at=1; UPDATE vector_scan SET baseline_done=1');
+    database.prepare('UPDATE vector_settings SET automatic=1,external=1,autonomy_at=?').run(Date.now()+60000);
     const slots:number[]=[];
     const publish={novelty:3,significance:3,timeliness:3,evidence:3,actionability:3};
     const provider:AiProvider={async complete({role,data}) {
-      const input=data as {sources:{key:string;content:string}[];memory?:unknown[];proposed?:{kind:string}[];priorForecasts?:{version:number}[]};
+      const input=data as {sources:{key:string;content:string}[];question?:string;memory?:{id:string;kind:string;title:string;sections?:unknown[]}[];proposed?:{kind:string}[];priorForecasts?:{version:number}[]};
       const refs = (needle:string,role='support') => {
         const source=input.sources.find(({content})=>content.includes(needle));
         return source ? [{key:source.key,quote:needle,role}] : [];
       };
+      if (role==='extract') {
+        const original=input.sources[0];
+        return {content:{observations:original?.content.trim() ? [{title:original.content.slice(0,55),
+          summary:original.content,origin:'direct',evidence:[{key:original.key,quote:original.content.slice(0,120),role:'basis'}]}] : []}};
+      }
       if (role==='critique') return {content:{reviews:input.proposed?.map(({kind},index)=>({
         index,accept:true,limitations:'Вывод ограничен доступными записями.',against:[],value:publish,cluster:'маяк: '+kind,
         editorial:{action:kind==='profile'||kind==='conclusion'?'memory':'new',reason:'Синтез первичных свидетельств'},revisitDays:2,
@@ -73,13 +79,21 @@ test('архивный синтез хранит профиль и прогно�
       const conflict=refs('координатор перестали отвечать друг другу напрямую');
       const signal=refs('До четверга можно перенести слот типографии');
       const outcome=refs('Пятничный выпуск вышел вовремя');
-      if (outcome.length && input.sources.some(({content})=>content.includes('слот типографии'))) return {content:{results:[
+      if (input.question?.startsWith('Проверь, появились') && outcome.length && input.sources.some(({content})=>content.includes('слот типографии'))) return {content:{results:[
         {...result('conclusion','Сверка выпуска',outcome,'Выпуск состоялся после вмешательства резервного согласующего.'),
           alternatives:'Риск был условным. Резервный согласующий изменил условия.'}
       ]}};
       if (!input.memory?.length) return {content:{results:[]}};
       slots.push(input.memory.length);
       const results=[];
+      const update=refs('Ветров попросил разделить проверку фактов и правки стиля');
+      const oldProfile=input.memory.find(({kind,title})=>kind==='profile' && title==='Александр Ветров');
+      if (first.length && alias.length && update.length && oldProfile?.sections?.length) {
+        return {content:{results:[{...result('profile','Александр Ветров',[...first,...alias,...update],
+          'Редактор охотнее обсуждает правки, если фактическую проверку согласовать отдельно.'),
+          profile:{type:'person',identity:'редактор проекта Маяк',aliases:['Саша Ветров','Александр Петрович'],prior:oldProfile.id},
+          sections:[{heading:'Мотивация и ценности',text:'Возможно, ему важно разделять точность и редакционные решения.',basis:'observation'}]}]}};
+      }
       if (first.length && alias.length) results.push({...result('profile','Александр Ветров',[...first,...alias,...against],
         'Редактор «Маяка» принимает правки, когда получает их заранее. Мотивы остаются неопределёнными.'),
         profile:{type:'person',identity:'редактор проекта Маяк',aliases:['Саша Ветров']},
@@ -102,15 +116,6 @@ test('архивный синтез хранит профиль и прогно�
       if (!('id' in entry) || !entry.id) throw new Error('Создание синтетической записи');
       mutate({action:'save',id:entry.id,revision:0,title,finish:true,
         document:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]}});
-      const at=Date.now();
-      const id='observation-'+entry.id;
-      database.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication)
-        VALUES(?,'observation','ai',?,'new',?,?,0)`).run(id,title,at,at);
-      const version=database.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)')
-        .run(id,at,JSON.stringify({title,summary:text})).lastInsertRowid;
-      database.prepare("INSERT INTO vector_dependency VALUES(?,'entry',?,?)").run(version,entry.id,'fixture');
-      database.prepare("INSERT INTO vector_evidence VALUES(? ,?,'entry',?,NULL,0,?,'basis')")
-        .run(id,version,entry.id,text.length);
       return {kind:'entry' as const,id:entry.id};
     };
     const refs=diary.filter((_,index)=>index!==5).map(save);
@@ -124,16 +129,25 @@ test('архивный синтез хранит профиль и прогно�
         await processVectorJob(live ? undefined : provider);
       }
     }
+    for (let index=0;index<16;index++) {
+      let queued=false;
+      scheduleAutonomy(true,(spec,baseline)=>{enqueue(spec,'',true,baseline,true);queued=true;});
+      if (!queued) break;
+      await processVectorJob(live ? undefined : provider);
+    }
+    expect(database.prepare('SELECT baseline_done FROM vector_scan').get()?.baseline_done).toBe(1);
+    expect(database.prepare('SELECT count(*) n FROM vector_study').get()?.n).toBe(0);
+    expect(database.prepare("SELECT count(*) n FROM vector_usage WHERE role!='extract'").get()?.n).toBe(0);
     await run(9);
     const before=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
-      JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
+      JOIN vector_version v ON v.id=coalesce((SELECT version_id FROM vector_revisit WHERE item_id=i.id AND i.kind='forecast'),
+        (SELECT max(id) FROM vector_version WHERE item_id=i.id))
       WHERE i.kind IN ('forecast','profile') ORDER BY v.id`).all();
     const later=save(diary[5]);
     changeConnection(later,refs[4],'semantic',true);
     database.exec('UPDATE vector_revisit SET due=0');
     scheduleRevisit();
     await processVectorJob(live ? undefined : provider);
-    await run(1);
     const after=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
       JOIN vector_version v ON v.item_id=i.id WHERE i.kind!='observation' ORDER BY v.id`).all();
     if (live) {
@@ -145,12 +159,23 @@ test('архивный синтез хранит профиль и прогно�
       expect(before.some(({kind,edition})=>kind==='forecast' && edition===1)).toBe(true);
       return;
     }
+    const update=save(['Маяк · редакция и обратная связь','Александр Ветров попросил разделить проверку фактов и правки стиля. Согласовал оба списка по отдельности.']);
+    changeConnection(update,refs[0],'semantic',true);
+    changeConnection(update,refs[1],'semantic',true);
+    enqueue({root:update,question:'',selected:[{source:update,start:0,length:220}]},'',true,true,true);
+    await processVectorJob(provider);
+    await run(9);
     expect(slots.length).toBeGreaterThan(0);
     const profiles=before.filter(({kind})=>kind==='profile');
     expect(profiles.map(({payload})=>JSON.parse(String(payload)).title).sort()).toEqual(['Александр Ветров','Александр Сомов']);
     const profile=profiles.find(({payload})=>JSON.parse(String(payload)).title==='Александр Ветров')!;
     expect(database.prepare("SELECT count(*) n FROM vector_evidence WHERE result_version=? AND role='against'").get(profile.version)?.n).toBeGreaterThan(0);
     expect(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1 AND title LIKE '%Обычный день%'").get()?.n).toBe(0);
+    const updated=database.prepare('SELECT payload FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(profile.id);
+    expect(JSON.parse(String(updated?.payload))).toMatchObject({
+      summary:expect.stringContaining('фактическую проверку'),
+      aliases:['Саша Ветров'],sections:[{heading:'Мотивация и ценности',basis:'inference'}]
+    });
     const forecast=before.find(({kind,edition})=>kind==='forecast' && edition===1)!;
     expect(profile).toBeTruthy();
     expect(forecast).toBeTruthy();

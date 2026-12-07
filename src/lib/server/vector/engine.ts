@@ -86,7 +86,8 @@ type Draft<T> = {value:T;evidence:Evidence[];review?:{
   outcome?:{version:number;status:'supported'|'refuted'|'mixed'}
 }};
 const queueLimit = 32;
-const maxAttempts = 3;
+const retryDelays = [300000, 900000, 3600000, 21600000];
+const maxAttempts = retryDelays.length+1;
 
 const readJob = (id:string) => db().prepare('SELECT * FROM vector_job WHERE id=?').get(id) as Job|undefined;
 const queuedCount = () => Number(db().prepare("SELECT count(*) n FROM vector_job WHERE state IN ('queued','running','blocked')").get()?.n);
@@ -100,12 +101,15 @@ export function enqueue(spec:AnalysisSpec,approved:string,automatic=false,baseli
     if (!current.external || (automatic && !current.automatic) || !providerSettings().configured) {
       throw new KnowledgeError(409,'Настройте провайдера и явно разрешите внешнюю обработку.');
     }
-    const preview = contextPreview(spec,seed ? synthesisBudget() : previewBudget(),automatic);
+    const preview = contextPreview(spec,seed ? synthesisBudget() : previewBudget(),automatic,undefined,baseline && spec.selected.length>0);
     if (!automatic && preview.digest!==approved) throw new KnowledgeError(409,'Контекст изменился. Проверьте его заново.');
-    const digest = seed ? hash('synthesis:'+seed+':'+preview.digest) : baseline ? hash('baseline:'+preview.digest) : preview.digest;
+    const digest = baseline ? hash('baseline:'+preview.digest) : preview.digest;
     const database = db();
     const old = database.prepare("SELECT id FROM vector_job WHERE digest=? AND state IN ('queued','running','blocked','done')").get(digest);
-    if (old) return {id:String(old.id)};
+    if (old) {
+      if (seed) database.prepare('INSERT OR IGNORE INTO vector_synthesis VALUES(?,NULL)').run(seed);
+      return {id:String(old.id)};
+    }
     if (automatic) database.prepare(`UPDATE vector_job SET state='cancelled',updated_at=?
       WHERE root_kind=? AND root_id=? AND automatic=1 AND state IN ('queued','blocked')`).run(Date.now(),spec.root.kind,spec.root.id);
     if (queuedCount()>=queueLimit) throw new KnowledgeError(409,'Очередь заполнена. Отмените лишние задания.');
@@ -198,10 +202,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     ('horizon' in value && value.horizon && 'conditions' in value && value.conditions && 'scenarios' in value && Array.isArray(value.scenarios) && value.scenarios.length>=2)) && worthPublishing(review?.value) && Boolean(review?.cluster) &&
     new Set(evidence.map(({fragment})=>sourceKey(fragment.source))).size>=2)
     .sort((a,b)=>Object.values(b.review!.value!).reduce((x,y)=>x+y,0)-Object.values(a.review!.value!).reduce((x,y)=>x+y,0));
-  const freshWarning=(draft:typeof outputs[number])=> job.baseline && ['risk','forecast'].includes(draft.value.kind) &&
-    draft.review?.importance==='critical' && draft.review.value?.timeliness===3 && draft.review.value.evidence===3 &&
-    new Set(draft.evidence.filter(({fragment})=>(fragment.when ?? 0)>=now-7*86400000).map(({fragment})=>sourceKey(fragment.source))).size>=2;
-  const publications = new Set(job.baseline ? ranked.filter(freshWarning) : ranked);
+  const publications = new Set(ranked);
   for (const draft of [...ranked,...outputs.filter((item)=>!ranked.includes(item))]) {
     const {value,evidence,review} = draft;
     const cluster = review?.cluster ? uniqueTitle(review.cluster) : '';
@@ -210,10 +211,20 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     const profileTarget = value.profile?.prior ? database.prepare(`SELECT i.id,i.publication,v.id version,v.payload
       FROM vector_item i JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
       WHERE i.id=? AND i.kind='profile' AND i.origin='ai' AND i.merged_into IS NULL AND v.scrubbed=0`).get(value.profile.prior) : undefined;
-    if (value.profile?.prior && (!profileTarget || evidenceSourceCount(evidence.filter(({fragment,start,end,role})=>
-      role!=='against' && database.prepare(`SELECT 1 FROM vector_evidence WHERE result_version=? AND source_kind=?
-      AND source_id=? AND fragment_start>=0 AND fragment_start<? AND fragment_end>?`)
-        .get(profileTarget.version,fragment.source.kind,fragment.source.id,end,start)))<1)) continue;
+    const previousProfile = profileTarget ? JSON.parse(String(profileTarget.payload)) : undefined;
+    if (value.profile?.prior && (!profileTarget || previousProfile?.profileType!==value.profile.type ||
+        !evidence.some(({fragment,start,end,role})=>role!=='against' && database.prepare(`
+          SELECT 1 FROM vector_evidence e JOIN vector_dependency d ON d.result_version=e.result_version
+            AND d.source_kind=e.source_kind AND d.source_id=e.source_id
+          WHERE e.result_version=? AND e.role!='against' AND e.source_kind=? AND e.source_id=?
+            AND d.stamp=? AND e.fragment_start>=0 AND e.fragment_start<? AND e.fragment_end>?`)
+          .get(profileTarget.version,fragment.source.kind,fragment.source.id,fragment.stamp,end,start)))) continue;
+    const attestedName = (name:string) => {
+      const phrase = ' '+uniqueTitle(name)+' ';
+      return phrase.trim().length>0 && evidence.some(({fragment,start,end,role})=>role!=='against' &&
+        (' '+uniqueTitle(start<0 ? fragment.title : fragment.content.slice(start-fragment.offset,end-fragment.offset))+' ').includes(phrase));
+    };
+    if (value.profile?.type==='person' && !attestedName(value.title) && previousProfile?.title!==value.title) continue;
     const identity = value.profile ? ['profile',value.profile.type,uniqueTitle(value.profile.identity),
       [...new Set(evidence.filter(({role})=>role!=='against').map(({fragment})=>sourceKey(fragment.source)))].sort()] : autonomous
       ? [value.kind,cluster || uniqueTitle(value.title),...(cluster ? [] : [evidence.map((item)=>sourceKey(item.fragment.source)).sort()])]
@@ -243,7 +254,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     if (existing.has(identityInJob) || existing.has(fingerprint)) continue;
     existing.add(identityInJob);
     existing.add(fingerprint);
-    const publish = value.kind!=='profile' && (!job.baseline || publications.has(draft)) && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
+    const publish = !job.baseline && value.kind!=='profile' && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
       (!duplicate?.publication || duplicate.id===item?.id)));
     const id = item ? String(item.id) : randomUUID();
     existing.add(id);
@@ -259,8 +270,8 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
       WHERE e.result_version=? AND d.source_kind=? AND d.source_id=? AND d.stamp=?
         AND e.fragment_start<=? AND e.fragment_end>=?`)
         .get(profileTarget.version,fragment.source.kind,fragment.source.id,fragment.stamp,start,end))) continue;
-    const savedProfile = profileTarget ? JSON.parse(String(profileTarget.payload)) : {};
-    const aliases = value.profile ? [...new Set<string>([...(savedProfile.aliases ?? []),...value.profile.aliases])].slice(0,16) : undefined;
+    const aliases = value.profile ? [...new Set<string>([...(previousProfile?.aliases ?? []),
+      ...value.profile.aliases.filter(attestedName)])].slice(0,16) : undefined;
     const payload = JSON.stringify({...value,profile:undefined,profileType:value.profile?.type,aliases,importance,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
     const last = item ? database.prepare('SELECT id,payload FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(id) : undefined;
     if (last?.payload===payload && (!publish || item?.publication)) {
@@ -353,7 +364,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     if (!config.configured) throw new VectorFault('configuration');
     const provider = injected ?? compatibleProvider(config);
     let preview:ReturnType<typeof contextPreview>;
-    try { preview = contextPreview(spec,seed ? synthesisBudget() : previewBudget(),Boolean(job.automatic)); }
+    try { preview = contextPreview(spec,seed ? synthesisBudget() : previewBudget(),Boolean(job.automatic),undefined,Boolean(job.baseline && spec.selected.length)); }
     catch { throw new VectorFault('context'); }
     const sources = preview.fragments;
     const dependencyMap = new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
@@ -363,7 +374,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
         .some(({source,stamp})=>readVectorSource(source,true)?.stamp!==stamp))) throw new VectorFault('context');
     };
     const autonomous = Boolean(job.automatic && settings().autonomy_at);
-    const digest = seed ? hash('synthesis:'+seed+':'+preview.digest) : job.baseline ? hash('baseline:'+preview.digest) : preview.digest;
+    const digest = job.baseline ? hash('baseline:'+preview.digest) : preview.digest;
     if (job.digest!==digest) {
       if (!job.automatic || !autonomous) throw new VectorFault('context');
       const refreshed = transaction(db(),()=>{
@@ -389,7 +400,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. researchMemory — контекст научного сопоставления, не замена первичным свидетельствам. Для полноценной публикации добавь subject (конкретная область или ситуация), significance (что меняется в решении), narrative (связный материал до 4200 знаков).       Не повторяй заголовок в тексте. При сложной теме используй sections [{heading,text,basis}], где basis=observation|interpretation|inference|forecast|science.       Подбирай структуру по характеру задачи. Различай наблюдение, мнение владельца, проверяемую гипотезу и прогноз. Не диагностируй личности. Для прогноза добавь horizon и conditions, укажи последнюю точку, в которой можно повлиять на событие. Сравни реально конкурирующие сценарии в scenarios [{path,signal,window}], отметь наблюдаемый ранний сигнал и момент обновления. Отметь исходную дату прогноза через дату версии. Если всё известно только задним числом, не выдавай объяснение за предсказание.',
       critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update|retire,prior?,reason,urgent?}. При retire перемести устаревший вывод в историю только с новым проверяемым основанием; при update укажи ID материала и существенное изменение с новыми основаниями. Если общеизвестный механизм требует проверки, выбери researchIntent {field,lens} только из vocabulary, либо research — ID публичного вопроса. Никогда не передавай имена, даты, цитаты или свободный текст реестрам. Укажи importance ordinary|elevated|critical отдельно от уверенности, по последствиям и сроку действия. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. ownerInterpretations — мнение владельца, не установленный факт. Используй feedback как калибровку полезности, а не как критерий истины. При ошибке или опоздании сравни прогноз с тем, что было известно на момент выпуска. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку и в уже предоставленных свежих материалах нет ответа. Сначала используй новые записи. При сверке назови пропущенный сигнал, если это следует из источников, и отдели ошибку прогноза от ненаступившего условия. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
-    const synthesisPrompt = ' Сопоставь memory, прежние гипотезы и научные сведения с первичными цитатами и хронологией. Ищи опровержения и укажи практическое следствие. Для публикации дай subject, significance, narrative. Для прогноза дай horizon, conditions и минимум два scenarios [{path,signal,window}]. Не предсказывай уже случившееся. Допустим kind=profile с profile {type,identity,aliases,prior?}. Тип person|project|event|concept|question|other. identity — различающий контекст, включая роль, связи и ситуацию. Используй реальное имя при однозначности. prior — ID из memory только при доказанной идентичности. Процитируй прежнее свидетельство об идентичности и новое наблюдение. При сомнении сохрани отдельные сущности или оставь конкретный вопрос критику. summary — текущее понимание, sections [{heading,text,basis}] — только обоснованные разделы: ' + profileHeadings.join(', ') + '. basis: observation|interpretation|inference|forecast|science. Мотивы и механизмы — гипотезы. Научные основания только из исследований.';
+    const synthesisPrompt = ' Сопоставь memory, прежние гипотезы и научные сведения с первичными цитатами и хронологией. Ищи опровержения и укажи практическое следствие. Для публикации дай subject, significance, narrative. Для прогноза дай horizon, conditions и минимум два scenarios [{path,signal,window}]. Не предсказывай уже случившееся. Допустим kind=profile с profile {type,identity,aliases,prior?}. Тип person|project|event|concept|question|other. identity — различающий контекст, включая роль, связи и ситуацию. Используй реальное имя при однозначности. prior — ID из memory только при доказанной идентичности. Процитируй прежнее свидетельство об идентичности и новое наблюдение. При сомнении сохрани отдельные сущности или оставь конкретный вопрос критику. Сохраняй обоснованные детали из прежних разделов, явно пересматривай опровергнутые. Не дополняй имя отсутствующими частями. summary — текущее понимание, sections [{heading,text,basis}] — только обоснованные разделы: ' + profileHeadings.join(', ') + '. basis: observation|interpretation|inference|forecast|science. Для имени и каждого варианта дай точную цитату. Мотивы и механизмы — гипотезы. Научные основания только из исследований.';
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
       (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '');
     const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items}),
@@ -413,11 +424,18 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const extraction = seed || spec.question===revisitQuestion ? [] : (await structured(extractionSchema,'extract',supplied)).data.observations;
     const observations = extraction.map((value) => ({value:{...value,kind:'observation' as const},
       evidence:verifyEvidence(value.evidence,sources)})).filter((item) => item.evidence.length>0);
+    if (job.baseline) {
+      transaction(db(),()=>{
+        check();
+        persist(job,spec,[...dependencyMap.values()],false,observations,preview.truncated,autonomous);
+      });
+      return;
+    }
     const compact = observations.map(({value,evidence}) => ({title:value.title,summary:value.summary,origin:value.origin,occurred:value.occurred,
       sources:[...new Set(evidence.map(({fragment}) => fragment.key))]}));
     const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
       ...(autonomous ? {priorUnderstanding:prior} : {})});
-    const memory = seed ? fit(synthesisMemory(sources),(items)=>({...makeAnalysis([]),memory:items}),prompt('analyse'),config.inputBytes-650) : [];
+    const memory = seed ? fit(synthesisMemory(sources),(items)=>({...makeAnalysis([]),memory:items}),prompt('analyse'),config.inputBytes-1600) : [];
     for (const item of [...memory,...prior]) {
       const refs = db().prepare('SELECT source_kind kind,source_id id FROM vector_dependency WHERE result_version=?').all(item.version) as SourceRef[];
       for (const ref of refs) {
@@ -431,7 +449,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const analysisInput = (observed:typeof compact) => ({...makeAnalysis(observed),...(memory.length ? {memory} : {}),...(remembered.length ? {researchMemory:remembered} : {})});
     const passed = fit(compact,analysisInput,prompt('analyse'),config.inputBytes);
     const analysis = await structured(analysisSchema,'analyse',analysisInput(passed));
-    const machine = analysis.data.results.map((value) => ({value:{...value,origin:'inference' as const,sections:value.kind==='profile' ? profileHeadings.flatMap((heading)=>value.sections?.find((section)=>section.heading===heading) ?? []) : value.sections},
+    const machine = analysis.data.results.map((value) => ({value:{...value,origin:'inference' as const,sections:value.kind==='profile' ? profileHeadings.flatMap((heading)=>value.sections?.filter((section)=>section.heading===heading).slice(0,1).map((section)=>({...section,
+        basis:['Мотивация и ценности','Когнитивные и психологические механизмы'].includes(heading) ? 'inference' as const : section.basis})) ?? []) : value.sections},
       evidence:verifyEvidence(value.evidence,sources)})).filter(({value,evidence}) =>
         evidence.length>0 && (value.kind!=='profile' || Boolean(seed && value.profile && (!value.profile.prior || memory.some((prior)=>prior.kind==='profile' && prior.id===value.profile?.prior)))) && (value.kind!=='contradiction' || evidence.some(({role}) => role==='against') && evidence.some(({role}) => role!=='against')));
     const history = autonomous ? editorialHistory(sources.map(({source})=>source),machine.map(({value})=>value.title+' '+value.summary).join(' ')) : [];
@@ -476,7 +495,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const retry = job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
     const state = retry ? 'queued' : code==='budget' || code==='configuration' ? 'blocked' : 'failed';
     db().prepare(`UPDATE vector_job SET state=?,error=?,lease_until=?,updated_at=?
-      WHERE id=? AND state='running' AND lease_until=?`).run(state,code,retry ? Date.now()+300000 : null,Date.now(),job.id,job.lease_until);
+      WHERE id=? AND state='running' AND lease_until=?`).run(state,code,retry ? Date.now()+retryDelays[job.attempts-1] : null,Date.now(),job.id,job.lease_until);
   } finally { active = undefined; }
 }
 
@@ -494,7 +513,24 @@ export function scheduleRevisit(now=Date.now()) {
     db().prepare('DELETE FROM vector_revisit WHERE item_id=? AND version_id=?').run(row.item_id,row.version_id);
     return;
   }
-  enqueue({root,question:revisitQuestion,selected:[]},'',true,false,true);
+  const references = db().prepare(`WITH original AS (
+    SELECT source_kind kind,source_id id,min(fragment_start) start FROM vector_evidence
+    WHERE result_version=? GROUP BY source_kind,source_id
+  )
+  SELECT target_kind kind,target_id id,0 start FROM knowledge_connection c
+    JOIN original o ON o.kind=c.source_kind AND o.id=c.source_id
+  UNION SELECT source_kind,source_id,0 FROM knowledge_connection c
+    JOIN original o ON o.kind=c.target_kind AND o.id=c.target_id
+  UNION SELECT kind,id,start FROM original`).all(row.version_id) as (SourceRef & {start:number})[];
+  const selected = references.flatMap(({kind,id,start})=>{
+    if (kind===root.kind && id===root.id) return [];
+    const source={kind,id};
+    const current=readVectorSource(source,true);
+    return current?.mode==='full' ? [{source,start:Math.min(64000,Math.max(0,start)),length:290,when:current.time ?? 0}] : [];
+  }).sort((a,b)=>b.when-a.when).filter((value,index,all)=>
+    all.findIndex((other)=>sourceKey(other.source)===sourceKey(value.source))===index).slice(0,4)
+    .map(({source,start,length})=>({source,start,length}));
+  enqueue({root,question:revisitQuestion,selected},'',true,false,true);
   db().prepare('UPDATE vector_revisit SET due=? WHERE item_id=? AND version_id=?').run(now+86400000,row.item_id,row.version_id);
 }
 
