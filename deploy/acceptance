@@ -38,7 +38,7 @@ git cat-file -e "$target^{commit}"
 git archive "$target" | tar -xf - -C "$scratch"
 
 phase='сборка кандидата и проверка миграций на снимке'
-bash deploy/preflight backup "$state"
+bash deploy/preflight release "$state"
 # The live app stays running. The backup verifier rejects an inconsistent snapshot.
 bash deploy/intra backup "$report/snapshot" >"$report/backup.log" 2>&1
 if [[ -f .env.vector && ! -f "$report/snapshot/vector.env" ]]; then

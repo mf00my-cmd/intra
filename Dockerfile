@@ -11,9 +11,9 @@ RUN npm run build && npm prune --omit=dev && \
 
 FROM dependencies AS acceptance
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN npx playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+RUN npx playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node . .
-RUN mkdir -p /app/test-results /app/.svelte-kit && chown -R node:node /app
+RUN mkdir -p /app/test-results /app/.svelte-kit && chown node:node /app /app/test-results /app/.svelte-kit
 USER node
 RUN npm run build
 
