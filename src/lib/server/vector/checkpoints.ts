@@ -14,6 +14,10 @@ export function checkpointHash(input: unknown): string {
   return hash(JSON.stringify(input));
 }
 
+export function packetInputHash(input: {role:string;data:unknown;prompt:string;model:string;endpoint:string;output:number;reasoning:unknown;dependencies:unknown}): string {
+  return checkpointHash(input);
+}
+
 export function readCheckpoint(key: CheckpointKey): { raw: unknown; normalized: unknown } | undefined {
   const row = db().prepare(`SELECT raw_payload, normalized_payload FROM vector_stage_checkpoint
     WHERE job_id=? AND stage=? AND packet_id=? AND input_hash=? AND format_version=?`)
