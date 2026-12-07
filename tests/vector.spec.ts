@@ -239,6 +239,27 @@ test('очередь Вектора, происхождение, противо�
     expect(database.prepare('SELECT error FROM vector_job WHERE id=?').get(offline.id)?.error).toBe('network');
     expect(database.prepare('SELECT count(*) n FROM vector_usage WHERE job_id=?').get(offline.id)?.n).toBe(2);
 
+    const sourceCheckpointCount = (id:string) => Number(database.prepare(
+      "SELECT count(*) n FROM vector_checkpoint_dependency WHERE source_kind='entry' AND source_id=?").get(id)?.n);
+    const privacyEntry=create('notes','Контроль удаления','Маркер проекта изменился. Повторения пока нет.');
+    setPolicy(privacyEntry,'full');
+    const privacySpec={root:privacyEntry,question:'Контроль удаления контрольных точек',selected:[]};
+    const privacyJob=enqueue(privacySpec,previewJob(privacySpec).digest);
+    await processVectorJob({async complete(request) {
+      return {content:replies[request.role as keyof typeof replies],usage:{input:120,output:120}};
+    }});
+    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(privacyJob.id)?.state).toBe('done');
+    const beforeTrash=sourceCheckpointCount(privacyEntry.id);
+    expect(beforeTrash).toBeGreaterThan(0);
+    mutate({action:'state',ids:[privacyEntry.id],state:'trash'});
+    const inTrash=sourceCheckpointCount(privacyEntry.id);
+    expect(inTrash).toBe(beforeTrash);
+    mutate({action:'erase',id:privacyEntry.id,confirm:true});
+    const afterErase=sourceCheckpointCount(privacyEntry.id);
+    const remaining=checkpointCount('vector_stage_checkpoint',privacyJob.id);
+    console.log(JSON.stringify({test:'checkpoint-source-trash-erase',beforeTrash,inTrash,afterErase,remaining}));
+    expect(afterErase).toBe(0);
+    expect(remaining).toBe(0);
     mutate({action:'save',id:root.id,revision:1,title:'Новая редакция',document:note('Новые сведения.'),finish:true});
     expect(memoryDetail(result).item.review).toBe(1);
     expect(memoryDetail(result).evidence[0].quote).toBeTruthy();
