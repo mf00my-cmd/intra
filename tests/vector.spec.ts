@@ -214,6 +214,25 @@ test('очередь Вектора, происхождение, противо�
     expect(critiques).toBe(2);
     expect(recovery).toContainEqual(expect.objectContaining({stage:'critique',code:'review_indexes',attempt:1}));
     expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(repair.id)?.state).toBe('done');
+    const restartSpec={...spec,question:'Контроль повторной оплаты после отказа критика'};
+    const restart=enqueue(restartSpec,previewJob(restartSpec).digest);
+    const stageCalls:Record<string,number>={extract:0,analyse:0,critique:0};
+    let failCritique=true;
+    const restartProvider:AiProvider={async complete(request) {
+      stageCalls[request.role]=(stageCalls[request.role]??0)+1;
+      if(request.role==='critique' && failCritique) return {content:{reviews:[]},usage:{input:120,output:120}};
+      return {content:replies[request.role as keyof typeof replies],usage:{input:120,output:120}};
+    }};
+    await processVectorJob(restartProvider);
+    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(restart.id)?.state).toBe('failed');
+    const beforeRestart={...stageCalls};
+    failCritique=false;
+    resumeJob(restart.id);
+    await processVectorJob(restartProvider);
+    const delta={extract:stageCalls.extract-beforeRestart.extract,analyse:stageCalls.analyse-beforeRestart.analyse,critique:stageCalls.critique-beforeRestart.critique};
+    console.log(JSON.stringify({test:'checkpoint-restart-single-critique',beforeRestart,delta}));
+    expect(delta).toEqual({extract:0,analyse:0,critique:1});
+    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(restart.id)?.state).toBe('done');
     const offlineSpec = {...spec,question:'Ещё проверка'};
     const offline = enqueue(offlineSpec,previewJob(offlineSpec).digest);
     await processVectorJob({async complete() {throw new VectorFault('network',true,1);}});
