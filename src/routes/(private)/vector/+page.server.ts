@@ -10,6 +10,8 @@ const tabs = ['new','focus','working','history','profiles','directions','run','s
 export const load:PageServerLoad = ({url}) => {
   const requested = url.searchParams.get('tab') as typeof tabs[number];
   const tab = tabs.includes(requested) ? requested : 'new';
+  const previous = url.searchParams.get('return') as typeof tabs[number];
+  const settingsReturn = previous !== 'settings' && tabs.includes(previous) ? previous : 'new';
   const page = pageNumber(url.searchParams.get('p'));
   const config = providerSettings();
   const jobs = (tab==='settings' ? db().prepare(`SELECT id,state,stage,error,created_at,updated_at,automatic
@@ -30,7 +32,7 @@ export const load:PageServerLoad = ({url}) => {
   const sources = ['run','settings'].includes(tab) ? findVectorSources('') : [];
   const selectedKind = url.searchParams.get('kind');
   const selectedId = url.searchParams.get('source');
-  return {tab,page,feed: ['settings','run'].includes(tab) ? {items:[],more:false} : feed(tab,page),
+  return {tab,settingsReturn,page,feed: ['settings','run'].includes(tab) ? {items:[],more:false} : feed(tab,page),
     settings:settings(),available:config.configured,models:config.models,usage:usageTotals(),budget:config.budget,
     requestLimit:config.requests,jobs,probe,activity,sources,selectedKind,selectedId};
 };

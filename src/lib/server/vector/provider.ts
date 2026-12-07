@@ -30,6 +30,10 @@ function numberEnv(name:string,fallback:number,min:number,max:number,integer=tru
   return value;
 }
 const permittedModel = (value:string|undefined) => Boolean(value && /^[a-zA-Z0-9._:/-]{1,120}$/.test(value));
+const yandexHost = 'ai.api.cloud.yandex.net';
+const yandexFolder = (model:string) => /^gpt:\/\/([a-z0-9-]+)\//i.exec(model)?.[1];
+const effort = z.enum(['none','minimal','low','medium','high','xhigh']);
+
 export function providerSettings() {
   const endpoint = process.env.INTRA_VECTOR_ENDPOINT?.trim();
   let key = process.env.INTRA_VECTOR_KEY?.trim();
@@ -48,17 +52,21 @@ export function providerSettings() {
     if (url.protocol==='https:' && !url.username && !url.password && !url.hash && !url.search)
       target = url;
   } catch { /* Missing configuration is shown in diagnostics. */ }
+  const yandex = target?.hostname === yandexHost;
+  const reasoning = process.env.INTRA_VECTOR_REASONING_EFFORT?.trim();
+  const reasoningEffort = reasoning ? effort.safeParse(reasoning).data : undefined;
   const inputPrice = numberEnv('INTRA_VECTOR_INPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const outputPrice = numberEnv('INTRA_VECTOR_OUTPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const budget = numberEnv('INTRA_VECTOR_MONTHLY_RUB',0,0,2000,false);
   const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100,1,10000);
   const priced = inputPrice>=0 && outputPrice>=0;
-  const configured = Boolean(target && key && Object.values(models).every(permittedModel) && priced &&
+  const configured = Boolean(target && key && Object.values(models).every(permittedModel) && priced && (!reasoning || reasoningEffort) &&
+    (!yandex || Object.values(models).every(yandexFolder)) &&
     (budget>0 || inputPrice===0 && outputPrice===0));
-  return {configured,target,key,models,priced,budget,requests,inputPrice,outputPrice,
+  return {configured,target,key,models,yandex,reasoningEffort,priced,budget,requests,inputPrice,outputPrice,
     inputBytes:numberEnv('INTRA_VECTOR_INPUT_BYTES',12000,4096,24000),
     output:numberEnv('INTRA_VECTOR_OUTPUT_TOKENS',1600,256,3000),
-    timeout:numberEnv('INTRA_VECTOR_TIMEOUT_MS',20000,1000,45000)};
+    timeout:numberEnv('INTRA_VECTOR_TIMEOUT_MS',yandex ? 120000 : 20000,1000,180000)};
 }
 type Configuration = ReturnType<typeof providerSettings>;
 
@@ -92,9 +100,19 @@ export function compatibleProvider(config:Configuration):AiProvider {
     const timeout = AbortSignal.timeout(config.timeout);
     const signal = request.signal ? AbortSignal.any([request.signal,timeout]) : timeout;
     try {
-      const result = await fetch(config.target,{method:'POST',redirect:'error',signal,headers:{
-        Authorization:'Bearer ' + config.key,'Content-Type':'application/json'
-      },body:JSON.stringify({model:request.model,temperature:0,max_tokens:request.maxOutput,
+      const headers = new Headers({'Content-Type':'application/json',Authorization:'Bearer ' + config.key});
+      if (config.yandex) {
+        const folder = yandexFolder(request.model);
+        if (!folder) throw new VectorFault('configuration');
+        headers.set('Authorization','Api-Key ' + config.key);
+        headers.set('OpenAI-Project',folder);
+        headers.set('x-data-logging-enabled','false');
+      }
+      const generation = config.yandex || config.reasoningEffort
+        ? {max_completion_tokens:request.maxOutput,reasoning_effort:config.reasoningEffort}
+        : {temperature:0,max_tokens:request.maxOutput};
+      const result = await fetch(config.target,{method:'POST',redirect:'error',signal,headers,
+        body:JSON.stringify({model:request.model,...generation,
         response_format:{type:'json_object'},messages:[
           {role:'system',content:request.system},{role:'user',content:JSON.stringify(request.data)}
         ]})});

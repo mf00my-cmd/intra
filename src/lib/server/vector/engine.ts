@@ -53,7 +53,7 @@ type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'s
 type Draft<T> = {value:T;evidence:Evidence[]};
 const queueLimit = 32;
 const maxAttempts = 3;
-const lease = 10*60*1000;
+
 const readJob = (id:string) => db().prepare('SELECT * FROM vector_job WHERE id=?').get(id) as Job|undefined;
 const queuedCount = () => Number(db().prepare("SELECT count(*) n FROM vector_job WHERE state IN ('queued','running','blocked')").get()?.n);
 const previewBudget = () => Math.floor(providerSettings().inputBytes*0.43);
@@ -104,7 +104,7 @@ export function resumeJob(id:string) {
     .run(Date.now(),id);
 }
 
-function claimJob(now:number) {
+function claimJob(now:number,lease:number) {
   return transaction(db(),() => {
     const database = db();
     if (settings().paused || !settings().external) return undefined;
@@ -186,13 +186,13 @@ function persist(job:Job,spec:AnalysisSpec,sources:VectorFragment[],outputs:Draf
 let active:{id:string;controller:AbortController}|undefined;
 export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
   if (active) return;
-  const job = claimJob(now);
+  const config = providerSettings();
+  const job = claimJob(now,Math.max(600000,6*config.timeout+60000));
   if (!job) return;
   const controller = new AbortController();
   active = {id:job.id,controller};
   try {
     const spec = analysisSpec.parse(JSON.parse(job.specification));
-    const config = providerSettings();
     if (!config.configured) throw new VectorFault('configuration');
     const provider = injected ?? compatibleProvider(config);
     let preview:ReturnType<typeof contextPreview>;

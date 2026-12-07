@@ -81,7 +81,7 @@ export const POST:RequestHandler = async ({request,url}) => {
       case 'probe': {
         const config = providerSettings();
         try {
-          const result = await meteredCall(config,compatibleProvider(config),{role:'probe',model:config.models.probe,maxOutput:32,
+          const result = await meteredCall(config,compatibleProvider(config),{role:'probe',model:config.models.probe,maxOutput:config.yandex || config.reasoningEffort ? config.output : 32,
             system:'Connection check. Return JSON {"ok":true}.',data:{}},null,()=>undefined);
           if (!z.object({ok:z.literal(true)}).safeParse(result).success) throw new VectorFault('response');
           db().prepare("UPDATE vector_settings SET probe_status='ok',probe_at=? WHERE id=1").run(Date.now());
