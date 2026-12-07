@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+target=${1:-}
+host=${2:-}
+mode=${3:-}
+[[ $EUID == 0 && "$target" =~ ^[0-9a-f]{40}$ && "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+[[ -z "$mode" || "$mode" == --github ]]
+[[ $(stat -c %U /opt/intra) == intra-deploy ]]
+id intra-release >/dev/null
+[[ $(stat -c '%u:%a' /root/intra-actions) =~ ^0:(400|600)$ ]]
+# Read Git objects through the existing read-only Deploy Key.
+repository=(runuser -u intra-deploy -- git -C /opt/intra)
+"${repository[@]}" fetch --quiet origin refs/heads/main
+[[ "$target" == "$("${repository[@]}" rev-parse FETCH_HEAD)" ]]
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+for name in release release-gate backup-rotate check-restore intra-backup.service intra-backup.timer; do
+  "${repository[@]}" show "$target:deploy/$name" > "$stage/$name"
+done
+for name in release release-gate backup-rotate check-restore; do bash -n "$stage/$name"; done
+visudo -c >/dev/null
+[[ $(cat /etc/intra/deploy-user) == intra-deploy ]]
+runuser -u intra-release -- sudo -n -l -u intra-deploy /usr/local/libexec/intra-release >/dev/null
+install -d -o root -g root -m 755 /usr/local/libexec /etc/intra/keys
+install -d -o intra-deploy -g intra-deploy -m 700 /var/lib/intra-ops
+for name in release release-gate backup-rotate check-restore; do
+  install -o root -g root -m 755 "$stage/$name" "/usr/local/libexec/intra-$name"
+done
+install -o root -g root -m 644 "$stage"/intra-backup.{service,timer} /etc/systemd/system/
+read -r keytype public _ < <(ssh-keygen -y -f /root/intra-actions)
+printf 'restrict,command="/usr/local/libexec/intra-release-gate" %s %s\n' "$keytype" "$public" > "$stage/key"
+install -o root -g root -m 644 "$stage/key" /etc/intra/keys/intra-release
+cat > "$stage/ssh" <<'SSH'
+Match User intra-release
+    AuthorizedKeysFile /etc/intra/keys/intra-release
+    AuthenticationMethods publickey
+    ForceCommand /usr/local/libexec/intra-release-gate
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+Match all
+SSH
+dropin=/etc/ssh/sshd_config.d/60-intra-release.conf
+if [[ -f "$dropin" ]]; then cp -p -- "$dropin" "$stage/previous"; fi
+install -o root -g root -m 644 "$stage/ssh" "$dropin"
+if ! sshd -t || ! sshd -T -C "user=intra-release,host=$host,addr=127.0.0.1" > "$stage/effective" ||
+   ! grep -Fxq 'forcecommand /usr/local/libexec/intra-release-gate' "$stage/effective" ||
+   ! grep -Fxq 'authorizedkeysfile /etc/intra/keys/intra-release' "$stage/effective"; then
+  if [[ -f "$stage/previous" ]]; then cp -p -- "$stage/previous" "$dropin"; else rm -f -- "$dropin"; fi
+  exit 1
+fi
+systemctl reload ssh
+systemctl daemon-reload
+systemctl enable --now intra-backup.timer
+if [[ "$mode" == --github ]]; then
+  gh auth status --hostname github.com
+  repo=mf00my-cmd/intra
+  if ! gh api "repos/$repo/environments/intra-production" --jq .name >/dev/null 2>"$stage/github-error"; then
+    if ! grep -Fq '(HTTP 404)' "$stage/github-error"; then
+      cat "$stage/github-error" >&2
+      exit 1
+    fi
+    gh api -X PUT "repos/$repo/environments/intra-production" \
+      --input - --jq .name >/dev/null <<'JSON'
+{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+JSON
+  fi
+  if [[ $(gh api "repos/$repo/environments/intra-production" --jq '.deployment_branch_policy.custom_branch_policies') == true ]] &&
+     ! gh api "repos/$repo/environments/intra-production/deployment-branch-policies" --jq '.branch_policies[].name' | grep -Fxq main; then
+    gh api -X POST "repos/$repo/environments/intra-production/deployment-branch-policies" -f name=main -f type=branch --jq .name >/dev/null
+  fi
+  read -r keytype public _ < /etc/ssh/ssh_host_ed25519_key.pub
+  printf '%s %s %s\n' "$host" "$keytype" "$public" | gh secret set INTRA_DEPLOY_KNOWN_HOSTS -R "$repo" -e intra-production
+  gh secret set INTRA_DEPLOY_KEY -R "$repo" -e intra-production < /root/intra-actions
+  printf '%s' "$host" | gh secret set INTRA_DEPLOY_HOST -R "$repo" -e intra-production
+fi
+printf '%s\n' 'Настройка INTRA применена. Развёртывание не запускалось.'

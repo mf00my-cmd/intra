@@ -166,7 +166,7 @@
       <h2>Передача данных</h2>
       <form class="stack-form vector-preferences" onsubmit={(event) => { event.preventDefault(); update({action:'autonomy',enabled:external,push:notifications,paused},'Настройки сохранены.'); }}>
         <label><input type="checkbox" bind:checked={external} /> Разрешить Вектору фоновый анализ тем, записей, задач, материалов, ориентиров и архива у настроенного провайдера</label>
-        <p class="task-meta">Скрытые ветки, корзина и закрытые источники исключаются. Действующие лимиты расходов сохраняются.</p>
+        <p class="task-meta">Скрытые ветки входят в фоновый анализ. Корзина и закрытые источники исключаются. Действующие лимиты расходов сохраняются.</p>
         <label><input type="checkbox" bind:checked={notifications} disabled={!external} /> Уведомлять о значимых результатах на устройствах с активной подпиской</label>
         <label><input type="checkbox" bind:checked={paused} /> Приостановить обработку</label>
         <button class="quiet" disabled={busy}>Сохранить разрешения</button>

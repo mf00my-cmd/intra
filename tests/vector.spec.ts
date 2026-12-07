@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { db } from '../src/lib/server/db';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
-import { contextPreview,setPolicy } from '../src/lib/server/vector/context';
+import { contextPreview,setPolicy,type AnalysisSpec } from '../src/lib/server/vector/context';
 import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
 import { availableQuestions,respondToQuestion } from '../src/lib/server/vector/initiatives';
 import { memoryDetail } from '../src/lib/server/vector/memory';
 import { mutate } from '../src/lib/server/library';
+import { changeConnection } from '../src/lib/server/connections';
 import { type AiProvider,VectorFault,compatibleProvider,providerSettings } from '../src/lib/server/vector/provider';
 import { openDatabase } from '../scripts/database.mjs';
 import { spawnSync } from 'node:child_process';
@@ -188,7 +189,8 @@ test('очередь Вектора, происхождение, противо�
       const spec = {root:lead,question:'',selected:[]};
       const preview = contextPreview(spec,5100,true);
       expect(preview.fragments.some(({source})=>source.id===archived.id)).toBe(true);
-      expect(preview.fragments.some(({source})=>source.id===hidden.id || source.id===restricted.id)).toBe(false);
+      expect(contextPreview({root:hidden,question:'',selected:[]},5100,true).fragments[0]?.source.id).toBe(hidden.id);
+      expect(preview.fragments.some(({source})=>source.id===restricted.id)).toBe(false);
       const forecastJob = enqueue(spec,'',true);
       const priority = {novelty:3,significance:3,timeliness:3,evidence:2,actionability:3};
       type Source = {key:string;title:string;content:string};
@@ -211,13 +213,29 @@ test('очередь Вектора, происхождение, противо�
         return {content:{reviews:[{index:0,accept:true,limitations:'Открытая дата.',against:[],value:priority,cluster:'зависимость запуска от поставки',
           question:{prompt:'Есть ли резервный поставщик для запуска?',reason:'Резерв снизит риск переноса.'}}]}};
       }};
+      const quiet = enqueue({root:archived,question:'',selected:[]},'',true,true);
+      database.prepare("UPDATE vector_job SET state='running',attempts=1,lease_until=? WHERE id=?").run(baseline-1,quiet.id);
+      await processVectorJob(initialProvider,baseline+1000);
+      expect(database.prepare('SELECT state,attempts FROM vector_job WHERE id=?').get(quiet.id)).toEqual({state:'done',attempts:2});
+      expect(database.prepare('SELECT count(*) n FROM vector_notification').get()?.n).toBe(0);
+      expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(0);
+      expect(availableQuestions()).toEqual([]);
       await processVectorJob(initialProvider,baseline+130000);
       expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(forecastJob.id)).toEqual({state:'done',error:null});
       const original = database.prepare("SELECT id FROM vector_item WHERE kind='forecast' AND publication=1").get()!;
       expect(original).toBeTruthy();
       const duplicateSpec = {root:archived,question:'',selected:[]};
       enqueue(duplicateSpec,'',true);
-      await processVectorJob(initialProvider,baseline+130000);
+      await processVectorJob({async complete(request) {
+        const response = await initialProvider.complete(request);
+        if (request.role==='analyse') {
+          const body = response.content as {results:{title:string;kind:string}[]};
+          body.results[0].title = 'Угроза сдвига сроков';
+          body.results[0].kind = 'risk';
+        }
+        return response;
+      }},baseline+130000);
+      expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='risk' AND publication=1").get()?.n).toBe(0);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(1);
       const originalVersion = memoryDetail(String(original.id)).selected;
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE title='Один поставщик' AND publication=0").get()?.n).toBe(1);
@@ -251,6 +269,41 @@ test('очередь Вектора, происхождение, противо�
       expect(availableQuestions()).toEqual([]);
       expect(database.prepare("SELECT count(*) n FROM entry WHERE plain='Резерв пока согласовывается.'").get()?.n).toBe(1);
     });
+    await test.step('межтематический контекст и слепые срезы для разных сценариев', async () => {
+      database.exec("INSERT INTO section(id,name,icon,position,visibility) VALUES('blind-a','Бюджет','other',10,'visible'),('blind-b','Контракты','other',20,'hidden')");
+      for (const [label,signal,context,outcome] of [
+        ['Резерв', 'Платёж обязателен через четыре дня.', 'Клиент отложил решение и не подтвердил сумму.', 'Платёж перенесён.'],
+        ['Сбои', 'Сбои заметили в три понедельника.', 'Регламентные работы проходят одновременно со сбоями.', 'Сбой повторился в среду после переноса работ.'],
+        ['График', 'В плане снова ночные смены.', 'Ориентир — отказаться от регулярных ночных смен.', 'Согласовали новый ориентир.']
+      ]) {
+        const root = create('blind-a',label+' · сигнал',signal);
+        const clue = create('blind-b',label+' · контекст',context);
+        changeConnection(root,clue,'semantic',true);
+        const query = {root,question:label,selected:[]};
+        const live = contextPreview(query,5300,true);
+        expect(live.fragments.some(({source})=>source.id===clue.id)).toBe(true);
+        const cutoff = Date.now();
+        const future = create('blind-b',label+' · итог',outcome);
+        database.prepare('UPDATE entry SET updated_at=? WHERE id=?').run(cutoff+1000,future.id);
+        const replay = contextPreview(query,5300,true,cutoff);
+        expect(replay.fragments.some(({source})=>source.id===clue.id)).toBe(true);
+        expect(replay.fragments.some(({source})=>source.id===future.id)).toBe(false);
+      }
+    });
+    await test.step('сохранённая позиция фонового анализа длинной записи', () => {
+      const long = create('notes','Длинный источник','Начало. '+ 'Текст. '.repeat(180)+'Существенный признак после первой порции.');
+      database.exec('DELETE FROM vector_study; UPDATE vector_scan SET baseline_done=1,event_cursor=(SELECT max(id) FROM knowledge_event)');
+      const now = Date.now()+600000;
+      database.prepare("INSERT INTO vector_study(kind,source_id,ready_at) VALUES('entry',?,?)").run(long.id,now);
+      const selected:AnalysisSpec[] = [];
+      scheduleAutonomy(true,(spec)=>selected.push(spec),now);
+      expect(selected[0]?.selected[0]?.start).toBe(0);
+      expect(database.prepare('SELECT next_offset FROM vector_study WHERE source_id=?').get(long.id)?.next_offset).toBe(1000);
+      scheduleAutonomy(true,(spec)=>selected.push(spec),now+1);
+      expect(selected[1]?.selected[0]?.start).toBe(1000);
+      expect(contextPreview(selected[1],5100,true).fragments[0]?.content).toContain('Существенный признак');
+      expect(database.prepare('SELECT 1 FROM vector_study WHERE source_id=?').get(long.id)).toBeUndefined();
+    });
     database.close();
   } finally {
     for (const key of keys) {
@@ -260,7 +313,7 @@ test('очередь Вектора, происхождение, противо�
   }
 });
 
-test('миграции 011 и 012 сохраняют прежние данные, согласие и восстановление', () => {
+test('миграции 011–013 сохраняют прежние данные, согласие и восстановление', () => {
   const folder = mkdtempSync(join(tmpdir(),'intra-vector-migrate-'));
   const originals = {db:process.env.INTRA_DB,migrations:process.env.INTRA_MIGRATIONS};
   try {
@@ -309,6 +362,12 @@ test('миграции 011 и 012 сохраняют прежние данные
     expect(stage08.prepare("SELECT mode FROM vector_policy WHERE object_id='n'").get()?.mode).toBe('closed');
     expect(stage08.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     stage08.close();
+    copyFileSync('migrations/013-vector-operations.sql',join(migrations,'013-vector-operations.sql'));
+    const operations = openDatabase();
+    expect(snapshot(operations)).toEqual(expected);
+    expect(operations.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    expect(operations.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    operations.close();
   } finally {
     if (originals.db===undefined) delete process.env.INTRA_DB; else process.env.INTRA_DB=originals.db;
     if (originals.migrations===undefined) delete process.env.INTRA_MIGRATIONS; else process.env.INTRA_MIGRATIONS=originals.migrations;

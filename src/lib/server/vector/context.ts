@@ -26,12 +26,12 @@ export const setPolicy = (ref:SourceRef,mode:PrivacyMode|null) => {
   else db().prepare('INSERT INTO vector_policy VALUES(?,?,?) ON CONFLICT(kind,object_id) DO UPDATE SET mode=excluded.mode').run(ref.kind,ref.id,mode);
   if (settings().autonomy_at) {
     if (ref.kind==='section') db().prepare('UPDATE vector_scan SET baseline_cursor=0,baseline_done=0 WHERE id=1').run();
-    else db().prepare(`INSERT INTO vector_study VALUES(?,?,?) ON CONFLICT(kind,source_id) DO UPDATE SET ready_at=excluded.ready_at`)
+    else db().prepare(`INSERT INTO vector_study(kind,source_id,ready_at) VALUES(?,?,?) ON CONFLICT(kind,source_id) DO UPDATE SET ready_at=excluded.ready_at`)
       .run(ref.kind,ref.id,Date.now());
   }
 };
 
-export function policyFor(ref:SourceRef,section?:string|null,inheritedDefault:PrivacyMode='closed'):PrivacyMode {
+export function policyFor(ref:SourceRef,section?:string|null,inheritedDefault:PrivacyMode='closed',includeHidden=false):PrivacyMode {
   const direct = configuredPolicy(ref);
   if (direct === 'closed') return 'closed';
   if (!section) return direct ?? inheritedDefault;
@@ -40,7 +40,7 @@ export function policyFor(ref:SourceRef,section?:string|null,inheritedDefault:Pr
     WHERE s.parent_id IS NOT NULL AND t.depth<100
   ) SELECT s.visibility,p.mode,t.depth FROM tree t JOIN section s ON s.id=t.id
     LEFT JOIN vector_policy p ON p.kind='section' AND p.object_id=s.id ORDER BY depth`).all(section);
-  if (!policies.length || policies.some((row) => row.visibility !== 'visible' || row.mode === 'closed' || row.depth === 100)) return 'closed';
+  if (!policies.length || policies.some((row) => (!includeHidden && row.visibility!=='visible') || row.mode === 'closed' || row.depth === 100)) return 'closed';
   const inherited = policies.filter((row) => row.mode);
   // A descendant can narrow an explicit ancestor's permission.
   const available = [...inherited.map((row) => row.mode as PrivacyMode), ...(direct ? [direct] : [])];
@@ -52,19 +52,20 @@ const reads:Record<SourceRef['kind'],string> = {
   entry:`SELECT title,substr(plain,1,65601) text,updated_at time,revision,section_id section
     FROM entry WHERE id=? AND draft=0 AND state IN ('active','archive') AND id IN (SELECT id FROM visible_entry)`,
   section:`SELECT name title,'' text,created_at time,NULL revision,id section FROM section
-    WHERE id=? AND id IN (SELECT id FROM visible_section)`,
-  task:`SELECT title,description text,updated_at time,NULL revision FROM task WHERE id=? AND state IN ('active','archive')`,
-  material:`SELECT title,description text,updated_at time,NULL revision FROM material WHERE id=? AND state='active'`,
-  vector:`SELECT i.title,coalesce(json_extract(v.payload,'$.summary'),'') text,i.updated_at time,NULL revision
+    WHERE id=? AND visibility!='trash' AND id IN (SELECT id FROM visible_section)`,
+  task:`SELECT title,substr(description,1,65601) text,updated_at time,NULL revision FROM task WHERE id=? AND state IN ('active','archive')`,
+  material:`SELECT title,substr(description,1,65601) text,updated_at time,NULL revision FROM material WHERE id=? AND state='active'`,
+  vector:`SELECT i.title,substr(coalesce(json_extract(v.payload,'$.summary'),''),1,65601) text,i.updated_at time,NULL revision
     FROM vector_item i JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
     WHERE i.id=? AND i.kind='direction' AND i.origin='owner' AND i.merged_into IS NULL`
 };
 export function readVectorSource(ref:SourceRef, autonomous=false) {
-  const record = db().prepare(reads[ref.kind]).get(ref.id) as Omit<SourceRow,keyof SourceRef|'mode'|'stamp'>|undefined;
+  const query = autonomous ? reads[ref.kind].replace('visible_entry','live_entry').replace('visible_section','live_section') : reads[ref.kind];
+  const record = db().prepare(query).get(ref.id) as Omit<SourceRow,keyof SourceRef|'mode'|'stamp'>|undefined;
   if (!record) return undefined;
   if (!autonomous && (ref.kind==='entry' || ref.kind==='task') &&
       db().prepare('SELECT state FROM '+ref.kind+' WHERE id=?').get(ref.id)?.state==='archive') return undefined;
-  const mode = policyFor(ref,record.section,settings().autonomy_at ? 'full' : 'closed');
+  const mode = policyFor(ref,record.section,settings().autonomy_at ? 'full' : 'closed',autonomous);
   const stamp = hash(JSON.stringify([ref.kind,ref.id,record.revision,record.time,record.section,record.title,record.text,mode]));
   return {...record,kind:ref.kind,id:ref.id,mode,stamp};
 }
@@ -81,20 +82,22 @@ const match = (words:string[], operator:string) => words.map((word) => '"' + wor
 export function findVectorSources(query:string,limit=20,autonomous=false,asOf=Number.MAX_SAFE_INTEGER):RankedSource[] {
   const words = tokens(query);
   const candidates:RankedSource[] = [];
+  const entries = autonomous ? 'live_entry' : 'visible_entry';
+  const sectionView = autonomous ? 'live_section' : 'visible_section';
   if (words.length) {
     for (const [kind,table] of [['entry','entry'],['task','task'],['material','material']] as const) {
       const rows = db().prepare(`SELECT t.id,t.title,t.updated_at `+' "when" '+`FROM ${table}_fts
         JOIN ${table} t ON t.rowid=${table}_fts.rowid WHERE ${table}_fts MATCH ? AND (t.state='active' OR (? AND t.state='archive')) AND t.updated_at<=?
-        ${kind==='entry' ? 'AND draft=0 AND id IN (SELECT id FROM visible_entry)' : ''} ORDER BY rank,t.id LIMIT ?`)
+        ${kind==='entry' ? `AND draft=0 AND id IN (SELECT id FROM ${entries})` : ''} ORDER BY rank,t.id LIMIT ?`)
         .all(match(words,' OR '),Number(autonomous && kind!=='material'),asOf,limit) as Omit<RankedSource,'kind'>[];
       candidates.push(...rows.map((row) => ({...row,kind})));
     }
   } else {
     const rows = db().prepare(`SELECT id,title,updated_at "when" FROM entry WHERE state='active' AND draft=0
-      AND id IN (SELECT id FROM visible_entry) ORDER BY updated_at DESC LIMIT ?`).all(limit) as Omit<RankedSource,'kind'>[];
+      AND id IN (SELECT id FROM ${entries}) ORDER BY updated_at DESC LIMIT ?`).all(limit) as Omit<RankedSource,'kind'>[];
     candidates.push(...rows.map((row) => ({...row,kind:'entry' as const})));
   }
-  const sections = db().prepare(`SELECT id,name title,created_at "when" FROM section WHERE id IN (SELECT id FROM visible_section)
+  const sections = db().prepare(`SELECT id,name title,created_at "when" FROM section WHERE visibility!='trash' AND id IN (SELECT id FROM ${sectionView})
     AND instr(intra_fold(name),intra_fold(?))>0 ORDER BY position,id LIMIT ?`).all(query,limit) as Omit<RankedSource,'kind'>[];
   const directions = db().prepare(`SELECT id,title,updated_at "when" FROM vector_item WHERE kind='direction'
     AND merged_into IS NULL AND updated_at<=? AND instr(intra_fold(title),intra_fold(?))>0 ORDER BY updated_at DESC LIMIT 3`)
@@ -121,20 +124,30 @@ export type VectorFragment = {
 export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=false,asOf=Number.MAX_SAFE_INTEGER) {
   const spec = analysisSpec.parse(input);
   const autonomous = automatic && Boolean(settings().autonomy_at);
-  const root = readVectorSource(spec.root,autonomous);
-  if (!root || (root.time ?? 0)>asOf || root.mode === 'closed') throw new KnowledgeError(409,'Откройте доступ к выбранному источнику в настройках Вектора.');
+  const futureChange = asOf===Number.MAX_SAFE_INTEGER ? null : db().prepare(`SELECT 1 FROM knowledge_event
+    WHERE object_kind=? AND object_id=? AND at>? AND action IN ('created','edited','moved','restored','version_restored') LIMIT 1`);
+  const readAtCutoff = (ref:SourceRef) => {
+    const row = readVectorSource(ref,autonomous);
+    return row && (row.time ?? 0)<=asOf && !futureChange?.get(ref.kind,ref.id,asOf) ? row : undefined;
+  };
+  const root = readAtCutoff(spec.root);
+  if (!root || root.mode === 'closed') throw new KnowledgeError(409,'Откройте доступ к выбранному источнику в настройках Вектора.');
   const initial = (automatic && !autonomous) || asOf!==Number.MAX_SAFE_INTEGER ? [] : extractContext(spec.root,{depth:Math.min(2,contextLimits.depth),limit:Math.min(16,contextLimits.objects),includeArchive:autonomous});
   const localMatches = automatic && !autonomous ? [] : findVectorSources(spec.question || root.title || root.text.slice(0,180),12,autonomous,asOf);
   const directions = autonomous ? db().prepare(`SELECT id,'vector' kind FROM vector_item WHERE kind='direction'
     AND origin='owner' AND merged_into IS NULL AND updated_at<=? ORDER BY updated_at DESC,id LIMIT 2`).all(asOf) as SourceRef[] : [];
-  const references = [spec.root,...spec.selected.map((s) => s.source),...directions,...((!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),...localMatches,...('objects' in initial ? initial.objects : [])]
+  const linked = 'objects' in initial ? initial.objects.filter((item)=>sourceKey(item)!==sourceKey(spec.root)) : [];
+  const related = [...localMatches.slice(0,3),...linked.slice(0,3),...directions,
+    ...((!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),
+    ...localMatches.slice(3),...linked.slice(3)];
+  const references = [spec.root,...spec.selected.map((s) => s.source),...related]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
   const fragments:VectorFragment[] = [];
   let truncated = ('truncated' in initial && initial.truncated) || unique.size > 10;
   for (const ref of unique.values()) {
-    const row = readVectorSource(ref,autonomous);
-    if (!row || (row.time ?? 0)>asOf || row.mode === 'closed' || (automatic && row.mode !== 'full')) { truncated = true; continue; }
+    const row = readAtCutoff(ref);
+    if (!row || row.mode === 'closed' || (automatic && row.mode !== 'full')) { truncated = true; continue; }
     const picked = spec.selected.find((choice) => sourceKey(choice.source) === sourceKey(ref));
     if (row.mode === 'selected' && !picked) { truncated = true; continue; }
     if (fragments.length >= 10) { truncated = true; break; }

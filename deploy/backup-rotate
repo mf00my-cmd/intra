@@ -31,6 +31,7 @@ stopped=true
 bash deploy/intra backup "$pending" --stopped
 "${compose[@]}" start app
 stopped=false
+/usr/local/libexec/intra-check-restore "$pending"
 mv -T "$pending" "$final"
 
 # Only remove obsolete, verified daily snapshots after the new verified snapshot is published.

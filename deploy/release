@@ -14,13 +14,22 @@ if [[ -e "$state/pending" ]]; then
   exit 1
 fi
 restore_previous=false
+checkout_changed=false
+restore_checkout() {
+  [[ "$checkout_changed" == true ]] || return 0
+  if [[ -n "$branch" ]]; then
+    git switch --quiet "$branch"
+  else
+    git switch --quiet --detach "$current"
+  fi
+}
 finish() {
   local result=$?
   trap - EXIT INT TERM
   if (( result != 0 )); then
     printf 'Сбой. Этап: %s. Проверьте локальный журнал контейнеров и точку отката.\n' "$phase" >&2
     if [[ "$restore_previous" == true ]]; then
-      if "${compose[@]}" start app && "${compose[@]}" up -d --wait --wait-timeout 120 --no-build --no-recreate app; then
+      if restore_checkout && "${compose[@]}" start app && "${compose[@]}" up -d --wait --wait-timeout 120 --no-build --no-recreate app; then
         printf '%s\n' 'Прежний контейнер снова работает. Миграции не запускались.' >&2
         rm -f -- "$state/pending"
       else
@@ -41,6 +50,7 @@ domain=$(sed -n 's/^INTRA_DOMAIN=//p' .env.production)
 [[ "$domain" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
 [[ -z "$(git status --porcelain --untracked-files=no)" ]]
 current=$(git rev-parse HEAD)
+branch=$(git symbolic-ref --quiet --short HEAD || true)
 container=$("${compose[@]}" ps -q app)
 test -n "$container"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]
@@ -69,6 +79,9 @@ restore_previous=true
 "${compose[@]}" stop app
 bash deploy/intra backup "$backup" --stopped
 bash deploy/intra verify "$backup"
+if [[ -x /usr/local/libexec/intra-check-restore ]]; then
+  /usr/local/libexec/intra-check-restore "$backup"
+fi
 printf '%s\n%s\n' "$current" "$backup" > "$state/rollback.new"
 mv -f "$state/rollback.new" "$state/rollback"
 printf 'Точка отката: %s, %s\n' "$current" "$backup"
@@ -76,6 +89,7 @@ printf 'Точка отката: %s, %s\n' "$current" "$backup"
 printf '%s\n' "$target" > "$state/pending"
 phase='получение подтверждённого кода'
 git switch --quiet --detach "$target"
+checkout_changed=true
 phase='сборка'
 export INTRA_BUILD_SHA=$target
 bash deploy/preflight build
