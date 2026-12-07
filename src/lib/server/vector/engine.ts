@@ -14,7 +14,7 @@ import { queueResearch, researchTopics, processResearch, priorResearch } from '.
 import { scheduleAutonomy } from './autonomy';
 import { nextSynthesis, synthesisMemory } from './synthesis';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
-import { checkpointHash, readCheckpoint, writeCheckpoint } from './checkpoints';
+import { checkpointHash, packetInputHash, readCheckpoint, writeCheckpoint } from './checkpoints';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
@@ -473,7 +473,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
       const checkpointDependencies = packetDependencies;
       const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
-        inputHash:checkpointHash({role,data,prompt:prompt(role),model:config.models[role],
+        inputHash:packetInputHash({role,data,prompt:prompt(role),model:config.models[role],
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
           reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
       check();
