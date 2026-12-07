@@ -24,10 +24,14 @@ export function readCheckpoint(key: CheckpointKey): { raw: unknown; normalized: 
 
 // Caller must hold the job lease, verify all dependencies and commit any
 // associated durable state in the same transaction. Do not log payloads.
-export function writeCheckpoint(key: CheckpointKey, raw: unknown, normalized: unknown): void {
+export function writeCheckpoint(key: CheckpointKey, raw: unknown, normalized: unknown, dependencies: readonly {source:{kind:string;id:string};stamp:string}[]): void {
   db().prepare(`INSERT INTO vector_stage_checkpoint
     (job_id,stage,packet_id,input_hash,format_version,raw_payload,normalized_payload,created_at)
     VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
     .run(key.jobId,key.stage,key.packetId,key.inputHash,key.formatVersion,
       JSON.stringify(raw),JSON.stringify(normalized),Date.now());
+  const insert = db().prepare(`INSERT INTO vector_checkpoint_dependency
+    (job_id,stage,packet_id,input_hash,format_version,source_kind,source_id,source_stamp)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`);
+  for (const {source,stamp} of dependencies) insert.run(key.jobId,key.stage,key.packetId,key.inputHash,key.formatVersion,source.kind,source.id,stamp);
 }
