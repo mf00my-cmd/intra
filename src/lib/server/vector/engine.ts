@@ -51,7 +51,35 @@ const resultSchema = statement.extend({
     context.addIssue({code:'custom',message:'Hypotheses and forecasts require a test and limitations.'});
   }
 });
-const analysisSchema = z.object({results:z.array(resultSchema).max(6)}).strict();
+// Normalize presentation-only discrepancies. Never invent evidence, enum values,
+ // identities or analytical grounds. Each candidate still passes resultSchema.
+function normalizeCandidate(raw:unknown):unknown {
+  if (!raw || typeof raw!=='object' || Array.isArray(raw)) return raw;
+  const item:Record<string,unknown>={...raw};
+  for (const key of ['grounds','alternatives','limitations','verification']) {
+    const value=item[key];
+    if (Array.isArray(value) && value.every((part)=>typeof part==='string'))
+      item[key]=value.join('; ');
+  }
+  if (item.profile && typeof item.profile==='object' && !Array.isArray(item.profile)) {
+    const profile:Record<string,unknown>={...item.profile};
+    if (typeof profile.aliases==='string') profile.aliases=profile.aliases.trim() ? [profile.aliases] : [];
+    item.profile=profile;
+  }
+  return item;
+}
+const analysisSchema = z.object({results:z.array(z.unknown()).max(6)}).strict().transform(({results},ctx)=>{
+  const checked=results.map((raw)=>resultSchema.safeParse(normalizeCandidate(raw)));
+  const valid=checked.flatMap((result)=>result.success ? [result.data] : []);
+  if (results.length && !valid.length) {
+    for (const [index,result] of checked.entries()) {
+      if (!result.success) for (const issue of result.error.issues)
+        ctx.addIssue({code:'custom',path:['results',index,...issue.path],message:issue.message});
+    }
+    return z.NEVER;
+  }
+  return {results:valid,rejected:results.length-valid.length};
+});
 const critiqueSchema = z.object({reviews:z.array(z.object({
   index:z.number().int().min(0).max(5),accept:z.boolean(),limitations:bounded(340),
   against:z.array(evidenceSchema).max(4),
@@ -407,7 +435,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
       critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update|retire,prior?,reason,urgent?}. При retire перемести устаревший вывод в историю только с новым проверяемым основанием; при update укажи ID материала и существенное изменение с новыми основаниями. Если общеизвестный механизм требует проверки, выбери researchIntent {field,lens} только из vocabulary, либо research — ID публичного вопроса. Никогда не передавай имена, даты, цитаты или свободный текст реестрам. Укажи importance ordinary|elevated|critical отдельно от уверенности, по последствиям и сроку действия. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. ownerInterpretations — мнение владельца, не установленный факт. Используй feedback как калибровку полезности, а не как критерий истины. При ошибке или опоздании сравни прогноз с тем, что было известно на момент выпуска. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку и в уже предоставленных свежих материалах нет ответа. Сначала используй новые записи. При сверке назови пропущенный сигнал, если это следует из источников, и отдели ошибку прогноза от ненаступившего условия. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
     const synthesisPrompt = ' Сопоставь memory, прежние гипотезы и научные сведения с первичными цитатами и хронологией. Ищи опровержения и укажи практическое следствие. Для публикации дай subject, significance, narrative. Для прогноза дай horizon, conditions и минимум два scenarios [{path,signal,window}]. Не предсказывай уже случившееся. Допустим kind=profile с profile {type,identity,aliases,prior?}. Тип person|project|event|concept|question|other. identity — различающий контекст, включая роль, связи и ситуацию. Используй реальное имя при однозначности. prior — ID из memory только при доказанной идентичности. Процитируй прежнее свидетельство об идентичности и новое наблюдение. При сомнении сохрани отдельные сущности или оставь конкретный вопрос критику. Сохраняй обоснованные детали из прежних разделов, явно пересматривай опровергнутые. Не дополняй имя отсутствующими частями. summary — текущее понимание, sections [{heading,text,basis}] — только обоснованные разделы: ' + profileHeadings.join(', ') + '. basis: observation|interpretation|inference|forecast|science. Для имени и каждого варианта дай точную цитату. Мотивы и механизмы — гипотезы. Научные основания только из исследований.';
-    const replyRules = ' Только объявленные поля и точные значения перечислений. Необязательные поля опускай. Самые содержательные результаты первыми.';
+    const replyRules = ' Только объявленные поля и точные значения перечислений. Необязательные поля опускай. Самые содержательные результаты первыми. grounds, alternatives, limitations, verification — каждая строго одна строка JSON, не массив и не объект. origin, strength, relation — ровно одно допустимое значение, без пояснений. profile.identity — короткая различающая фраза 8–120 знаков; profile.aliases — массив строк, [] если вариантов нет.';
     const fieldLimits = {
       extract:' Цитата до 280 знаков, title до 120, summary до 480. На короткий фрагмент достаточно 1–3 наблюдений.',
       analyse:' Цитата до 280 знаков. title до 120, summary до 480. grounds до 380, alternatives/limitations/verification/conditions до 340. subject до 140, significance до 450. Достаточно 2–3 сильных результатов, если они подтверждаются.',
@@ -475,6 +503,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
     const analysisInput = (observed:typeof compact) => ({...makeAnalysis(observed),...(memory.length ? {memory} : {}),...(remembered.length ? {researchMemory:remembered} : {})});
     const passed = fit(compact,analysisInput,prompt('analyse'),config.inputBytes-360);
     const analysis = await structured(analysisSchema,'analyse',analysisInput(passed));
+    if (analysis.data.rejected) diagnostic?.({stage:'validation',code:'partial_schema',candidates:analysis.data.results.length+analysis.data.rejected,verified:analysis.data.results.length});
     const machine = analysis.data.results.map((value) => ({value:{...value,origin:'inference' as const,sections:value.kind==='profile' ? profileHeadings.flatMap((heading)=>value.sections?.filter((section)=>section.heading===heading).slice(0,1).map((section)=>({...section,
         basis:['Мотивация и ценности','Когнитивные и психологические механизмы'].includes(heading) ? 'inference' as const : section.basis})) ?? []) : value.sections},
       evidence:verifyEvidence(value.evidence,sources)})).filter(({value,evidence}) =>
