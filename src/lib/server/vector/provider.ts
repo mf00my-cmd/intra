@@ -6,8 +6,8 @@ import { transaction } from '../../../../scripts/database.mjs';
 export const roles = ['extract','analyse','critique','research'] as const;
 export type Role = typeof roles[number] | 'probe' | 'embedding';
 export type Usage = { input:number; output:number };
-export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal; depth?:'low'|'medium'|'high' };
-export interface AiProvider { complete(request:ProviderRequest):Promise<{content:unknown;usage?:Usage}> }
+export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal; depth?:'low'|'medium'|'high'; recovery?:boolean };
+export interface AiProvider { complete(request:ProviderRequest):Promise<{content:unknown;usage?:Usage;issue?:'truncated'|'response'}> }
 export class VectorFault extends Error {
   constructor(public code:string,public retryable=false,public delay=0) { super(code); }
 }
@@ -18,6 +18,7 @@ export const faultText:Record<string,string> = {
   timeout:'Провайдер не ответил вовремя.',
   rate:'Провайдер ограничил частоту запросов.',
   provider:'Провайдер отклонил запрос.',
+  truncated:'Ответ достиг лимита выходных токенов.',
   response:'Провайдер вернул некорректный результат.',
   context:'Контекст или разрешения изменились. Подтвердите новый запуск.',
   cancelled:'Задание отменено.', expired:'Задание прервано слишком много раз.'
@@ -71,7 +72,7 @@ export function providerSettings() {
 type Configuration = ReturnType<typeof providerSettings>;
 
 const response = z.object({
-  choices:z.array(z.object({message:z.object({content:z.string().max(80000)})})).min(1),
+  choices:z.array(z.object({finish_reason:z.string().nullish(),message:z.object({content:z.string().max(80000).nullish()})})).min(1),
   usage:z.object({prompt_tokens:z.number().int().nonnegative().max(10000000),completion_tokens:z.number().int().nonnegative().max(10000000)}).optional()
 });
 export async function readBounded(response:Response) {
@@ -109,7 +110,7 @@ export function compatibleProvider(config:Configuration):AiProvider {
         headers.set('x-data-logging-enabled','false');
       }
       const generation = config.yandex || config.reasoningEffort
-        ? {max_completion_tokens:request.maxOutput,reasoning_effort:process.env.INTRA_VECTOR_ADAPTIVE_REASONING==='1' && config.reasoningEffort ? request.depth ?? config.reasoningEffort : config.reasoningEffort}
+        ? {max_completion_tokens:request.maxOutput,reasoning_effort:request.recovery && config.reasoningEffort ? 'low' : process.env.INTRA_VECTOR_ADAPTIVE_REASONING==='1' && config.reasoningEffort ? request.depth ?? config.reasoningEffort : config.reasoningEffort}
         : {temperature:0,max_tokens:request.maxOutput};
       const result = await fetch(config.target,{method:'POST',redirect:'error',signal,headers,
         body:JSON.stringify({model:request.model,...generation,
@@ -130,10 +131,10 @@ export function compatibleProvider(config:Configuration):AiProvider {
       }));
       if (!parsed.success) throw new VectorFault('response');
       let content:unknown;
-      try { content = JSON.parse(parsed.data.choices[0].message.content); }
+      try { content = JSON.parse(parsed.data.choices[0].message.content ?? ''); }
       catch { content = undefined; }
       const usage = parsed.data.usage;
-      return {content,usage:usage && {input:usage.prompt_tokens,output:usage.completion_tokens}};
+      return {content,usage:usage && {input:usage.prompt_tokens,output:usage.completion_tokens},...(parsed.data.choices[0].finish_reason==='length' ? {issue:'truncated' as const} : {})};
     } catch (reason) {
       if (request.signal?.aborted) throw new VectorFault('cancelled');
       if (timeout.aborted) throw new VectorFault('timeout',true,500);
@@ -147,8 +148,11 @@ export function usageTotals(now=Date.now()) {
   const date = new Date(now);
   const since = Date.UTC(date.getUTCFullYear(),date.getUTCMonth());
   return db().prepare(`SELECT count(*) requests,coalesce(sum(input_tokens),0) input_tokens,coalesce(sum(output_tokens),0) output_tokens,
-    coalesce(sum(charged_micro),0) charged_micro
-    FROM vector_usage WHERE at>=?`).get(since) as {requests:number;input_tokens:number;output_tokens:number;charged_micro:number};
+    coalesce(sum(charged_micro),0) charged_micro,
+    coalesce(sum(CASE WHEN status='accepted' THEN charged_micro ELSE 0 END),0) estimated_micro,
+    coalesce(sum(CASE WHEN status='reserved' AND at>=? THEN charged_micro ELSE 0 END),0) reserved_micro,
+    coalesce(sum(CASE WHEN status!='accepted' AND (status!='reserved' OR at<?) THEN charged_micro ELSE 0 END),0) uncertain_micro
+    FROM vector_usage WHERE at>=?`).get(now-30*60000,now-30*60000,since) as {requests:number;input_tokens:number;output_tokens:number;charged_micro:number;estimated_micro:number;reserved_micro:number;uncertain_micro:number};
 }
 const charge = (config:Configuration,input:number,output:number) => Math.ceil(input*config.inputPrice+output*config.outputPrice);
 function reserve(config:Configuration,request:ProviderRequest,job:string|null) {
@@ -184,6 +188,7 @@ export async function meteredCall(config:Configuration,provider:AiProvider,reque
       .run(usage.input,usage.output,charge(config,usage.input,usage.output),id);
     else db().prepare("UPDATE vector_usage SET status='unmetered' WHERE id=?").run(id);
     check();
+    if(response.issue) throw new VectorFault(response.issue);
     return response.content;
   }
 }

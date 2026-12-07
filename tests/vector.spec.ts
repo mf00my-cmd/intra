@@ -1,11 +1,16 @@
 import { test,expect,type APIRequestContext } from '@playwright/test';
-import { readFileSync,mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {readFileSync,mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { db } from '../src/lib/server/db';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
 import { contextPreview,setPolicy,type AnalysisSpec } from '../src/lib/server/vector/context';
 import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
+import { proposeEntryEdit,applyEntryProposal,preserveText } from '../src/lib/server/vector/note-edit';
+import { decodeSpeech } from '../src/lib/server/vector/speechkit';
+import { voiceTick } from '../src/lib/server/vector/voice';
+import { fetchEmbedding } from '../src/lib/server/vector/embeddings';
 import { buildPublicQuery,isBuiltPublicQuery } from '../src/lib/server/vector/public-query';
 import { semanticMatches,packVector } from '../src/lib/server/vector/semantic-rank';
 import { recordQuality } from '../src/lib/server/vector/quality';
@@ -16,7 +21,7 @@ import { availableQuestions,respondToQuestion } from '../src/lib/server/vector/i
 import { memoryDetail } from '../src/lib/server/vector/memory';
 import { mutate } from '../src/lib/server/library';
 import { changeConnection } from '../src/lib/server/connections';
-import { type AiProvider,VectorFault,compatibleProvider,providerSettings } from '../src/lib/server/vector/provider';
+import { type AiProvider,VectorFault,compatibleProvider,providerSettings,usageTotals } from '../src/lib/server/vector/provider';
 import { openDatabase } from '../scripts/database.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -211,6 +216,7 @@ test('очередь Вектора, происхождение, противо�
           origin:'reported',evidence:cites}]}};
         if (request.role==='analyse') return {content:{results:[{
           title:'Риск переноса запуска',summary:'Без резерва поставка может задержать запуск.',origin:'inference',
+          subject:'Поставка для проекта',significance:'Подготовить запасной канал, пока можно изменить порядок.',
           narrative:'Договор оставляет дату доставки открытой.\n\nПри отсутствии альтернативы это ставит запуск под угрозу.',
           evidence:cites,kind:'forecast',strength:'supported',relation:'unknown',grounds:'Открытая дата и один поставщик.',
           alternatives:'Поставщик может успеть.',limitations:'Даты нет.',verification:'Сверить новую дату доставки.',
@@ -329,6 +335,7 @@ test('очередь Вектора, происхождение, противо�
           if (request.role==='extract') return {content:{observations:[]}};
           if (request.role==='analyse') return {content:{results:[{
             title,summary:'Контрольные точки требуют различать два фактора.',origin:'inference',kind:'risk',
+            subject:'График эксперимента',significance:'Уточнить окно до запуска измерений.',narrative:'Независимые точки показывают разницу между графиком и результатом.',
             strength:'supported',relation:'unknown',grounds:'Два основания',alternatives:'Независимая причина',
             limitations:'Выборка неполная',verification:'Сверить в следующем периоде',evidence:support
           }]}};
@@ -350,10 +357,14 @@ test('очередь Вектора, происхождение, противо�
       await run(3,'Риск смещения выборки','new');
       await run(4,'Промежуточные измерения искажают картину','duplicate');
       expect(Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n)-initial).toBe(3);
+      const firstEdition=memoryDetail(published).selected;
+      database.prepare("UPDATE vector_item SET state='accounted' WHERE id=?").run(published);
       const revision=Number(database.prepare('SELECT revision FROM entry WHERE id=?').get(root.id)?.revision);
       mutate({action:'save',id:root.id,revision,title:'Связанный эксперимент · график',
         document:note('Первичная контрольная точка перенесена в новый период.'),finish:true});
       await run(5,'Эффект контрольной точки · новый период','update');
+      expect(memoryDetail(published).item.state).toBe('new');
+      expect(memoryDetail(published).versions.some(({id})=>id===firstEdition)).toBe(true);
       expect(memoryDetail(published).payload.revisionReason).toBe('Сопоставлены независимые сведения.');
       recordQuality(published,memoryDetail(published).selected,'timely');
       expect(database.prepare("SELECT verdict FROM vector_quality_feedback WHERE item_id=?").get(published)?.verdict).toBe('timely');
@@ -419,6 +430,69 @@ test('очередь Вектора, происхождение, противо�
       database.prepare("UPDATE entry SET plain='Новые сведения' WHERE id=?").run(first.id);
       expect(database.prepare('SELECT 1 FROM vector_embedding WHERE object_id=?').get(first.id)).toBeUndefined();
     });
+    await test.step('редактор проверяет смысл, сохраняет предыдущее состояние и отклоняет гонку версий',async ()=>{
+      const entry=create('notes','Авторская запись','Вчера мы не приняли 5 заявок, причины обсуждали отдельно.');
+      const revision=Number(database.prepare('SELECT revision FROM entry WHERE id=?').get(entry.id)?.revision);
+      const original=String(database.prepare('SELECT plain FROM entry WHERE id=?').get(entry.id)?.plain);
+      const mock:AiProvider={async complete(request){
+        return {content:request.role==='critique'?{preserved:true}:{segments:['Вчера мы не приняли 5 заявок. Причины обсуждали отдельно.']}};
+      }};
+      expect(preserveText(original,'Вчера мы приняли 15 заявок.')).toBe(false);
+      await expect(proposeEntryEdit(entry.id,revision,{async complete(){return {content:{segments:['Вчера мы приняли 5 заявок.']}};}})).rejects.toThrow('meaning');
+      const preview=await proposeEntryEdit(entry.id,revision,mock);
+      expect(database.prepare('SELECT plain FROM entry WHERE id=?').get(entry.id)?.plain).toBe(original);
+      const applied=applyEntryProposal(entry.id,revision,preview.proposal);
+      expect(applied.undo).toBeTruthy();
+      expect(database.prepare('SELECT plain FROM entry_version WHERE id=?').get(applied.undo!)?.plain).toBe(original);
+      await expect(proposeEntryEdit(entry.id,revision,mock)).rejects.toThrow('Запись изменилась');
+      await expect(proposeEntryEdit(entry.id,applied.revision,{async complete(request){
+        return {content:request.role==='critique'?{preserved:false}:{segments:['Вчера мы не приняли 5 заявок, причины обсуждали отдельно.']}};
+      }})).rejects.toThrow('meaning');
+    });
+    await test.step('аудио остаётся после ошибки сервиса, а расшифровка читается из ответа SpeechKit',async ()=>{
+      const f=spawnSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=0.1','-c:a','libopus','-f','ogg','pipe:1']);
+      expect(f.status,f.stderr?.toString()).toBe(0);
+      const entry=create('notes','Голосовой черновик','Синтетическая запись.');
+      const id=randomUUID(),now=Date.now();
+      database.prepare("INSERT INTO entry_voice(id,entry_id,audio,mime,keep,state,created_at,updated_at) VALUES(?,?,?,'audio/ogg',0,'ready',?,?)")
+        .run(id,entry.id,f.stdout,now,now);
+      const originalFetch=globalThis.fetch,key=process.env.INTRA_SPEECHKIT_API_KEY;
+      try {
+        process.env.INTRA_SPEECHKIT_API_KEY='test-key';
+        globalThis.fetch=async (url,options)=>{
+          expect(String(url)).toBe('https://stt.api.cloud.yandex.net/stt/v3/recognizeFileAsync');
+          expect(JSON.parse(String(options?.body)).recognitionModel.audioFormat.containerAudio.containerAudioType).toBe('OGG_OPUS');
+          return new Response(null,{status:503});
+        };
+        await voiceTick();
+        const stored=database.prepare('SELECT audio,state,error FROM entry_voice WHERE id=?').get(id);
+        expect(stored?.state).toBe('failed');
+        expect(stored?.error).toBe('speech-provider');
+        expect(Buffer.from(stored?.audio as Uint8Array)).toEqual(f.stdout);
+      } finally {globalThis.fetch=originalFetch;if(key===undefined)delete process.env.INTRA_SPEECHKIT_API_KEY;else process.env.INTRA_SPEECHKIT_API_KEY=key;}
+      expect(decodeSpeech('{"result":{"final":{"alternatives":[{"text":"тестовая фраза"}]}}}')).toBe('тестовая фраза');
+    });
+    await test.step('готовая новая запись не ждёт завершения обхода архива',()=>{
+      const archive=create('notes','Архив для обхода','Ранний блок.');
+      const live=create('notes','Новое для анализа','Приоритетное изменение.');
+      const now=Date.now();
+      database.exec("DELETE FROM vector_study; UPDATE vector_scan SET baseline_done=1,event_cursor=(SELECT max(id) FROM knowledge_event);");
+      database.prepare(`INSERT INTO vector_study(kind,source_id,ready_at,baseline) VALUES('entry',?,?,0)`).run(live.id,now-1);
+      const older=enqueue({root:archive,question:'',selected:[]},'',true,true);
+      const attempted:{id:string;baseline:boolean}[]=[];
+      scheduleAutonomy(true,(spec,baseline)=>attempted.push({id:spec.root.id,baseline}),now);
+      expect(attempted).toEqual([{id:live.id,baseline:false}]);
+      database.prepare("UPDATE vector_job SET state='cancelled' WHERE id=?").run(older.id);
+    });
+    await test.step('резерв и отчёт API учитываются отдельно',()=>{
+      const before=usageTotals();
+      const add=database.prepare("INSERT INTO vector_usage(at,role,model,status,charged_micro) VALUES(?,'analyse','test',?,?)");
+      add.run(Date.now(),'reserved',500000);add.run(Date.now(),'accepted',100000);add.run(Date.now(),'unmetered',300000);
+      const after=usageTotals();
+      expect(after.estimated_micro-before.estimated_micro).toBe(100000);
+      expect(after.reserved_micro-before.reserved_micro).toBe(500000);
+      expect(after.uncertain_micro-before.uncertain_micro).toBe(300000);
+    });
     database.close();
   } finally {
     for (const key of keys) {
@@ -428,7 +502,7 @@ test('очередь Вектора, происхождение, противо�
   }
 });
 
-test('миграции 011–015 сохраняют прежние данные, согласие и восстановление', () => {
+test('миграции 011–016 сохраняют прежние данные, согласие и восстановление', () => {
   const folder = mkdtempSync(join(tmpdir(),'intra-vector-migrate-'));
   const originals = {db:process.env.INTRA_DB,migrations:process.env.INTRA_MIGRATIONS};
   try {
@@ -493,6 +567,11 @@ test('миграции 011–015 сохраняют прежние данные,
     expect(snapshot(mature)).toEqual(expected);
     expect(mature.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     mature.close();
+    copyFileSync('migrations/016-vector-edition.sql',join(migrations,'016-vector-edition.sql'));
+    const edition=openDatabase();
+    expect(snapshot(edition)).toEqual(expected);
+    expect(edition.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    edition.close();
   } finally {
     if (originals.db===undefined) delete process.env.INTRA_DB; else process.env.INTRA_DB=originals.db;
     if (originals.migrations===undefined) delete process.env.INTRA_MIGRATIONS; else process.env.INTRA_MIGRATIONS=originals.migrations;
@@ -506,8 +585,9 @@ for (const width of [360,393,412]) {
     await login(page.request);
     await page.goto('/vector');
     await expect(page.getByRole('heading',{name:'Вектор'})).toBeVisible();
-    await expect(page.getByRole('navigation',{name:'Вкладки Вектора'}).getByRole('link')).toHaveCount(4);
-    await expect(page.getByRole('link',{name:'Фоновая работа выключена'})).toBeVisible();
+    await expect(page.getByRole('navigation',{name:'Вкладки Вектора'})).toHaveCount(0);
+    await expect(page.getByRole('link',{name:'История',exact:true})).toBeVisible();
+    await expect(page.getByText('Обработка приостановлена')).toBeVisible();
     if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-home.png'),scale:'css'});
     await page.getByRole('link',{name:'Профили',exact:true}).tap();
     await page.getByText('Новый профиль',{exact:true}).tap();
@@ -521,11 +601,12 @@ for (const width of [360,393,412]) {
     await page.goto('/vector?tab=focus');
     const settings = page.getByRole('link',{name:'Настройки',exact:true});
     await settings.tap();
-    await expect(page.getByRole('heading',{name:'Провайдер и очередь'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Автономная работа'})).toBeVisible();
     await settings.tap();
     await expect(page).toHaveURL(/tab=focus$/);
-    await expect(page.getByRole('heading',{name:'Провайдер и очередь'})).toHaveCount(0);
+    await expect(page.getByRole('heading',{name:'Автономная работа'})).toHaveCount(0);
     await settings.tap();
+    await page.getByRole('link',{name:'Диагностика'}).tap();
     await expect(page.getByText('Требуется настройка сервера')).toBeVisible();
     await expect(page.getByRole('button',{name:'Проверить подключение'})).toBeDisabled();
     if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-settings.png'),scale:'css'});
@@ -539,4 +620,16 @@ test('публичные исследовательские запросы ст�
   expect(buildPublicQuery({field:'forecasting',lens:'measurement',note:'Секретная запись'})).toBeUndefined();
   expect(buildPublicQuery({field:'Иван Петров',lens:'prediction'})).toBeUndefined();
   expect(isBuiltPublicQuery(safe+' Иван Петров')).toBe(false);
+});
+
+test('нативный запрос embeddings Яндекса учитывает возвращённые токены',async()=>{
+  const endpoint=new URL('https://llm.api.cloud.yandex.net/foundationModels/v1/textEmbedding');
+  const model='emb://fixture/text-search-doc/latest';
+  const result=await fetchEmbedding({endpoint,key:'test',model,input:1,native:true,enabled:true,namespace:'test'},'русский текст',async (url,options)=>{
+    expect(String(url)).toBe(endpoint.href);
+    expect(new Headers(options?.headers).get('authorization')).toBe('Api-Key test');
+    expect(JSON.parse(String(options?.body))).toEqual({modelUri:model,text:'русский текст'});
+    return Response.json({embedding:[1,0,0,0,0,0,0,0],numTokens:'7'});
+  });
+  expect(result.usage).toEqual({input:7,output:0});
 });

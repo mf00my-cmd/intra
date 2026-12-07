@@ -262,6 +262,18 @@ function applyDocument(entry: Entry, title: string, raw: unknown, restore = fals
   return { revision: entry.revision + 1, edited: snapshot || entry.version_at > 0 };
 }
 
+export function commitPolishedEntry(id:string,revision:number,document:unknown) {
+  return transaction(db(),()=>{
+    const entry=requireEntry(id);
+    if(entry.revision!==revision) throw new LibraryError(409,'Запись изменилась. Результат не применён.');
+    const prepared=prepareDocument(document);
+    if(prepared.document===entry.document) return {revision,edited:entry.version_at>0,undo:null,document:JSON.parse(entry.document)};
+    const result=applyDocument(entry,entry.title,document,true);
+    const undo=Number(db().prepare('SELECT max(id) id FROM entry_version WHERE entry_id=?').get(id)?.id);
+    return {...result,undo,document};
+  });
+}
+
 const id = z.string().regex(/^[a-z0-9-]{1,48}$/);
 export const objectRef = z.object({ kind: z.enum(objectKinds), id });
 const ids = z.array(id).min(1).max(100);

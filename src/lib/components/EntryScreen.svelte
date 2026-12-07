@@ -4,6 +4,7 @@
   import type { JSONContent } from '@tiptap/core';
   import type RichEditor from './RichEditor.svelte';
   import type { PageData } from '../../routes/(private)/entry/[id]/$types';
+  import VoiceDiary from './VoiceDiary.svelte';
   import Icon from './Icon.svelte';
   import Connections from './Connections.svelte';
   import EntryMenu from './EntryMenu.svelte';
@@ -26,6 +27,57 @@
   let dirty = $state(false);
   let saving = $state(false);
   let uploading = $state(false);
+  let voiceOpen=$state(false), voiceActive=$state(false), polishing=$state(false);
+  let proposal=$state<{proposal:string;source:string[];corrected:string[];revision:number}>();
+  let undoAi=$state<{version:number;revision:number;document:JSONContent}>();
+  async function aiRequest<T>(action:string,extra:Record<string,unknown>={}) {
+    const response=await fetch('/api/entry-ai',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action,entry:data.entry.id,revision,...extra})});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.message);
+    return result as T;
+  }
+  async function previewPolish() {
+    if(polishing || uploading || conflict)return;
+    polishing=true;proposal=undefined;
+    try {
+      if(!(await save()) || dirty)return;
+      const base=revision;
+      const result=await aiRequest<{proposal:string;source:string[];corrected:string[]}>('preview');
+      if(!dirty && base===revision)proposal={...result,revision:base};
+      else message='Текст изменился во время правки. Запросите предложение заново.';
+    } catch(reason){message=(reason as Error).message;}
+    finally{polishing=false;}
+  }
+  async function acceptPolish() {
+    if(!proposal || dirty || revision!==proposal.revision || polishing)return;
+    polishing=true;
+    try {
+      const before=contents;
+      const result=await aiRequest<{document:JSONContent;revision:number;edited:boolean;undo:number|null}>('apply',{proposal:proposal.proposal});
+      revision=result.revision;savedEdit=result.edited;
+      if(!dirty){contents=result.document;editorKey+=1;if(result.undo)undoAi={version:result.undo,revision:result.revision,document:before};}
+      else {cacheDraft();message='Ваши изменения в редакторе сохранены локально поверх версии правки.';}
+      proposal=undefined;status='Сохранено';
+    } catch(reason){message=(reason as Error).message;}
+    finally{polishing=false;}
+  }
+  async function undoPolish() {
+    if(!undoAi || dirty || revision!==undoAi.revision || polishing)return;
+    polishing=true;
+    try {
+      const result=await change<{revision:number;edited:boolean}>({action:'version',id:data.entry.id,revision,version:undoAi.version});
+      revision=result.revision;savedEdit=result.edited;
+      if(!dirty){contents=undoAi.document;editorKey+=1;}else cacheDraft();
+      undoAi=undefined;status='Версия восстановлена';
+    } catch(reason){message=(reason as Error).message;}
+    finally{polishing=false;}
+  }
+  function insertVoice(text:string) {
+    if(!text.trim())return;
+    contents={...contents,content:[...(contents.content??[]),...text.split(/\n+/).filter(Boolean).map((line)=>({type:'paragraph',content:[{type:'text',text:line}]}))]};
+    editorKey+=1;schedule();
+  }
   let conflict = $state(false);
   let storageWarning = $state(false);
   let status = $state('');
@@ -178,6 +230,11 @@
 
   beforeNavigate((navigation) => {
     if (sessionEnding() || navigation.to?.url.pathname === canonical) return;
+    if (voiceActive) {
+      navigation.cancel();
+      message='Завершите или отмените голосовую запись перед выходом.';
+      return;
+    }
     if (dirty || uploading) {
       if (navigation.willUnload || !window.confirm(uploading ? 'Загрузка ещё идёт. Отменить загрузку и выйти?' : 'Изменения ещё не сохранены. Покинуть редактор?')) navigation.cancel();
     } else {
@@ -244,7 +301,10 @@
 <div class="entry-screen" class:writing-entry={editing}>
   <div class="library-utilities entry-top">
     <a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'}</a>
-    {#if editing && !conflict}<button class="quiet" type="button" disabled={saving || uploading} onclick={finishEditing}>Готово</button>{/if}
+    {#if editing && !conflict}
+      <button class="icon-button" aria-label="Интеллектуальная правка" title="Интеллектуальная правка" disabled={polishing || uploading} onclick={previewPolish}><Icon name="sparkle" size={18}/></button>
+      <button class="icon-button" aria-label="Голосовой дневник" title="Голосовой дневник" aria-expanded={voiceOpen} disabled={voiceActive} onclick={()=>voiceOpen=!voiceOpen}><Icon name="microphone" size={18}/></button>
+      <button class="quiet" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{/if}
   </div>
 
   {#if editing}
@@ -265,6 +325,15 @@
     {/if}
   </div>
   {#if editing}
+    {#if polishing}<p class="task-meta" role="status">Подготовка правки…</p>{/if}
+    {#if proposal}<section class="library-block">
+      <h2>Предложенная правка</h2>
+      {#each proposal.corrected as paragraph,index}{#if paragraph!==proposal.source[index]}<p class="task-meta">Исходный текст</p><p class="vector-summary">{proposal.source[index]}</p><p class="task-meta">После правки</p><p class="vector-summary">{paragraph}</p>{/if}{/each}
+      <div class="library-utilities"><button class="quiet" onclick={acceptPolish} disabled={polishing || dirty || revision!==proposal.revision}>Применить</button>
+      <button class="quiet" onclick={()=>proposal=undefined}>Оставить исходный текст</button></div>
+    </section>{/if}
+    {#if undoAi && !dirty && revision===undoAi.revision}<button class="quiet" disabled={polishing} onclick={undoPolish}>Отменить правку ИИ</button>{/if}
+    {#if voiceOpen}<VoiceDiary entry={data.entry.id} draftKey={data.draftKey} onActivity={(active)=>voiceActive=active} onInsert={insertVoice}/>{/if}
     {#if conflict}<button class="quiet strong" disabled={creatingCopy} onclick={saveCopy}>Сохранить копию черновика</button>
     {:else if message && dirty}<button class="quiet" type="button" disabled={saving} onclick={() => save()}>Повторить сохранение</button>{/if}
     {#if storageWarning && dirty}<p class="library-alert">В этом браузере локальная копия недоступна. Оставьте страницу открытой до сохранения.</p>{/if}
@@ -304,7 +373,7 @@
             <h3>{data.version.title.trim() || 'Без заголовка'}</h3>
             <small>{dateLabel(data.version.saved_at, true)}</small>
             {#key data.version.id}
-              {#if Rich}<Rich document={JSON.parse(data.version.document)} />{/if}
+              {#if Rich}<Rich document={JSON.parse(data.version.document)} readSearch={search} />{/if}
             {/key}
           </article>
           {#if compare}

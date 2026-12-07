@@ -1,0 +1,86 @@
+<script lang="ts">
+  import {goto,invalidateAll} from '$app/navigation';
+  import type {PageData} from '../../routes/(private)/vector/item/[id]/$types';
+  import {vectorAction} from '../library/vector-client';
+  import {kindLabels,originLabels} from '../library/vector';
+  import ContextExchange from './ContextExchange.svelte';
+  let {data}:{data:PageData}=$props();
+  let feedback=$state(''), editing=$state(false), busy=$state(false), notice=$state(''), error=$state('');
+  const basis:Record<string,string>={observation:'Наблюдение',interpretation:'Интерпретация',inference:'Гипотеза Вектора',forecast:'Прогноз',science:'Научное основание'};
+  const paragraphs=(text:string|undefined)=>(text??'').split(/\n\s*\n/).map((value)=>value.trim()).filter(Boolean);
+  async function act(command:Record<string,unknown>,success:string,close=false) {
+    if(busy)return;
+    busy=true;error='';
+    try {
+      await vectorAction({id:data.item.id,...command});
+      if(close) await goto('/vector',{invalidateAll:true});
+      else {notice=success;if(command.action==='comment'){feedback='';editing=false;} await invalidateAll();}
+    } catch (reason) {error=(reason as Error).message;}
+    finally {busy=false;}
+  }
+</script>
+<a class="back" href="/vector">← Вектор</a>
+<article class="edition-reader">
+  <header>
+    <p class="task-meta">{kindLabels[data.item.kind]} · {new Date(data.versions.find(({id})=>id===data.selected)?.at ?? data.item.updated_at).toLocaleDateString('ru')}
+      {#if data.payload.importance==='critical'} · Критическая важность{:else if data.payload.importance==='elevated'} · Повышенная важность{/if}</p>
+    <h1>{data.item.title}</h1>
+    {#if data.payload.subject}<p class="edition-subject">{data.payload.subject}</p>{/if}
+    {#if !data.item.edition}<p class="task-meta">Предыдущая редакция</p>{/if}
+  </header>
+  {#if data.unavailable || data.scrubbed}
+    <p>Первичные источники недоступны.</p>
+  {:else}
+    {#if data.payload.origin}<p class="task-meta">{originLabels[data.payload.origin]}</p>{/if}
+    {#each paragraphs(data.payload.narrative || data.payload.summary) as paragraph}
+      {#if paragraph.toLocaleLowerCase('ru')!==data.item.title.toLocaleLowerCase('ru')}<p>{paragraph}</p>{/if}
+    {/each}
+    {#each data.payload.sections ?? [] as section}
+      <section><small>{basis[section.basis]}</small><h2>{section.heading}</h2>
+        {#each paragraphs(section.text) as paragraph}<p>{paragraph}</p>{/each}
+      </section>
+    {/each}
+    {#each [['Основания',data.payload.grounds],['Альтернативные объяснения',data.payload.alternatives],['Границы вывода',data.payload.limitations],['Когда пересмотреть',data.payload.verification],['Временное окно',data.payload.horizon],['Условия прогноза',data.payload.conditions]] as [label,text]}
+      {#if text}<section><h2>{label}</h2><p>{text}</p></section>{/if}
+    {/each}
+    {#if data.payload.scenarios?.length}<section><h2>Сценарии развития</h2>
+      {#each data.payload.scenarios as scenario}<p>{scenario.path}</p><p class="task-meta">{scenario.signal} · {scenario.window}</p>{/each}
+    </section>{/if}
+    {#if data.payload.significance}<section><h2>Практическое значение</h2><p>{data.payload.significance}</p></section>{/if}
+    {#if data.payload.revisionReason}<p class="task-meta">Что изменилось · {data.payload.revisionReason}</p>{/if}
+    <nav class="library-utilities" aria-label="Основания материала">
+      {#if data.evidence.length}<a class="quiet" href="#primary">Первичные источники</a>{/if}
+      <a class="quiet" href={'/vector/research?item='+data.item.id}>Научные основания</a>
+      {#if data.versions.length>1}<a class="quiet" href="#versions">Версии</a>{/if}
+    </nav>
+    {#if data.evidence.length}<section id="primary"><h2>Первичные источники</h2>
+      {#each data.evidence as source}
+        {#if source.href}<a href={source.href}>{source.title}</a>{/if}
+        {#if source.quote}<blockquote>{source.quote}</blockquote>{/if}
+      {/each}
+    </section>{/if}
+    {#if data.versions.length>1}<section id="versions"><h2>Версии</h2>
+      {#each data.versions as version}
+        {#if !version.scrubbed}<a class="quiet" aria-current={version.id===data.selected?'page':undefined} href={'?version='+version.id}>{new Date(version.at).toLocaleString('ru')}</a>{/if}
+      {/each}
+    </section>{/if}
+    {#each data.comments as comment}<p class="task-meta">Интерпретация владельца · {comment.body}</p>{/each}
+    <nav class="library-utilities edition-actions" aria-label="Действия с материалом">
+      <button class="quiet" disabled={busy} onclick={()=>act({action:'deepen'},'Вектор продолжит исследование.')}>Углубить</button>
+      <button class="quiet" disabled={busy} onclick={()=>editing=!editing}>Обратная связь</button>
+      <button class="quiet" disabled={busy || data.item.state==='accounted'} onclick={()=>act({action:'feedback',value:'accounted'},'',true)}>Учтено</button>
+    </nav>
+    {#if editing}<form class="stack-form" onsubmit={(event)=>{event.preventDefault();void act({action:'comment',text:feedback},'Интерпретация сохранена.');}}>
+      <label>Ваша интерпретация<textarea bind:value={feedback} rows="4" maxlength="6000" required></textarea></label>
+      <button class="quiet" disabled={busy}>Сохранить</button>
+    </form>{/if}
+    {#if notice}<p role="status">{notice}</p>{/if}
+    {#if error}<p role="alert">{error}</p>{/if}
+    <ContextExchange kind="vector" id={data.item.id} />
+  {/if}
+</article>
+<style>
+.edition-reader{max-width:44rem;margin:auto;overflow-wrap:anywhere}.edition-reader h1{text-transform:uppercase;line-height:1.12;font-size:clamp(1.55rem,6vw,2.55rem)}
+.edition-reader section{margin-block:1.55rem}.edition-reader p,.edition-reader blockquote{line-height:1.63;white-space:pre-wrap}
+.edition-reader small{color:#aaa}.edition-subject{font-weight:680}.edition-actions{margin-top:1.5rem}
+</style>

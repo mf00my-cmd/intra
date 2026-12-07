@@ -4,9 +4,10 @@ import { sessionCookie, sessionDeadline } from './lib/server/auth';
 
 import { db } from './lib/server/db';
 import { startVector } from './lib/server/vector/engine';
+import { startVoice } from './lib/server/vector/voice';
 import { startPush } from './lib/server/push';
 
-export const init: ServerInit = () => { db(); startPush(); startVector(); };
+export const init: ServerInit = () => { db(); startPush(); startVector(); startVoice(); };
 
 export const handle: Handle = async ({ event, resolve }) => {
   event.locals.sessionDeadline = sessionDeadline(event.cookies.get(sessionCookie));
