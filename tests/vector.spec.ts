@@ -147,6 +147,26 @@ test('очередь Вектора, происхождение, противо�
     await processVectorJob(provider);
     expect(database.prepare('SELECT state,attempts,error FROM vector_job WHERE id=?').get(queued.id)).toEqual({state:'done',attempts:2,error:null});
     expect(calls).toBe(3);
+    const checkpointCount = (table:'vector_stage_checkpoint'|'vector_checkpoint_dependency', id:string) =>
+      Number(database.prepare('SELECT count(*) n FROM '+table+' WHERE job_id=?').get(id)?.n);
+    const fkBefore = database.prepare('PRAGMA foreign_keys').get()?.foreign_keys;
+    expect(fkBefore).toBe(1);
+    expect(checkpointCount('vector_stage_checkpoint',queued.id)).toBeGreaterThan(0);
+    expect(checkpointCount('vector_checkpoint_dependency',queued.id)).toBeGreaterThan(0);
+    // Exercise the real schema cascade without removing the fixture used below.
+    database.exec('SAVEPOINT checkpoint_cascade_test');
+    try {
+      database.prepare('DELETE FROM vector_job WHERE id=?').run(queued.id);
+      const checkpoints = checkpointCount('vector_stage_checkpoint',queued.id);
+      const dependencies = checkpointCount('vector_checkpoint_dependency',queued.id);
+      const fkAfter = database.prepare('PRAGMA foreign_keys').get()?.foreign_keys;
+      console.log(JSON.stringify({test:'checkpoint-job-cascade',fkBefore,fkAfter,checkpoints,dependencies}));
+      expect(fkAfter).toBe(1);
+      expect(checkpoints).toBe(0);
+      expect(dependencies).toBe(0);
+    } finally {
+      database.exec('ROLLBACK TO checkpoint_cascade_test; RELEASE checkpoint_cascade_test');
+    }
     const result = String(database.prepare("SELECT id FROM vector_item WHERE kind='hypothesis'").get()?.id);
     const observation = String(database.prepare("SELECT id FROM vector_item WHERE kind='observation'").get()?.id);
     expect(memoryDetail(observation).payload.origin).toBe('opinion');
