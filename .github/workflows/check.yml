@@ -26,3 +26,9 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm test
+      - name: Verify isolated acceptance image
+        run: |
+          bash -n deploy/acceptance
+          docker build --target acceptance -t intra-acceptance:ci .
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            intra-acceptance:ci npm test -- tests/vector-synthesis.spec.ts

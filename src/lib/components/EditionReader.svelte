@@ -19,20 +19,22 @@
     finally {busy=false;}
   }
 </script>
-<a class="back" href="/vector">← Вектор</a>
+<a class="back" href={data.item.kind==='profile' ? '/vector?tab=profiles' : '/vector'}>← Вектор</a>
 <article class="edition-reader">
   <header>
     <p class="task-meta">{kindLabels[data.item.kind]} · {new Date(data.versions.find(({id})=>id===data.selected)?.at ?? data.item.updated_at).toLocaleDateString('ru')}
       {#if data.payload.importance==='critical'} · Критическая важность{:else if data.payload.importance==='elevated'} · Повышенная важность{/if}</p>
-    <h1>{data.item.title}</h1>
+    <h1>{data.payload.title ?? data.item.title}</h1>
+    {#if data.item.kind==='profile' && data.payload.aliases?.length}<p class="task-meta">В записях · {data.payload.aliases.join(', ')}</p>{/if}
     {#if data.payload.subject}<p class="edition-subject">{data.payload.subject}</p>{/if}
-    {#if !data.item.edition}<p class="task-meta">Предыдущая редакция</p>{/if}
+    {#if !data.item.edition && data.item.kind!=='profile'}<p class="task-meta">Предыдущая редакция</p>{/if}
   </header>
   {#if data.unavailable || data.scrubbed}
     <p>Первичные источники недоступны.</p>
   {:else}
     {#if data.payload.origin}<p class="task-meta">{originLabels[data.payload.origin]}</p>{/if}
-    {#each paragraphs(data.payload.narrative || data.payload.summary) as paragraph}
+    {#if data.item.kind==='profile' && data.payload.summary}<h2>Текущее понимание</h2>{/if}
+    {#each paragraphs(data.item.kind==='profile' ? data.payload.summary : data.payload.narrative || data.payload.summary) as paragraph}
       {#if paragraph.toLocaleLowerCase('ru')!==data.item.title.toLocaleLowerCase('ru')}<p>{paragraph}</p>{/if}
     {/each}
     {#each data.payload.sections ?? [] as section}
@@ -54,7 +56,8 @@
       {#if data.versions.length>1}<a class="quiet" href="#versions">Версии</a>{/if}
     </nav>
     {#if data.evidence.length}<section id="primary"><h2>Первичные источники</h2>
-      {#each data.evidence as source}
+      {#each (data.item.kind==='profile' ? [...data.evidence].sort((a,b)=>(a.when ?? 0)-(b.when ?? 0)) : data.evidence) as source}
+        {#if data.item.kind==='profile' && source.when}<small>{new Date(source.when).toLocaleDateString('ru')}{source.role==='against'?' · Противоречащее сведение':''}</small>{/if}
         {#if source.href}<a href={source.href}>{source.title}</a>{/if}
         {#if source.quote}<blockquote>{source.quote}</blockquote>{/if}
       {/each}
@@ -64,11 +67,18 @@
         {#if !version.scrubbed}<a class="quiet" aria-current={version.id===data.selected?'page':undefined} href={'?version='+version.id}>{new Date(version.at).toLocaleString('ru')}</a>{/if}
       {/each}
     </section>{/if}
+    {#if data.assessments.length}<section><h2>Сверка с событиями</h2>
+      {#each data.assessments as assessment}
+        <a href={'/vector/item/'+assessment.item_id+'?version='+assessment.version_id}>
+          {assessment.outcome==='supported' ? 'Подтверждён' : assessment.outcome==='refuted' ? 'Опровергнут' : 'Смешанный результат'}
+        </a>
+      {/each}
+    </section>{/if}
     {#each data.comments as comment}<p class="task-meta">Интерпретация владельца · {comment.body}</p>{/each}
     <nav class="library-utilities edition-actions" aria-label="Действия с материалом">
-      <button class="quiet" disabled={busy} onclick={()=>act({action:'deepen'},'Вектор продолжит исследование.')}>Углубить</button>
+      {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy} onclick={()=>act({action:'deepen'},'Вектор продолжит исследование.')}>Углубить</button>{/if}
       <button class="quiet" disabled={busy} onclick={()=>editing=!editing}>Обратная связь</button>
-      <button class="quiet" disabled={busy || data.item.state==='accounted'} onclick={()=>act({action:'feedback',value:'accounted'},'',true)}>Учтено</button>
+      {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy || data.item.state==='accounted'} onclick={()=>act({action:'feedback',value:'accounted'},'',true)}>Учтено</button>{/if}
     </nav>
     {#if editing}<form class="stack-form" onsubmit={(event)=>{event.preventDefault();void act({action:'comment',text:feedback},'Интерпретация сохранена.');}}>
       <label>Ваша интерпретация<textarea bind:value={feedback} rows="4" maxlength="6000" required></textarea></label>

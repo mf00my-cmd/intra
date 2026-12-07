@@ -51,6 +51,7 @@ test('голосовой черновик переживает сбой отпр
   await page.getByRole('button',{name:'Повторить отправку'}).click();
   await expect(page.getByText('Синтетический сбой отправки.')).toBeVisible();
   expect(uploads).toEqual([uploads[0],uploads[0]]);
+  await expect(page.getByRole('textbox',{name:'Заголовок записи'})).toHaveCSS('text-overflow','ellipsis');
   if(process.env.INTRA_EDITION_SCREENS){
     mkdirSync(process.env.INTRA_EDITION_SCREENS,{recursive:true});
     await page.screenshot({path:join(process.env.INTRA_EDITION_SCREENS,'voice-diary.png'),fullPage:true});

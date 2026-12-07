@@ -1,7 +1,7 @@
 import { hash } from './context';
 
 export type ScienceSource = {id:string;title:string;authors:string;year:number|null;venue:string;kind:string;doi:string|null;
-  isbn:string|null;url:string;registry:string;access:'metadata'|'abstract';excerpt:string};
+  isbn:string|null;url:string;registry:string;access:'metadata'|'abstract';excerpt:string;openTextId?:string;fullTextExcerpt?:string};
 type Row = Record<string,unknown>;
 const row = (value:unknown):Row => value && typeof value==='object' ? value as Row : {};
 const list = (value:unknown) => Array.isArray(value) ? value : [];
@@ -18,8 +18,8 @@ const yearOf = (value:unknown) => Number.isInteger(value) && Number(value)>=1400
 const doiUrl = (doi:string) => 'https://doi.org/'+doi.split('/').map(encodeURIComponent).join('/');
 const fetchLimit = 1024*1024;
 
-async function registryJson(url:URL,request:typeof fetch) {
-  const result = await request(url,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}});
+async function registryText(url:URL,request:typeof fetch,accept='application/json') {
+  const result = await request(url,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{accept}});
   if (!result.ok || !result.body) throw new Error('registry-unavailable');
   const reader = result.body.getReader();
   const decode = new TextDecoder();
@@ -32,8 +32,22 @@ async function registryJson(url:URL,request:typeof fetch) {
       if (bytes>fetchLimit) throw new Error('registry-size');
       text += decode.decode(part.value,{stream:true});
     }
-    return row(JSON.parse(text+decode.decode()));
+    return text+decode.decode();
   } finally { await reader.cancel().catch(()=>undefined); }
+}
+
+async function registryJson(url:URL,request:typeof fetch) {
+  return row(JSON.parse(await registryText(url,request)));
+}
+
+async function openText(id:string,request:typeof fetch) {
+  const url = new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/'+id+'/fullTextXML');
+  const xml = await registryText(url,request,'application/xml');
+  const body = /<body(?:\s[^>]*)?>([\s\S]*?)<\/body>/i.exec(xml)?.[1];
+  if (!body) return '';
+  const sections = [...body.matchAll(/<title(?:\s[^>]*)?>([^<]{2,100})<\/title>([\s\S]*?)(?=<title|$)/gi)];
+  return sections.filter(([,title])=>/method|result|discuss|limit/i.test(title)).slice(0,4)
+    .map(([,title,text])=>clean(title,100)+': '+clean(text,580)).join('\n').slice(0,2600);
 }
 
 function crossref(data:Row):ScienceSource[] {
@@ -63,7 +77,8 @@ function europePmc(data:Row):ScienceSource[] {
       year:yearOf(Number(record.pubYear)),venue:clean(row(row(record.journalInfo).journal).title),
       kind:[publicationType || 'article',registryNotes].filter(Boolean).join(' · '),doi:useDoi?doi:null,isbn:null,
       url:useDoi?doiUrl(doi):'https://europepmc.org/article/'+(key.startsWith('PMC')?'PMC':'MED')+'/'+key,
-      registry:'Europe PMC',access:excerpt?'abstract':'metadata',excerpt}];
+      registry:'Europe PMC',access:excerpt?'abstract':'metadata',excerpt,
+      openTextId:record.isOpenAccess==='Y' && /^PMC\d+$/.test(pmcid) ? pmcid : undefined}];
   });
 }
 function openLibrary(data:Row):ScienceSource[] {
@@ -90,8 +105,18 @@ export async function searchScience(query:string,request:typeof fetch=fetch) {
   const unique=new Map<string,ScienceSource>();
   for (const result of results) if (result.status==='fulfilled') for (const source of result.value) {
     const prior=unique.get(source.id) ?? [...unique.values()].find((item)=>source.isbn && source.isbn===item.isbn);
-    if (!prior || (!prior.excerpt && source.excerpt) || /retract|errat|correct|concern/i.test(source.kind)) unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id});
+    if (!prior || (!prior.excerpt && source.excerpt) || /retract|errat|correct|concern/i.test(source.kind)) {
+      unique.set(prior?.id ?? source.id,{...source,id:prior?.id ?? source.id,openTextId:source.openTextId ?? prior?.openTextId});
+    } else if (source.openTextId) {
+      prior.openTextId=source.openTextId;
+    }
   }
-  return {sources:[...unique.values()].slice(0,20),incomplete:results.some((result)=>result.status==='rejected'),
+  const sources=[...unique.values()].slice(0,20);
+  const articles=sources.filter((source)=>source.openTextId).slice(0,2);
+  const readings=await Promise.allSettled(articles.map(async (source)=>{
+    source.fullTextExcerpt=await openText(source.openTextId!,request);
+  }));
+  sources.sort((left,right)=>Number(Boolean(right.fullTextExcerpt))-Number(Boolean(left.fullTextExcerpt)));
+  return {sources,incomplete:results.some((result)=>result.status==='rejected') || readings.some((result)=>result.status==='rejected'),
     unavailable:results.every((result)=>result.status==='rejected')};
 }

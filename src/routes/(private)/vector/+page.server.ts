@@ -3,6 +3,7 @@ import { db } from '../../../lib/server/db';
 import { pageNumber } from '../../../lib/server/library';
 import { findVectorSources, readVectorSource, settings, sourceHref } from '../../../lib/server/vector/context';
 import type { SourceRef } from '../../../lib/library/vector';
+import { retryableJobErrors } from '../../../lib/server/vector/engine';
 import { editionActivity } from '../../../lib/server/vector/edition';
 import { embeddingConfig } from '../../../lib/server/vector/embeddings';
 import { autonomyProgress } from '../../../lib/server/vector/autonomy';
@@ -28,7 +29,7 @@ export const load:PageServerLoad = ({url}) => {
           const source = readVectorSource(ref);
           return source ? [{href:sourceHref(ref),title:source.title || 'Без заголовка'}] : [];
         }),
-      retry:job.state==='blocked' || job.state==='failed' && ['rate','network','timeout','provider','configuration','expired'].includes(String(job.error))
+      retry:job.state==='blocked' || job.state==='failed' && retryableJobErrors.includes(String(job.error))
     }));
   const probe = tab==='diagnostics' ? db().prepare('SELECT probe_status status,probe_at at FROM vector_settings WHERE id=1').get() : undefined;
   const activity = db().prepare(`SELECT sum(state='queued') queued,sum(state='running') running,sum(state='blocked') blocked,

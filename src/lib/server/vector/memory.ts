@@ -13,7 +13,7 @@ export type MemoryItem = {
   created_at:number;updated_at:number;review:number;publication:number;edition:number; merged_into:string|null; due_at:number|null;
 };
 type MemoryPayload = {
-  title?:string;subject?:string;significance?:string;importance?:'ordinary'|'elevated'|'critical';sections?:{heading:string;text:string;basis:string}[];revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
+  title?:string;subject?:string;significance?:string;importance?:'ordinary'|'elevated'|'critical';sections?:{heading:string;text:string;basis:string}[];revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;aliases?:string[];
   scenarios?:{path:string;signal:string;window:string}[];grounds?:string;alternatives?:string;limitations?:string;verification?:string;
   strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;
 };
@@ -80,11 +80,11 @@ export function memoryDetail(id:string,versionId?:number) {
     const ref = {kind:row.source_kind,id:row.source_id};
     const source = readSource(ref);
     const snapshot = row.entry_version_id ?
-      db().prepare('SELECT plain,title FROM entry_version WHERE id=? AND entry_id=?').get(row.entry_version_id,ref.id) : undefined;
+      db().prepare('SELECT plain,title,saved_at FROM entry_version WHERE id=? AND entry_id=?').get(row.entry_version_id,ref.id) : undefined;
     const fragment = snapshot ? String(snapshot.plain) : source?.text ?? '';
     // Current non-note records may have changed since they were cited.
     const quote = row.fragment_start>=0 && (snapshot || !detail.changed) ? fragment.slice(row.fragment_start,row.fragment_end) : '';
-    return {id:row.id,title:String(snapshot?.title ?? source?.title ?? 'Источник'),role:row.role,quote,
+    return {id:row.id,when:snapshot?.saved_at===undefined ? source?.time : Number(snapshot.saved_at),title:String(snapshot?.title ?? source?.title ?? 'Источник'),role:row.role,quote,
       href:source ? sourceHref(ref,row.entry_version_id)+(quote && ref.kind==='entry' && row.entry_version_id ? '&find='+encodeURIComponent(quote.slice(0,120)) : '') : '',version:row.entry_version_id};
   });
   const related = connectionsFor({kind:'vector',id});

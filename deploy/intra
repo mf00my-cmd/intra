@@ -47,6 +47,10 @@ sqlite_task() {
 check_backup() (
   local directory=$1 inventory
   (cd -- "$directory" && sha256sum --check SHA256SUMS)
+  if [[ -f "$directory/vector.env" ]]; then
+    (cd -- "$directory" && awk '$2 == "vector.env" { found=1 } END { exit !found }' SHA256SUMS)
+    [[ $(stat -c '%a' "$directory/vector.env") == 600 ]]
+  fi
   inventory=$(mktemp)
   trap 'rm -f -- "$inventory"' EXIT
   sqlite_task inventory run --rm --no-deps -T app < "$directory/intra.sqlite" > "$inventory"
@@ -134,8 +138,15 @@ case "$command_name" in
         tar -cf - --files-from /dev/null
       fi' > "$backup_dir/media.tar"
     cp -- .env.production "$backup_dir/production.env"
-    (cd -- "$backup_dir" && tar -tzf caddy.tar.gz >/dev/null &&
-      sha256sum intra.sqlite caddy.tar.gz production.env media.tar > SHA256SUMS)
+    if [[ -f .env.vector ]]; then
+      install -m 600 -- .env.vector "$backup_dir/vector.env"
+    fi
+    (cd -- "$backup_dir"
+      tar -tzf caddy.tar.gz >/dev/null
+      files=(intra.sqlite caddy.tar.gz production.env media.tar)
+      if [[ -f vector.env ]]; then files+=(vector.env); fi
+      sha256sum "${files[@]}" > SHA256SUMS
+    )
     check_backup "$backup_dir"
     printf 'Копия сохранена в %s\n' "$backup_dir"
     ;;

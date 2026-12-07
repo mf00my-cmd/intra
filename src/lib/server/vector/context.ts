@@ -8,6 +8,8 @@ import { KnowledgeError } from '../knowledge-objects';
 import { getEntry, writeVersion } from '../library';
 import { privacyModes, sourceKinds, type SourceRef, type PrivacyMode } from '../../library/vector';
 
+export const revisitQuestion = 'Проверь, появились ли новые основания для пересмотра прежней ситуации.';
+export const synthesisQuestion = 'Синтезируй накопленные знания по связанным ситуациям и сущностям.';
 export const sourceRef = z.object({kind:z.enum(sourceKinds),id:z.string().min(1).max(64)});
 export const analysisSpec = z.object({
   root:sourceRef, question:z.string().trim().max(400),
@@ -122,7 +124,7 @@ export type VectorFragment = {
   key:string; source:SourceRef; stamp:string; title:string; displayTitle:string; content:string;
   mode:PrivacyMode; offset:number; when:number|null; events:string[]; revision:number|null; clipped:boolean;
 };
-export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=false,asOf=Number.MAX_SAFE_INTEGER) {
+export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=false,asOf=Number.MAX_SAFE_INTEGER,rootOnly=false) {
   const spec = analysisSpec.parse(input);
   const autonomous = automatic && Boolean(settings().autonomy_at);
   const futureChange = asOf===Number.MAX_SAFE_INTEGER ? null : db().prepare(`SELECT 1 FROM knowledge_event
@@ -133,17 +135,20 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
   };
   const root = readAtCutoff(spec.root);
   if (!root || root.mode === 'closed') throw new KnowledgeError(409,'Откройте доступ к выбранному источнику в настройках Вектора.');
-  const initial = (automatic && !autonomous) || asOf!==Number.MAX_SAFE_INTEGER ? [] : extractContext(spec.root,{depth:Math.min(2,contextLimits.depth),limit:Math.min(16,contextLimits.objects),includeArchive:autonomous});
-  const localMatches = automatic && !autonomous ? [] : findVectorSources(spec.question || root.title || root.text.slice(0,180),12,autonomous,asOf);
-  const directions = autonomous ? db().prepare(`SELECT id,'vector' kind FROM vector_item WHERE kind='direction'
+  const initial = rootOnly || (automatic && !autonomous) || asOf!==Number.MAX_SAFE_INTEGER ? [] : extractContext(spec.root,{depth:Math.min(2,contextLimits.depth),limit:Math.min(16,contextLimits.objects),includeArchive:autonomous});
+  const synthesis = autonomous && spec.question===synthesisQuestion;
+  const localMatches = (rootOnly || automatic && !autonomous) ? [] : findVectorSources((synthesis || spec.question===revisitQuestion ? '' : spec.question) || root.title || root.text.slice(0,180),12,autonomous,asOf);
+  const directions = autonomous && !rootOnly ? db().prepare(`SELECT id,'vector' kind FROM vector_item WHERE kind='direction'
     AND origin='owner' AND merged_into IS NULL AND updated_at<=? ORDER BY updated_at DESC,id LIMIT 2`).all(asOf) as SourceRef[] : [];
   const linked = 'objects' in initial ? initial.objects.filter((item)=>sourceKey(item)!==sourceKey(spec.root)) : [];
-  const semantic=autonomous && asOf===Number.MAX_SAFE_INTEGER && process.env.INTRA_EMBEDDING_ENDPOINT
+  const semantic=autonomous && !rootOnly && asOf===Number.MAX_SAFE_INTEGER && process.env.INTRA_EMBEDDING_ENDPOINT
     ? semanticMatches(spec.root,spec.selected.find((item)=>sourceKey(item.source)===sourceKey(spec.root))?.start ?? 0) : [];
   const semanticOffsets=new Map(semantic.map((item)=>[sourceKey(item),item.offset]));
-  const related = [...localMatches.slice(0,2),...linked.slice(0,2),...semantic,...directions,
-    ...((!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),
-    ...localMatches.slice(2),...linked.slice(2)];
+  const previous = !rootOnly && (!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : [];
+  // Synthesis needs connected primary evidence before unrelated recent entries.
+  const related = synthesis
+    ? [...linked,...previous,...semantic,...directions,...localMatches]
+    : [...localMatches.slice(0,2),...linked.slice(0,2),...semantic,...directions,...previous,...localMatches.slice(2),...linked.slice(2)];
   const references = [spec.root,...spec.selected.map((s) => s.source),...related]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
@@ -156,7 +161,7 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
     if (row.mode === 'selected' && !picked) { truncated = true; continue; }
     if (fragments.length >= 10) { truncated = true; break; }
     const offset = picked?.start ?? semanticOffsets.get(sourceKey(ref)) ?? 0;
-    const length = picked?.length ?? 1600;
+    const length = picked?.length ?? (synthesis || spec.question===revisitQuestion ? 290 : 1600);
     const masked = row.mode === 'masked';
     const title = masked ? 'Источник ' + (fragments.length + 1) : row.mode === 'selected' ? 'Выбранный фрагмент' : row.title.slice(0,180);
     const content = masked ? '' : row.text.slice(offset,offset+length);

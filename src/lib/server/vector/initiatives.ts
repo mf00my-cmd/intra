@@ -16,15 +16,15 @@ export function priorUnderstanding(sources:SourceRef[],asOf:number) {
   return db().prepare(`SELECT v.id version,v.at formed,i.kind,json_extract(v.payload,'$.title') title,
     json_extract(v.payload,'$.summary') prediction,json_extract(v.payload,'$.verification') verification
     FROM vector_item i JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version
-      WHERE item_id=i.id AND scrubbed=0 AND at<?)
-    WHERE i.kind IN ('forecast','hypothesis','risk','opportunity','contradiction') AND EXISTS(SELECT 1 FROM vector_dependency d JOIN json_each(?) j
+      WHERE item_id=i.id AND scrubbed=0 AND at<?
+        AND (i.kind!='forecast' OR id=coalesce((SELECT version_id FROM vector_revisit WHERE item_id=i.id),id)))
+    WHERE i.kind IN ('forecast','hypothesis','risk','opportunity','contradiction') AND EXISTS(SELECT 1 FROM vector_evidence d JOIN json_each(?) j
       ON d.source_kind||':'||d.source_id=j.value WHERE d.result_version=v.id)
     AND NOT EXISTS(SELECT 1 FROM vector_dependency d LEFT JOIN knowledge_object k
       ON k.kind=d.source_kind AND k.object_id=d.source_id WHERE d.result_version=v.id AND k.object_id IS NULL)
     ORDER BY (i.kind='forecast') DESC,v.at DESC LIMIT 8`).all(asOf,JSON.stringify(sources.map(({kind,id})=>kind+':'+id))).filter((row) =>
       db().prepare('SELECT source_kind,source_id FROM vector_dependency WHERE result_version=?').all(row.version)
-        .every((ref) => sources.some((source)=>source.kind===ref.source_kind && source.id===ref.source_id) &&
-          readVectorSource({kind:ref.source_kind,id:ref.source_id} as SourceRef,true)?.mode==='full')).slice(0,3);
+        .every((ref) => readVectorSource({kind:ref.source_kind,id:ref.source_id} as SourceRef,true)?.mode==='full')).slice(0,3);
 }
 
 export function offerQuestion(item:string,version:number,topic:string,prompt:string,reason:string,now:number) {

@@ -9,7 +9,8 @@ export type Usage = { input:number; output:number };
 export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal; depth?:'low'|'medium'|'high'; recovery?:boolean };
 export interface AiProvider { complete(request:ProviderRequest):Promise<{content:unknown;usage?:Usage;issue?:'truncated'|'response'}> }
 export class VectorFault extends Error {
-  constructor(public code:string,public retryable=false,public delay=0) { super(code); }
+  constructor(public code:string,public retryable=false,public delay=0,
+    public budget?:{limitMicro:number;chargedMicro:number;requiredMicro:number;requestLimit:number;requests:number}) { super(code); }
 }
 export const faultText:Record<string,string> = {
   budget:'Месячный лимит достигнут. Задание осталось в очереди.',
@@ -19,6 +20,9 @@ export const faultText:Record<string,string> = {
   rate:'Провайдер ограничил частоту запросов.',
   provider:'Провайдер отклонил запрос.',
   truncated:'Ответ достиг лимита выходных токенов.',
+  evidence:'Ответ не содержит проверяемых цитат из переданных источников.',
+  storage:'Не удалось сохранить результат в базе Вектора.',
+  internal:'Внутренний сбой задания Вектора.',
   response:'Провайдер вернул некорректный результат.',
   context:'Контекст или разрешения изменились. Подтвердите новый запуск.',
   cancelled:'Задание отменено.', expired:'Задание прервано слишком много раз.'
@@ -59,7 +63,7 @@ export function providerSettings() {
   const inputPrice = numberEnv('INTRA_VECTOR_INPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const outputPrice = numberEnv('INTRA_VECTOR_OUTPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const budget = numberEnv('INTRA_VECTOR_MONTHLY_RUB',0,0,2000,false);
-  const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100,1,10000);
+  const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100000,1,100000);
   const priced = inputPrice>=0 && outputPrice>=0;
   const configured = Boolean(target && key && Object.values(models).every(permittedModel) && priced && (!reasoning || reasoningEffort) &&
     (!yandex || Object.values(models).every(yandexFolder)) &&
@@ -131,10 +135,14 @@ export function compatibleProvider(config:Configuration):AiProvider {
       }));
       if (!parsed.success) throw new VectorFault('response');
       let content:unknown;
-      try { content = JSON.parse(parsed.data.choices[0].message.content ?? ''); }
-      catch { content = undefined; }
+      try {
+        const raw = parsed.data.choices[0].message.content?.trim() ?? '';
+        const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw);
+        content = JSON.parse(fenced?.[1] ?? raw);
+      } catch { content = undefined; }
       const usage = parsed.data.usage;
-      return {content,usage:usage && {input:usage.prompt_tokens,output:usage.completion_tokens},...(parsed.data.choices[0].finish_reason==='length' ? {issue:'truncated' as const} : {})};
+      return {content,usage:usage && {input:usage.prompt_tokens,output:usage.completion_tokens},...(parsed.data.choices[0].finish_reason==='length' ? {issue:'truncated' as const}
+        : content===undefined ? {issue:'response' as const} : {})};
     } catch (reason) {
       if (request.signal?.aborted) throw new VectorFault('cancelled');
       if (timeout.aborted) throw new VectorFault('timeout',true,500);
@@ -162,7 +170,11 @@ function reserve(config:Configuration,request:ProviderRequest,job:string|null) {
   const maximum = charge(config,bytes+1024,request.maxOutput);
   return transaction(db(),() => {
     const usage = usageTotals();
-    if (usage.requests>=config.requests || usage.charged_micro+maximum>Math.floor(config.budget*1000000)) throw new VectorFault('budget');
+    const limitMicro = Math.floor(config.budget*1000000);
+    if (usage.requests>=config.requests || usage.charged_micro+maximum>limitMicro) {
+      throw new VectorFault('budget',false,0,{limitMicro,chargedMicro:usage.charged_micro,
+        requiredMicro:maximum,requestLimit:config.requests,requests:usage.requests});
+    }
     return db().prepare(`INSERT INTO vector_usage(at,job_id,role,model,status,charged_micro) VALUES(?,?,?,?,'reserved',?)`)
       .run(Date.now(),job,request.role,request.model,maximum).lastInsertRowid;
   });

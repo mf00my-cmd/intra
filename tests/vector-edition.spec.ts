@@ -8,7 +8,7 @@ for(const width of [360,393,412])test('единая лента и архив п�
   await page.setViewportSize({width,height:850});
   const {password,database}=JSON.parse(readFileSync('test-results/server.json','utf8'));
   await page.request.post('/login',{headers:{origin:'http://localhost:4173'},form:{password}});
-  const sqlite=new DatabaseSync(database),current=randomUUID(),old=randomUUID(),at=Date.now();
+  const sqlite=new DatabaseSync(database,{timeout:5000}),current=randomUUID(),old=randomUUID(),at=Date.now();
   sqlite.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication,edition)
     VALUES(?,'risk','ai',?,'new',?,?,1,?)`).run(current,'Синтетический риск · '+width,at,at,1);
   sqlite.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication,edition)

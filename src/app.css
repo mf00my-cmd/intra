@@ -164,6 +164,7 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .entry-top { justify-content: space-between; }
 .note-title, .entry-title-input { margin-top: 14px; overflow-wrap: anywhere; }
 .entry-title-input { width: 100%; min-width: 0; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: #fff; font: inherit; font-size: clamp(1.7rem, 5vw, 2.8rem); font-weight: 650; }
+.entry-title-input:not(:focus) { text-overflow: ellipsis; }
 .entry-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; color: var(--muted); font-size: .84rem; }
 .entry-meta a { color: #eee; text-decoration: underline; }
 .editing-actions { margin: 14px 0; }
