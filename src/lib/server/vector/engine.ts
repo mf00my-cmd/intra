@@ -590,7 +590,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       }
       const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(packet),({reviews})=>
         reviews.length===packet.length && new Set(reviews.map(({index})=>index)).size===packet.length &&
-        reviews.every(({index})=>index<packet.length), 'candidate-'+offset);
+        reviews.every(({index})=>index<packet.length), 'candidate-'+checkpointHash(packet.map(({value,evidence})=>({value,evidence:evidence.map(({fragment,role})=>({source:fragment.source,stamp:fragment.stamp,role}))}))));
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
       for (let index=0;index<packet.length;index++) {
         const review = reviews.get(index)!;
