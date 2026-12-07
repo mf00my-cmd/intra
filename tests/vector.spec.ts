@@ -241,14 +241,22 @@ test('очередь Вектора, происхождение, противо�
 
     const sourceCheckpointCount = (id:string) => Number(database.prepare(
       "SELECT count(*) n FROM vector_checkpoint_dependency WHERE source_kind='entry' AND source_id=?").get(id)?.n);
-    const privacyEntry=create('notes','Контроль удаления','Маркер проекта изменился. Повторения пока нет.');
+    const marker='MARKER_ERASE_TEST_'+randomUUID();
+    const privacyEntry=create('notes','Контроль удаления','Маркер проекта изменился. Повторения пока нет. '+marker);
     setPolicy(privacyEntry,'full');
     const privacySpec={root:privacyEntry,question:'Контроль удаления контрольных точек',selected:[]};
     const privacyJob=enqueue(privacySpec,previewJob(privacySpec).digest);
     await processVectorJob({async complete(request) {
-      return {content:replies[request.role as keyof typeof replies],usage:{input:120,output:120}};
+      const response=structuredClone(replies[request.role as keyof typeof replies]);
+      if(request.role==='extract') {
+        expect(JSON.stringify(request.data)).toContain(marker);
+        (response as typeof extraction).observations[0].summary=marker;
+      }
+      return {content:response,usage:{input:120,output:120}};
     }});
     expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(privacyJob.id)?.state).toBe('done');
+    const markerBefore=Number(database.prepare("SELECT count(*) n FROM vector_stage_checkpoint WHERE job_id=? AND instr(raw_payload,?)>0").get(privacyJob.id,marker)?.n);
+    expect(markerBefore,'Маркер не попал в контрольную точку, тест невалиден').toBeGreaterThan(0);
     const beforeTrash=sourceCheckpointCount(privacyEntry.id);
     expect(beforeTrash).toBeGreaterThan(0);
     mutate({action:'state',ids:[privacyEntry.id],state:'trash'});
@@ -257,7 +265,18 @@ test('очередь Вектора, происхождение, противо�
     mutate({action:'erase',id:privacyEntry.id,confirm:true});
     const afterErase=sourceCheckpointCount(privacyEntry.id);
     const remaining=checkpointCount('vector_stage_checkpoint',privacyJob.id);
-    console.log(JSON.stringify({test:'checkpoint-source-trash-erase',beforeTrash,inTrash,afterErase,remaining}));
+    const tables=database.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row=>String(row.name));
+    const identifier=(name:string)=>'"'+name.replaceAll('"','""')+'"';
+    const leaked:string[]=[];
+    for(const table of tables) {
+      const columns=database.prepare('PRAGMA table_info('+identifier(table)+')').all();
+      for(const column of columns) {
+        const name=String(column.name);
+        if(database.prepare('SELECT 1 FROM '+identifier(table)+' WHERE instr(CAST('+identifier(name)+' AS TEXT),?)>0 LIMIT 1').get(marker)) leaked.push(table+'.'+name);
+      }
+    }
+    console.log(JSON.stringify({test:'checkpoint-source-trash-erase',markerBefore,beforeTrash,inTrash,afterErase,remaining,tables,leaked}));
+    expect(leaked).toEqual([]);
     expect(afterErase).toBe(0);
     expect(remaining).toBe(0);
     mutate({action:'save',id:root.id,revision:1,title:'Новая редакция',document:note('Новые сведения.'),finish:true});
