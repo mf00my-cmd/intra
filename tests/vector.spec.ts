@@ -606,7 +606,7 @@ for (const width of [360,393,412]) {
     await expect(page.getByRole('navigation',{name:'Вкладки Вектора'})).toHaveCount(0);
     await expect(page.getByRole('link',{name:'История',exact:true})).toBeVisible();
     await expect(page.getByText('Обработка приостановлена')).toBeVisible();
-    if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-home.png'),scale:'css'});
+    if (width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'vector-paused.png'),scale:'css'});
     await page.getByRole('link',{name:'Профили',exact:true}).tap();
     await page.getByText('Новый профиль',{exact:true}).tap();
     await page.getByLabel('Название').fill('Проект '+width);

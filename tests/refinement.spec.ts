@@ -166,7 +166,9 @@ for (const width of [360, 393, 412]) {
     await expect(editor).toHaveText('Новый текст');
     await expect(hint).toHaveCount(0);
     await page.getByRole('button', { name: 'Готово' }).click();
+    await expect(page.getByRole('heading', { name: 'Наблюдение ' + width })).toBeVisible();
     await page.getByRole('link', { name: 'Внутри ' + width, exact: true }).click();
+    await expect(page).toHaveURL(originForTest + subtopicPath);
 
     const trigger = page.getByRole('button', { name: 'Действия «Наблюдение ' + width + '»' });
     await trigger.click();
