@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import Icon from '../../../../../lib/components/Icon.svelte';
+  import ContextExchange from '../../../../../lib/components/ContextExchange.svelte';
   import Connections from '../../../../../lib/components/Connections.svelte';
   import type { PageProps } from './$types';
   import { vectorAction } from '../../../../../lib/library/vector-client';
@@ -62,6 +63,10 @@
 {:else}
   {#if data.item.review || data.changed}<p class="task-meta">Нужен пересмотр: состояние источников изменилось.</p>{/if}
   {#if data.payload.truncated}<p class="task-meta">Анализ использовал неполный контекст.</p>{/if}
+  {#if data.payload.revisionReason}<p class="task-meta">Что изменилось · {data.payload.revisionReason}</p>{/if}
+  <div class="library-utilities"><a class="quiet" href={'/vector/research?item='+data.item.id}>Углубить</a>
+    {#if data.item.kind==='profile'}<a class="quiet" href={'/vector/research?item='+data.item.id}>Исследования профиля</a>{/if}</div>
+  <ContextExchange kind="vector" id={data.item.id} />
   {#if data.payload.origin}<p class="task-meta">Характер сведения · {originLabels[data.payload.origin]}</p>{/if}
   {#if data.payload.occurred}<p class="task-meta">Время события · {data.payload.occurred}</p>{/if}
   <section class="library-block"><h2>{data.item.kind==='profile'?'Общая картина':'Содержание'}</h2>

@@ -13,7 +13,7 @@ export type MemoryItem = {
   created_at:number;updated_at:number;review:number;publication:number; merged_into:string|null; due_at:number|null;
 };
 type MemoryPayload = {
-  title?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
+  title?:string;revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;
   grounds?:string;alternatives?:string;limitations?:string;verification?:string;
   strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;
 };

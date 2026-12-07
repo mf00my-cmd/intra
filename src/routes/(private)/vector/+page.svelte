@@ -113,6 +113,7 @@
 </div>
 <nav class="library-utilities vector-nav" aria-label="Пространства Вектора">
   <a class="quiet" href="?tab=directions" aria-current={data.tab==='directions'?'page':undefined}>Ориентиры</a>
+  <a class="quiet" href="/vector/research?view=library">Научная база</a>
   <a class="quiet" href="?tab=profiles" aria-current={data.tab==='profiles'?'page':undefined}>Профили</a>
 </nav>
 <nav class="library-tabs vector-tabs" aria-label="Вкладки Вектора">

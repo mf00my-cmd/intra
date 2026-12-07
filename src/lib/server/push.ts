@@ -65,13 +65,17 @@ async function dispatch() {
     const preferences = database.prepare('SELECT vector_push,autonomy_at,external FROM vector_settings WHERE id=1').get();
     if (preferences?.vector_push && preferences.autonomy_at && preferences.external) {
       const claim = database.prepare('INSERT OR IGNORE INTO vector_push_attempt VALUES(?,?)');
-      const candidates = database.prepare(`SELECT n.item_id,n.created_at FROM vector_notification n JOIN vector_item i ON i.id=n.item_id
+      const claimRevision = database.prepare('INSERT OR IGNORE INTO vector_attention_attempt VALUES(?,?)');
+      const candidates = database.prepare(`SELECT n.item_id,n.created_at AS event_at,NULL attention FROM vector_notification n JOIN vector_item i ON i.id=n.item_id
         WHERE n.created_at>? AND i.publication=1 AND i.state='new' AND NOT i.review
-        ORDER BY n.created_at DESC LIMIT 5`).all(now-2*60*60*1000);
+        UNION ALL SELECT a.item_id,a.created_at,a.id attention FROM vector_attention a JOIN vector_item i ON i.id=a.item_id
+          JOIN vector_version v ON v.id=a.version_id AND v.scrubbed=0
+        WHERE a.created_at>? AND i.publication=1 AND i.state NOT IN ('irrelevant','accounted') AND NOT i.review
+        ORDER BY event_at DESC LIMIT 10`).all(now-2*60*60*1000,now-2*60*60*1000);
       const vapidDetails = {...key(),subject:'https://'+new URL(process.env.ORIGIN ?? 'https://intra.invalid').hostname};
       for (const subscription of subscriptions) {
         for (const item of candidates) {
-          if (Number(item.created_at)<subscription.added_at || !claim.run(subscription.endpoint,item.item_id).changes) continue;
+          if (Number(item.event_at)<subscription.added_at || !(item.attention ? claimRevision.run(subscription.endpoint,item.attention) : claim.run(subscription.endpoint,item.item_id)).changes) continue;
           try {
             await sendNotification({endpoint:subscription.endpoint,keys:{auth:subscription.auth,p256dh:subscription.p256dh}},
               JSON.stringify({type:'vector'}),{vapidDetails,TTL:900,timeout:5000});
