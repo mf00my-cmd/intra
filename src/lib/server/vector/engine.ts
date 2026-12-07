@@ -473,7 +473,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
       const checkpointDependencies = packetDependencies;
       const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
-        inputHash:checkpointHash({digest,role,data,prompt:prompt(role),model:config.models[role],
+        inputHash:checkpointHash({role,data,prompt:prompt(role),model:config.models[role],
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
           reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
       check();
