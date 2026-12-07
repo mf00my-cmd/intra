@@ -63,7 +63,7 @@ test('подтверждённое извлечение переживает о�
     reviewsValid=true;
     resumeJob(job.id);
     await processVectorJob(provider);
-    expect(calls).toEqual(['analyse','critique']);
+    expect(calls).toEqual(['critique']);
     expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(job.id)?.state).toBe('done');
     expect(feed('new',1).items[0]?.title).toBe('Под риском дата согласования');
 
