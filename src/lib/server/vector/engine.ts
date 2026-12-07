@@ -443,8 +443,10 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
     };
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
       (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '') + replyRules + fieldLimits[role];
-    const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items}),
-      prompt('analyse'),config.inputBytes-500);
+    // Reserve synthesis memory first: generic prior understanding must not crowd out profiles.
+    const memory = seed ? fit(synthesisMemory(sources),(items)=>({...supplied,observations:[],priorUnderstanding:[],memory:items}),prompt('analyse'),config.inputBytes-1600) : [];
+    const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items,...(memory.length ? {memory} : {})}),
+      prompt('analyse'),config.inputBytes-(seed ? 1600 : 500));
     const reviewForecasts = prior.filter((item)=>item.kind==='forecast');
     const outputLimits = {extract:850,analyse:2400,critique:1150};
     async function structured<S extends z.ZodType>(
@@ -489,7 +491,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),diagn
       sources:[...new Set(evidence.map(({fragment}) => fragment.key))]}));
     const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
       ...(autonomous ? {priorUnderstanding:prior} : {})});
-    const memory = seed ? fit(synthesisMemory(sources),(items)=>({...makeAnalysis([]),memory:items}),prompt('analyse'),config.inputBytes-1600) : [];
+    
     for (const item of [...memory,...prior]) {
       const refs = db().prepare('SELECT source_kind kind,source_id id FROM vector_dependency WHERE result_version=?').all(item.version) as SourceRef[];
       for (const ref of refs) {
