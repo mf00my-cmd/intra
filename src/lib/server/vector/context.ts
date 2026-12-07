@@ -144,9 +144,11 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
   const semantic=autonomous && !rootOnly && asOf===Number.MAX_SAFE_INTEGER && process.env.INTRA_EMBEDDING_ENDPOINT
     ? semanticMatches(spec.root,spec.selected.find((item)=>sourceKey(item.source)===sourceKey(spec.root))?.start ?? 0) : [];
   const semanticOffsets=new Map(semantic.map((item)=>[sourceKey(item),item.offset]));
-  const related = [...(synthesis ? semantic.slice(0,3) : []),...localMatches.slice(0,2),...linked.slice(0,2),...semantic,...directions,
-    ...(!rootOnly && (!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : []),
-    ...localMatches.slice(2),...linked.slice(2)];
+  const previous = !rootOnly && (!automatic || autonomous) && asOf===Number.MAX_SAFE_INTEGER ? priorEvidence(spec.root) : [];
+  // Synthesis needs connected primary evidence before unrelated recent entries.
+  const related = synthesis
+    ? [...linked,...previous,...semantic,...directions,...localMatches]
+    : [...localMatches.slice(0,2),...linked.slice(0,2),...semantic,...directions,...previous,...localMatches.slice(2),...linked.slice(2)];
   const references = [spec.root,...spec.selected.map((s) => s.source),...related]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
