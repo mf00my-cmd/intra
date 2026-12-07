@@ -25,3 +25,8 @@ Commit validated output and completion atomically. Lease ownership and idempoten
 
 ## Scope
 Implement checkpoint storage and lifecycle first, then integrate bounded extract/analyse/critique packets and tests. Do not change publication policy, provider pricing, or production configuration in this stage. No claim of completion until acceptance passes.
+
+## Audit decisions (mandatory before PR 19 merge)
+Extract packets: one source or bounded fragment. Analyse packets: related observations, with separate global synthesis. Critique packet identity must derive from stable candidate content/IDs, not array offsets. Bound actual serialized request size including prompt and output reserve. No omitted candidates silently completed.
+Track actual direct and transitive source dependencies per checkpoint; remove global invalidation only after precise invalidation and privacy tests pass. Audit all source deletion, topic deletion, trash purge, privacy restriction, job deletion and scrub paths; do not assume cascades cover them. Raw and normalized payloads need independently versioned lifecycles before Stage 10.3.2; retain authorized raw data for renormalization without a paid request.
+Recovery regression must be included in PR 19 before merge. Instrument synthetic provider call counts by role and packet, and independently compare persisted billing ledger deltas by role. Fail after one successful critique packet, restart worker, assert zero additional extract/analyse/completed critique calls and charges, and no duplicate persisted results. Publish actual test log and CI link. Test source deletion and restriction, indirect dependencies, unaffected packet reuse, changed prompt/model and reordered candidates. No paid calls. Current implementation is not accepted.
