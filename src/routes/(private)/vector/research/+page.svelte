@@ -55,15 +55,16 @@
 
 {#snippet sourceCard(source:Record<string,unknown>)}
   <article class="vector-card science">
-    <small>{String(source.registry)} · {source.full_text_excerpt?'Изучен фрагмент полного текста':source.access==='abstract'?'Доступна аннотация':'Библиографическая запись'}</small>
+    <small>{String(source.registry)} · {source.full_text_excerpt?'Доступен фрагмент полного текста':source.access==='abstract'?'Доступна аннотация':'Библиографическая запись'}</small>
     <h3><a href={String(source.url)} rel="noreferrer">{String(source.title)}</a></h3>
     <p class="task-meta">{[source.authors,source.year,source.venue,source.kind].filter(Boolean).join(' · ')}</p>
     {#if source.doi}<p class="task-meta">DOI {source.doi}</p>{/if}
     {#if source.isbn}<p class="task-meta">ISBN {source.isbn}</p>{/if}
     {#if source.reason}<p>{source.reason}</p>{/if}
-    {#if source.evidence || source.limitations || source.excerpt}
+    {#if source.evidence || source.limitations || source.excerpt || source.full_text_excerpt}
       <details><summary>Основания и ограничения</summary>
         {#if source.evidence}<p>{source.evidence}</p>{/if}
+        {#if source.full_text_excerpt}<p>Фрагмент полного текста · {String(source.full_text_excerpt)}</p>{/if}
         {#if source.limitations}<p>{source.limitations}</p>{/if}
         {#if source.excerpt}<blockquote>{source.excerpt}</blockquote>{/if}
       </details>

@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { db } from '../src/lib/server/db';
 import { mutate } from '../src/lib/server/library';
-import { enqueue, processVectorJob } from '../src/lib/server/vector/engine';
+import { enqueue, processVectorJob, scheduleRevisit } from '../src/lib/server/vector/engine';
 import { nextSynthesis } from '../src/lib/server/vector/synthesis';
 import { providerSettings, usageTotals, type AiProvider } from '../src/lib/server/vector/provider';
 import { changeConnection } from '../src/lib/server/connections';
+
+// A dedicated Playwright worker keeps the server module's SQLite singleton local to this suite.
+test.use({launchOptions:{executablePath:process.env.INTRA_CHROMIUM,args:['--disable-dev-shm-usage']}});
 
 const diary = [
   ['Маяк · редакция', 'Александр Ветров, редактор «Маяка», предложил перенести проверку макета на четверг. Команда согласилась.'],
@@ -29,7 +32,7 @@ test('архивный синтез хранит профиль и прогно�
   const saved={...process.env};
   try {
     Object.assign(process.env,{INTRA_DB:join(directory,'db.sqlite'),INTRA_MEDIA_DIR:join(directory,'media'),
-      INTRA_VECTOR_MONTHLY_REQUESTS:live ? '30' : '100000',INTRA_VECTOR_INPUT_BYTES:'16000',
+      INTRA_VECTOR_MONTHLY_REQUESTS:live ? '30' : '100000',INTRA_VECTOR_INPUT_BYTES:live ? '16000' : '12000',
       INTRA_VECTOR_OUTPUT_TOKENS:live ? '3000' : '1600'});
     if (!live) Object.assign(process.env,{INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
       INTRA_VECTOR_KEY:'test-only-not-a-real-key',INTRA_VECTOR_MODEL:'test-model',
@@ -45,14 +48,16 @@ test('архивный синтез хранит профиль и прогно�
     const slots:number[]=[];
     const publish={novelty:3,significance:3,timeliness:3,evidence:3,actionability:3};
     const provider:AiProvider={async complete({role,data}) {
-      const input=data as {sources:{key:string;content:string}[];memory?:unknown[];proposed?:{kind:string}[]};
+      const input=data as {sources:{key:string;content:string}[];memory?:unknown[];proposed?:{kind:string}[];priorForecasts?:{version:number}[]};
       const refs = (needle:string,role='support') => {
         const source=input.sources.find(({content})=>content.includes(needle));
         return source ? [{key:source.key,quote:needle,role}] : [];
       };
       if (role==='critique') return {content:{reviews:input.proposed?.map(({kind},index)=>({
         index,accept:true,limitations:'Вывод ограничен доступными записями.',against:[],value:publish,cluster:'маяк: '+kind,
-        editorial:{action:kind==='profile'?'memory':'new',reason:'Синтез первичных свидетельств'},revisitDays:2
+        editorial:{action:kind==='profile'||kind==='conclusion'?'memory':'new',reason:'Синтез первичных свидетельств'},revisitDays:2,
+        ...(kind==='conclusion' && input.priorForecasts?.[0] ?
+          {outcome:{version:input.priorForecasts[0].version,status:'mixed'}} : {})
       }))}};
       const result = (kind:string,title:string,evidence:unknown[],summary:string) => ({
         kind,title,summary,origin:'inference',occurred:null,evidence,strength:'tentative',relation:'unknown',
@@ -66,6 +71,11 @@ test('архивный синтез хранит профиль и прогно�
       const choirAlias=refs('Саша Сомов представился дирижёром');
       const conflict=refs('координатор перестали отвечать друг другу напрямую');
       const signal=refs('До четверга можно перенести слот типографии');
+      const outcome=refs('Пятничный выпуск вышел вовремя');
+      if (outcome.length && input.sources.some(({content})=>content.includes('слот типографии'))) return {content:{results:[
+        {...result('conclusion','Сверка выпуска',outcome,'Выпуск состоялся после вмешательства резервного согласующего.'),
+          alternatives:'Риск был условным. Резервный согласующий изменил условия.'}
+      ]}};
       if (!input.memory?.length) return {content:{results:[]}};
       slots.push(input.memory.length);
       const results=[];
@@ -119,6 +129,9 @@ test('архивный синтез хранит профиль и прогно�
       WHERE i.kind IN ('forecast','profile') ORDER BY v.id`).all();
     const later=save(diary[5]);
     changeConnection(later,refs[4],'semantic',true);
+    database.exec('UPDATE vector_revisit SET due=0');
+    scheduleRevisit();
+    await processVectorJob(live ? undefined : provider);
     await run(1);
     const after=database.prepare(`SELECT i.id,i.kind,i.edition,v.id version,v.payload FROM vector_item i
       JOIN vector_version v ON v.item_id=i.id WHERE i.kind!='observation' ORDER BY v.id`).all();
@@ -141,6 +154,7 @@ test('архивный синтез хранит профиль и прогно�
     expect(profile).toBeTruthy();
     expect(forecast).toBeTruthy();
     expect(after.find(({version})=>version===forecast.version)?.payload).toBe(forecast.payload);
+    expect(database.prepare('SELECT outcome FROM vector_forecast_review WHERE version_id=?').get(forecast.version)?.outcome).toBe('mixed');
     expect(database.prepare("SELECT count(*) n FROM vector_job WHERE state!='done'").get()?.n).toBe(0);
     const count=usageTotals().requests;
     await run(1);
@@ -149,16 +163,31 @@ test('архивный синтез хранит профиль и прогно�
     const fixtures=JSON.parse(readFileSync('test-results/server.json','utf8'));
     await page.request.post('/login',{headers:{origin:'http://localhost:4173'},form:{password:fixtures.password}});
     const { DatabaseSync } = await import('node:sqlite');
-    const web=new DatabaseSync(fixtures.database);
+    const web=new DatabaseSync(fixtures.database,{timeout:5000});
     web.prepare(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication)
       VALUES(?,'profile','ai',?,'new',?,?,0)`).run(profile.id,'Александр Ветров',Date.now(),Date.now());
-    web.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)').run(profile.id,Date.now(),profile.payload);
+    const webVersion=web.prepare('INSERT INTO vector_version(item_id,at,payload) VALUES(?,?,?)')
+      .run(profile.id,Date.now(),profile.payload).lastInsertRowid;
+    web.prepare('ATTACH DATABASE ? AS fixture').run(process.env.INTRA_DB);
+    const citations=web.prepare(`SELECT e.*,d.stamp FROM fixture.vector_evidence e JOIN fixture.vector_dependency d
+      ON d.result_version=e.result_version AND d.source_kind=e.source_kind AND d.source_id=e.source_id
+      WHERE e.result_version=? AND e.source_kind='entry'`).all(profile.version);
+    for (const citation of citations) {
+      web.prepare('INSERT OR IGNORE INTO entry SELECT * FROM fixture.entry WHERE id=?').run(citation.source_id);
+      web.prepare("INSERT OR IGNORE INTO vector_policy VALUES('entry',?,'full')").run(citation.source_id);
+      web.prepare("INSERT OR IGNORE INTO vector_dependency VALUES(?,'entry',?,?)").run(webVersion,citation.source_id,citation.stamp);
+      const original=web.prepare(`INSERT INTO entry_version(entry_id,title,document,plain,saved_at)
+        SELECT entry_id,title,document,plain,saved_at FROM fixture.entry_version WHERE id=?`).run(citation.entry_version_id);
+      web.prepare("INSERT INTO vector_evidence VALUES(?,?,'entry',?,?,?,?,?)").run(citation.id,webVersion,citation.source_id,
+        original.changes ? original.lastInsertRowid : null,citation.fragment_start,citation.fragment_end,citation.role);
+    }
     web.close();
     for (const width of [360,393,412]) {
       await page.setViewportSize({width,height:850});
       await page.goto('/vector/item/'+profile.id);
       await expect(page.getByRole('heading',{name:'Текущее понимание'})).toBeVisible();
       await expect(page.getByRole('heading',{name:'Стратегии взаимодействия'})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Первичные источники'})).toBeVisible();
       await expect(page.getByRole('heading',{name:'Научные основания'})).toHaveCount(0);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (process.env.INTRA_PROFILE_SCREENS) {

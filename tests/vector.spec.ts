@@ -504,7 +504,7 @@ test('очередь Вектора, происхождение, противо�
   }
 });
 
-test('миграции 011–016 сохраняют прежние данные, согласие и восстановление', () => {
+test('миграции 011–017 сохраняют прежние данные, согласие и восстановление', () => {
   const folder = mkdtempSync(join(tmpdir(),'intra-vector-migrate-'));
   const originals = {db:process.env.INTRA_DB,migrations:process.env.INTRA_MIGRATIONS};
   try {
@@ -573,7 +573,18 @@ test('миграции 011–016 сохраняют прежние данные,
     const edition=openDatabase();
     expect(snapshot(edition)).toEqual(expected);
     expect(edition.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    edition.exec(`INSERT INTO vector_item(id,kind,origin,title,state,created_at,updated_at,publication,edition)
+      VALUES('legacy','hypothesis','ai','Ранняя гипотеза','accounted',10,11,1,1);
+      INSERT INTO vector_version(item_id,at,payload) VALUES('legacy',11,'{"summary":"Прежняя версия"}');`);
+    const priorSnapshot=snapshot(edition);
+    const priorVersions=edition.prepare('SELECT * FROM vector_version').all();
     edition.close();
+    copyFileSync('migrations/017-vector-synthesis.sql',join(migrations,'017-vector-synthesis.sql'));
+    const synthesis=openDatabase();
+    expect(snapshot(synthesis)).toEqual(priorSnapshot);
+    expect(synthesis.prepare('SELECT * FROM vector_version').all()).toEqual(priorVersions);
+    expect(synthesis.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    synthesis.close();
   } finally {
     if (originals.db===undefined) delete process.env.INTRA_DB; else process.env.INTRA_DB=originals.db;
     if (originals.migrations===undefined) delete process.env.INTRA_MIGRATIONS; else process.env.INTRA_MIGRATIONS=originals.migrations;

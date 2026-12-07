@@ -253,7 +253,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     if (!edition && item && database.prepare('SELECT edition FROM vector_item WHERE id=?').get(item.id)?.edition && review?.editorial?.action!=='retire') continue;
     const importance=review?.importance==='critical' && review.value?.significance===3 && review.value?.timeliness===3 && review.value?.evidence===3
       ? 'critical' : review?.importance && review.importance!=='ordinary' ? 'elevated' : 'ordinary';
-    if (profileTarget && !evidence.some(({fragment,start,end,role})=>role!=='against' && !database.prepare(`
+    if (profileTarget && !evidence.some(({fragment,start,end})=>!database.prepare(`
       SELECT 1 FROM vector_evidence e JOIN vector_dependency d ON d.result_version=e.result_version
         AND d.source_kind=e.source_kind AND d.source_id=e.source_id
       WHERE e.result_version=? AND d.source_kind=? AND d.source_id=? AND d.stamp=?
@@ -313,6 +313,11 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     if (autonomous && !job.baseline && (review?.research || review?.researchIntent) && review.value && review.value.significance>=2 && review.value.evidence>=2) {
       const query = buildPublicQuery(review.researchIntent) ?? researchTopics().find((topic)=>topic.id===review.research)?.query;
       if (query) queueResearch(query,id,'vector');
+      if (synthesis && review.researchIntent) {
+        const lens=review.researchIntent.lens==='counterevidence' ? 'evidence' : 'counterevidence';
+        const second=buildPublicQuery({field:review.researchIntent.field,lens});
+        if (second && second!==query) queueResearch(second,id,'vector');
+      }
     }
     if (autonomous && !job.baseline && review?.question && cluster && review.value &&
         review.value.significance>=2 && review.value.timeliness>=2 && review.value.evidence>=2 &&
@@ -382,7 +387,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
       analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. researchMemory — контекст научного сопоставления, не замена первичным свидетельствам. Для полноценной публикации добавь subject (конкретная область или ситуация), significance (что меняется в решении), narrative (связный материал до 4200 знаков).       Не повторяй заголовок в тексте. При сложной теме используй sections [{heading,text,basis}], где basis=observation|interpretation|inference|forecast|science.       Подбирай структуру по характеру задачи. Различай наблюдение, мнение владельца, проверяемую гипотезу и прогноз. Не диагностируй личности. Для прогноза добавь horizon и conditions, укажи последнюю точку, в которой можно повлиять на событие. Сравни реально конкурирующие сценарии в scenarios [{path,signal,window}], отметь наблюдаемый ранний сигнал и момент обновления. Отметь исходную дату прогноза через дату версии. Если всё известно только задним числом, не выдавай объяснение за предсказание.',
-      critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update|retire,prior?,reason,urgent?}. При retire перемести устаревший вывод в историю только с новым проверяемым основанием; при update укажи ID материала и существенное изменение с новыми основаниями. Если общеизвестный механизм требует проверки, выбери researchIntent {field,lens} только из vocabulary, либо research — ID публичного вопроса. Никогда не передавай имена, даты, цитаты или свободный текст реестрам. Укажи importance ordinary|elevated|critical отдельно от уверенности, по последствиям и сроку действия. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. ownerInterpretations — мнение владельца, не установленный факт. Используй feedback как калибровку полезности, а не как критерий истины. При ошибке или опоздании сравни прогноз с тем, что было известно на момент выпуска. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку и в уже предоставленных свежих материалах нет ответа. Сначала используй новые записи. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
+      critique:' Публикация — исключение. Возвращай value с целыми оценками 0–3 по novelty, significance, timeliness, evidence, actionability, и стабильным cluster. Сопоставь proposed со всей переданной editorialHistory по смыслу, включая перефразы, и объединяй материалы. editorial {action:new|memory|duplicate|update|retire,prior?,reason,urgent?}. При retire перемести устаревший вывод в историю только с новым проверяемым основанием; при update укажи ID материала и существенное изменение с новыми основаниями. Если общеизвестный механизм требует проверки, выбери researchIntent {field,lens} только из vocabulary, либо research — ID публичного вопроса. Никогда не передавай имена, даты, цитаты или свободный текст реестрам. Укажи importance ordinary|elevated|critical отдельно от уверенности, по последствиям и сроку действия. Поле revisitDays (1–90) используй для обоснованного возвращения к риску или прогнозу. ownerInterpretations — мнение владельца, не установленный факт. Используй feedback как калибровку полезности, а не как критерий истины. При ошибке или опоздании сравни прогноз с тем, что было известно на момент выпуска. Не публикуй очевидное. Опционально question {prompt,reason}, только если конкретный ответ существенно изменит оценку и в уже предоставленных свежих материалах нет ответа. Сначала используй новые записи. При сверке назови пропущенный сигнал, если это следует из источников, и отдели ошибку прогноза от ненаступившего условия. Для оценки старого прогноза outcome {version,status}, где status supported|refuted|mixed и версия взята из priorForecasts; нужны более поздние свидетельства.'
     };
     const synthesisPrompt = ' Сопоставь memory, прежние гипотезы и научные сведения с первичными цитатами и хронологией. Ищи опровержения и укажи практическое следствие. Для публикации дай subject, significance, narrative. Для прогноза дай horizon, conditions и минимум два scenarios [{path,signal,window}]. Не предсказывай уже случившееся. Допустим kind=profile с profile {type,identity,aliases,prior?}. Тип person|project|event|concept|question|other. identity — различающий контекст, включая роль, связи и ситуацию. Используй реальное имя при однозначности. prior — ID из memory только при доказанной идентичности. Процитируй прежнее свидетельство об идентичности и новое наблюдение. При сомнении сохрани отдельные сущности или оставь конкретный вопрос критику. summary — текущее понимание, sections [{heading,text,basis}] — только обоснованные разделы: ' + profileHeadings.join(', ') + '. basis: observation|interpretation|inference|forecast|science. Мотивы и механизмы — гипотезы. Научные основания только из исследований.';
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
@@ -440,7 +445,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
       profileClaims:value.kind==='profile' ? value.sections?.map(({heading,text})=>[heading,text.slice(0,95)]) : undefined,
       evidence:evidence.map(({fragment,role}) => ({key:fragment.key,role}))
     }))});
-    const offeredTopics = fit(topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-1100);
+    const offeredTopics = fit(seed ? [] : topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-1100);
     const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes);
     const researchIds = new Set(offeredTopics.map(({id})=>id));
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
@@ -475,7 +480,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now()) {
   } finally { active = undefined; }
 }
 
-function scheduleRevisit(now=Date.now()) {
+export function scheduleRevisit(now=Date.now()) {
   const preferences=settings();
   if (!preferences.autonomy_at || !preferences.external || !preferences.automatic || preferences.paused ||
       !providerSettings().configured || queuedCount()>=queueLimit) return;

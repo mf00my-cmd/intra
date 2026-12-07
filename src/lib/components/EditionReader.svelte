@@ -25,6 +25,7 @@
     <p class="task-meta">{kindLabels[data.item.kind]} · {new Date(data.versions.find(({id})=>id===data.selected)?.at ?? data.item.updated_at).toLocaleDateString('ru')}
       {#if data.payload.importance==='critical'} · Критическая важность{:else if data.payload.importance==='elevated'} · Повышенная важность{/if}</p>
     <h1>{data.payload.title ?? data.item.title}</h1>
+    {#if data.item.kind==='profile' && data.payload.aliases?.length}<p class="task-meta">В записях · {data.payload.aliases.join(', ')}</p>{/if}
     {#if data.payload.subject}<p class="edition-subject">{data.payload.subject}</p>{/if}
     {#if !data.item.edition && data.item.kind!=='profile'}<p class="task-meta">Предыдущая редакция</p>{/if}
   </header>
@@ -55,7 +56,8 @@
       {#if data.versions.length>1}<a class="quiet" href="#versions">Версии</a>{/if}
     </nav>
     {#if data.evidence.length}<section id="primary"><h2>Первичные источники</h2>
-      {#each data.evidence as source}
+      {#each (data.item.kind==='profile' ? [...data.evidence].sort((a,b)=>(a.when ?? 0)-(b.when ?? 0)) : data.evidence) as source}
+        {#if data.item.kind==='profile' && source.when}<small>{new Date(source.when).toLocaleDateString('ru')}{source.role==='against'?' · Противоречащее сведение':''}</small>{/if}
         {#if source.href}<a href={source.href}>{source.title}</a>{/if}
         {#if source.quote}<blockquote>{source.quote}</blockquote>{/if}
       {/each}
