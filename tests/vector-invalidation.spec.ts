@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync,readFileSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { db } from '../src/lib/server/db';
+import { db,resetDatabaseForTests } from '../src/lib/server/db';
 import { mutate } from '../src/lib/server/library';
 import { setPolicy,readVectorSource } from '../src/lib/server/vector/context';
 import { enqueue,previewJob,syncJobSources } from '../src/lib/server/vector/engine';
@@ -18,7 +18,9 @@ test('точечная инвалидация A/B и корзина — SQL-ка
       INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',INTRA_VECTOR_KEY:'test-only-not-a-real-key',
       INTRA_VECTOR_MODEL:'test-model',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
       INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'1000'});
+    resetDatabaseForTests();
     const database=db();
+    expect(database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file).toBe(process.env.INTRA_DB);
     database.exec('UPDATE vector_settings SET external=1 WHERE id=1');
     // enqueue validates configuration; no provider call is needed for seeded SQL checkpoints.
     database.exec(readFileSync('tests/fixtures/checkpoint-invalidation-candidate.sql','utf8'));
@@ -100,6 +102,7 @@ test('точечная инвалидация A/B и корзина — SQL-ка
   } finally {
     for (const key of Object.keys(process.env)) if (saved[key]===undefined) delete process.env[key];
     Object.assign(process.env,saved);
+    resetDatabaseForTests();
     rmSync(directory,{recursive:true,force:true});
   }
 });
