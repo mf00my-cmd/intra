@@ -130,7 +130,7 @@ docker build --label "org.opencontainers.image.revision=$target" -t "$newtag" "$
 [[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$newtag") == "$target" ]]
 echo 'PINNED_BUILD PASS'
 newid=$(docker image inspect -f '{{.Id}}' "$newtag")
-checkcode(){ "$@" node -e 'const fs=require("node:fs");const path="/app/build/server";const files=fs.readdirSync(path,{recursive:true}).filter(x=>x.endsWith(".js"));const code=files.map(x=>fs.readFileSync(path+"/"+x,"utf8")).join("\n");for(const token of ["INTRA_VECTOR_CONTROLLED","vector_control_trial","vector_control_daily_source","hypothesisStatus","unconfirmed","startTrial","20000000","500000000"])if(!code.includes(token))throw Error("Missing compiled control feature: "+token);console.log("CONTROLLED_CODE PASS")'; }
+checkcode(){ "$@" node -e 'const fs=require("node:fs");const path="/app/build/server";const files=fs.readdirSync(path,{recursive:true}).filter(x=>x.endsWith(".js"));const code=files.map(x=>fs.readFileSync(path+"/"+x,"utf8")).join("\n");for(const token of ["INTRA_VECTOR_CONTROLLED","vector_control_trial","vector_control_daily_source","hypothesisStatus","unconfirmed","startTrial"])if(!code.includes(token))throw Error("Missing compiled control feature: "+token);if(!/\b(?:20000000|2e\+?7)\b/i.test(code)||!/\b(?:500000000|5e\+?8)\b/i.test(code))throw Error("Missing compiled budget constants");console.log("CONTROLLED_CODE PASS")'; }
 checkcode docker run --rm --network none --entrypoint /usr/bin/env "$newtag"
 cat > "$b/schema.mjs" <<'JS'
 import {DatabaseSync} from 'node:sqlite';
