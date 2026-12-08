@@ -182,9 +182,10 @@ function reserve(config:Configuration,request:ProviderRequest,job:string|null) {
       // Controlled phase admits only analysis jobs; no unrelated paid probe/research/embedding.
       if (!job || !['extract','analyse','critique'].includes(request.role)) throw new VectorFault('budget');
       const root=database.prepare('SELECT root_kind,root_id FROM vector_job WHERE id=?').get(job);
-      if (root?.root_kind!=='entry') throw new VectorFault('budget');
+      if (!root || !['entry','section'].includes(String(root.root_kind))) throw new VectorFault('budget');
       const ids=database.prepare("SELECT DISTINCT source_id FROM vector_job_source WHERE job_id=? AND kind='entry'").all(job).map(r=>String(r.source_id));
-      ids.push(String(root.root_id));
+      if(root.root_kind==='entry') ids.push(String(root.root_id));
+      if(!ids.length) throw new VectorFault('context');
       const admitted=database.prepare('SELECT source_id FROM vector_control_daily_source WHERE day=?').all(day).map(r=>String(r.source_id));
       if (new Set([...admitted,...ids]).size>3) throw new VectorFault('budget');
       for (const id of new Set(ids)) database.prepare('INSERT OR IGNORE INTO vector_control_daily_source(day,source_id) VALUES(?,?)').run(day,id);
