@@ -70,6 +70,21 @@ test('controlled trial: one job, deferred memory, daily budget and source quota'
     await processVectorJob(provider,Date.now(),undefined,c.job.id);
     expect(calls.length).toBe(count);
     expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(c.job.id)).toEqual({state:'blocked',error:'budget'});
+    // Reset only synthetic charges in this isolated test DB, then test the fourth source.
+    database.prepare("DELETE FROM vector_usage WHERE job_id IS NULL AND status='reserved'").run();
+    const day=new Date();day.setUTCHours(0,0,0,0);
+    for(const id of [a.root.id,b.root.id,c.root.id]) database.prepare('INSERT OR IGNORE INTO vector_control_daily_source(day,source_id) VALUES(?,?)').run(day.getTime(),id);
+    const d=add('Дельта');
+    await processVectorJob(provider,Date.now(),undefined,d.job.id);
+    expect(calls.length).toBe(count);
+    expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(d.job.id)).toEqual({state:'blocked',error:'budget'});
+    // Accumulated trial spending from a prior UTC day must also block.
+    database.prepare('UPDATE vector_control_trial SET started_at=? WHERE id=1').run(day.getTime()-86400000);
+    database.prepare("INSERT INTO vector_usage(at,job_id,role,model,status,charged_micro) VALUES(?,NULL,'extract','fake','reserved',500000001)").run(day.getTime()-1000);
+    resumeJob(c.job.id);
+    await processVectorJob(provider,Date.now(),undefined,c.job.id);
+    expect(calls.length).toBe(count);
+    expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(c.job.id)).toEqual({state:'blocked',error:'budget'});
     expect(database.prepare('SELECT paused FROM vector_settings WHERE id=1').get()?.paused).toBe(1);
   } finally {
     for (const key of Object.keys(process.env)) if (saved[key]===undefined) delete process.env[key];
