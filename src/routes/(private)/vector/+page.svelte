@@ -14,6 +14,7 @@
   let error = $state('');
   let message = $state('');
   let busy = $state(false);
+  let singleId = $state<string>();
   let external = $state(false);
   let notifications = $state(false);
   let answers = $state<Record<string,string>>({});
@@ -91,13 +92,26 @@
     const spec = {root:activeChoice,question,selected:selection ? [{source:activeChoice,...selection}] : []};
     void perform(async () => { staged = spec; confirmed = false; preview = await vectorAction({action:'preview',spec}); });
   }
+  function runSingle(id:string) {
+    if (!data.controlled || !data.settings.paused || !data.settings.external || !data.available || data.controlled.expired || data.controlled.dailyRemaining<=0 || data.controlled.trialRemaining<=0) return;
+    if (!window.confirm('Запустить только выбранное задание? '+(!data.controlled.started?'Начнётся 30-дневный испытательный период. ':'')+'Остаток бюджета сегодня: '+data.controlled.dailyRemaining.toFixed(2)+' ₽. Глобальная пауза сохранится.')) return;
+    void perform(async () => {
+      singleId=id;
+      try {
+        if (!data.controlled?.started) await vectorAction({action:'startTrial',confirm:true});
+        const result=await vectorAction<{state:string;error?:string}>({action:'single',id,confirm:true});
+        message=result.state==='done'?'Задание завершено.':result.state==='blocked'?'Задание остановлено ограничителем.':result.state==='failed'?'Задание завершилось ошибкой.':'Проверьте состояние задания; повторно не запускайте до обновления.';
+      } finally {singleId=undefined;await invalidateAll();}
+    });
+  }
   function launch() {
     void perform(async () => {
       if (!preview || !staged) return;
       await vectorAction({action:'enqueue',spec:staged,digest:preview.digest});
       preview = undefined;
       message = 'Задание добавлено в очередь.';
-      await invalidateAll();
+      if(data.controlled) await goto('/vector?tab=diagnostics');
+      else await invalidateAll();
     });
   }
   async function preference(kind:'enabled'|'paused'|'push',value:boolean) {
@@ -176,7 +190,7 @@
       <div class="stack-form vector-preferences">
         <label><input type="checkbox" checked={external} disabled={busy} onchange={(event)=>preference('enabled',event.currentTarget.checked)} /> Разрешить внешнему провайдеру анализ данных</label>
         <p class="task-meta">Доступ включает разрешённый архив. Явные исключения источников сохраняются. Согласие можно отозвать.</p>
-        <label><input type="checkbox" checked={paused} disabled={busy || !external} onchange={(event)=>preference('paused',event.currentTarget.checked)} /> Приостановить обработку</label>
+        <label><input type="checkbox" checked={paused} disabled={busy || !external || Boolean(data.controlled)} onchange={(event)=>preference('paused',event.currentTarget.checked)} /> Приостановить обработку</label>
         <label><input type="checkbox" checked={notifications} disabled={busy || !external} onchange={(event)=>preference('push',event.currentTarget.checked)} /> Уведомлять о значимых результатах</label>
       </div>
       <a class="quiet" href="?tab=diagnostics">Диагностика</a>
@@ -198,7 +212,17 @@
         <dt>Временный резерв</dt><dd>{(data.usage.reserved_micro/1000000).toFixed(2)} ₽</dd>
         <dt>Вызовы без точного отчёта</dt><dd>{(data.usage.uncertain_micro/1000000).toFixed(2)} ₽</dd>
       </dl>
-      <button class="quiet" disabled={busy || !data.available} onclick={() => update({action:'probe'},'Провайдер ответил на тестовый запрос без личных данных.')}>Проверить подключение</button>
+      {#if data.controlled}
+        <p class="task-meta">Контролируемый режим · глобальная пауза</p>
+        <dl class="vector-diagnostics">
+          <dt>Сегодня доступно</dt><dd>{data.controlled.dailyRemaining.toFixed(2)} ₽ / 20 ₽</dd>
+          <dt>Записей сегодня</dt><dd>{data.controlled.entries} / 3</dd>
+          <dt>Испытательный бюджет</dt><dd>{data.controlled.trialRemaining.toFixed(2)} ₽ / 500 ₽</dd>
+          <dt>Испытание</dt><dd>{data.controlled.expired?'Завершено':data.controlled.started?'Начато '+date(data.controlled.started):'Начнётся при первом запуске'}</dd>
+        </dl>
+      {:else}
+        <button class="quiet" disabled={busy || !data.available} onclick={() => update({action:'probe'},'Провайдер ответил на тестовый запрос без личных данных.')}>Проверить подключение</button>
+      {/if}
     </section>
     <a class="quiet" href="?tab=run">Ручной анализ</a>
     {#if data.jobs.length}<section class="library-block"><h2>Последние задания</h2>
@@ -210,8 +234,11 @@
             {#each job.sources as input (input.href)}<a class="material-result" href={input.href}>{input.title}</a>{/each}
           </details>{/if}
           <div class="library-utilities">
-            {#if ['queued','running','blocked'].includes(job.state)}<button class="quiet" onclick={() => update({action:'cancel',id:job.id})}>Отменить</button>{/if}
-            {#if job.retry}<button class="quiet" onclick={() => update({action:'resume',id:job.id})}>Вернуть в очередь</button>{/if}
+            {#if data.controlled && job.singleEligible}
+              <button class="quiet" disabled={busy || !data.settings.paused || !data.settings.external || !data.available || data.controlled.expired || data.controlled.dailyRemaining<=0 || data.controlled.trialRemaining<=0 || Number(data.activity?.running ?? 0)>0} onclick={()=>runSingle(job.id)}>{singleId===job.id?'Выполняется…':'Запустить одно задание'}</button>
+            {/if}
+            {#if ['queued','running','blocked'].includes(job.state)}<button class="quiet" disabled={busy} onclick={() => update({action:'cancel',id:job.id})}>Отменить</button>{/if}
+            {#if job.retry}<button class="quiet" disabled={busy} onclick={() => update({action:'resume',id:job.id})}>Вернуть в очередь</button>{/if}
           </div>
         </article>
       {/each}
@@ -281,7 +308,7 @@
       </article>
     {/each}
     <label class="vector-consent"><input type="checkbox" bind:checked={confirmed} /> Передать показанные сведения провайдеру для этого анализа</label>
-    <button class="quiet" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={() => { launch(); confirmed=false; }}>Запустить анализ</button>
+    <button class="quiet" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={() => { launch(); confirmed=false; }}>{data.controlled?'Добавить в очередь':'Запустить анализ'}</button>
   </section>{/if}
 {:else}
   {#if data.tab==='new'}
