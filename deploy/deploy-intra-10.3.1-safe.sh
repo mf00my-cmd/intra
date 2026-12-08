@@ -3,7 +3,17 @@
 # bash deploy-intra-10.3.1-safe.sh SHA https://domain [rehearse|deploy]
 set -Eeuo pipefail
 umask 077
-TARGET=${1:?CI commit SHA}; SITE=${2:?HTTPS origin}; MODE=${3:-rehearse}
+# Dedicated VPS rehearsal launcher: no arguments, no production cutover.
+TARGET=61a8e324b1f85936c1615229231b4875407773fd
+SITE=https://238807.msk.web.highserver.ru
+MODE=rehearse
+export INTRA_DOMAIN=238807.msk.web.highserver.ru
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/intra
+cd /opt/intra
+for cmd in docker git gh python3 curl flock; do
+  command -v "$cmd" >/dev/null || { echo "Missing required command: $cmd" >&2; exit 2; }
+done
+echo "Starting rehearsal only; production cutover disabled."
 [[ $TARGET =~ ^[0-9a-f]{40}$ && $SITE =~ ^https://[^/]+$ && $MODE =~ ^(rehearse|deploy)$ ]]
 for cmd in docker git gh python3 curl flock; do command -v "$cmd" >/dev/null; done
 ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
