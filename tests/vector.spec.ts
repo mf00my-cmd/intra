@@ -4,6 +4,7 @@ import {readFileSync,mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } fro
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { db } from '../src/lib/server/db';
+import { editorialHistory } from '../src/lib/server/vector/editorial';
 import { checkpointHash } from '../src/lib/server/vector/checkpoints';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
 import { contextPreview,setPolicy,type AnalysisSpec } from '../src/lib/server/vector/context';
@@ -500,6 +501,15 @@ test('очередь Вектора, происхождение, противо�
           }
           const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'));
           const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'));
+          if (request.role==='critique' && decision!=='new') {
+            const current=contextPreview({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},5100,true);
+            const history=editorialHistory(current.fragments.map(({source})=>source),title+' Контрольные точки требуют различать два фактора.');
+            console.log(JSON.stringify({test:'editorial-history-diagnostic',number,decision,expectedId:published,
+              firstPresent:Boolean(first),secondPresent:Boolean(second),sourceKeys:data.sources.map(source=>source.key),
+              shortlistIds:history.map(item=>item.id),receivedIds:data.editorialHistory?.map(item=>item.id)??[],
+              payloadBytes:Buffer.byteLength(JSON.stringify(request.data)),systemBytes:Buffer.byteLength(request.system),
+              inputLimit:providerSettings().inputBytes}));
+          }
           expect(first).toBeDefined();
           expect(second).toBeDefined();
           const support=[{key:first!.key,quote:'Первичная контрольная точка',role:'basis'},
