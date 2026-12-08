@@ -38,9 +38,10 @@
   let source = $state<{mode:PrivacyMode|null;effective:PrivacyMode;title:string;text:string}>();
   let mode = $state<PrivacyMode | ''>('');
   let question = $state('');
+  let scope = $state<'targeted'|'expanded'>('targeted');
   let selection = $state<{start:number;length:number}>();
-  let preview = $state<{digest:string;truncated:boolean;fragments:{key:string;title:string;content:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
-  let staged = $state<{root:SourceRef;question:string;selected:{source:SourceRef;start:number;length:number}[]}>();
+  let preview = $state<{digest:string;truncated:boolean;fragments:{key:string;title:string;content:string;reason?:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
+  let staged = $state<{root:SourceRef;question:string;scope:'targeted'|'expanded';selected:{source:SourceRef;start:number;length:number}[]}>();
   const choices = $derived(found ?? data.sources);
   let title = $state('');
   let summary = $state('');
@@ -89,7 +90,7 @@
   function prepare(event:SubmitEvent) {
     event.preventDefault();
     if (!activeChoice) return;
-    const spec = {root:activeChoice,question,selected:selection ? [{source:activeChoice,...selection}] : []};
+    const spec = {root:activeChoice,question,scope,selected:selection ? [{source:activeChoice,...selection}] : []};
     void perform(async () => { staged = spec; confirmed = false; preview = await vectorAction({action:'preview',spec}); });
   }
   function runSingle(id:string) {
@@ -278,6 +279,7 @@
         </form>
       {:else}
         <form class="stack-form" onsubmit={prepare}>
+          <label>Область анализа<select bind:value={scope} onchange={()=>{preview=undefined;confirmed=false;}}><option value="targeted">Только выбранный источник или тема</option><option value="expanded">Расширенный — связанные источники</option></select></label>
           <label>Вопрос для анализа<textarea bind:value={question} maxlength="400" rows="2" oninput={() => {preview=undefined;}}></textarea></label>
           {#if source.effective==='selected'}
             <label>Выделите фрагмент текста (до 1600 знаков)
@@ -303,6 +305,7 @@
     {#each preview.fragments as fragment (fragment.key)}
       <article class="vector-card"><strong>{fragment.key} · {fragment.title || 'Без заголовка'}</strong>
         <small>{privacyLabels[fragment.mode]}{fragment.when ? ' · '+date(fragment.when):''}</small>
+        {#if fragment.reason}<small>{fragment.reason}</small>{/if}
         {#if fragment.content}<p class="vector-summary">{fragment.content}</p>{/if}
         {#each fragment.events as event}<small>{event}</small>{/each}
       </article>
