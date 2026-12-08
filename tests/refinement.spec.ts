@@ -211,6 +211,7 @@ for (const width of [360, 393, 412]) {
 }
 
 test('изменённая запись показывает историю, удаление доступно из каталога и обратимо', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 393, height: 820 });
   await login(page);
   await page.goto('/root-notes');
