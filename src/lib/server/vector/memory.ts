@@ -34,8 +34,12 @@ function sourceState(version:number) {
   for (const row of refs) {
     const ref = {kind:row.source_kind,id:row.source_id} as SourceRef;
     const source = readSource(ref);
-    if (!source) unavailable = true;
-    else if (source.stamp!==row.stamp) changed = true;
+    if (!source || source.mode==='closed') unavailable = true;
+    else if (source.stamp!==row.stamp) {
+      changed = true;
+      // A narrower policy cannot authorize historical derived content.
+      if(source.mode!=='full') unavailable=true;
+    }
   }
   return {unavailable,changed};
 }
@@ -60,7 +64,7 @@ export function feed(tab:string,page:number) {
     const citations = db().prepare('SELECT * FROM vector_evidence WHERE result_version=? ORDER BY id LIMIT 3')
       .all(version_id) as Evidence[];
     return {...row,...content,sourceCount:Number(db().prepare("SELECT count(DISTINCT source_kind||':'||source_id) n FROM vector_evidence WHERE result_version=?").get(version_id)?.n ?? 0),title:content.unavailable || content.scrubbed ? 'Источник недоступен' : row.title,
-      sources:content.unavailable ? [] : citations.flatMap((evidence) => {
+      sources:content.unavailable || content.scrubbed ? [] : citations.flatMap((evidence) => {
         const ref = {kind:evidence.source_kind,id:evidence.source_id};
         return readSource(ref) ? [{href:sourceHref(ref,evidence.entry_version_id),label:'Источник'}] : [];
       })};
@@ -87,7 +91,11 @@ export function memoryDetail(id:string,versionId?:number) {
     return {id:row.id,when:snapshot?.saved_at===undefined ? source?.time : Number(snapshot.saved_at),title:String(snapshot?.title ?? source?.title ?? 'Источник'),role:row.role,quote,
       href:source ? sourceHref(ref,row.entry_version_id)+(quote && ref.kind==='entry' && row.entry_version_id ? '&find='+encodeURIComponent(quote.slice(0,120)) : '') : '',version:row.entry_version_id};
   });
-  const related = connectionsFor({kind:'vector',id});
+  const related = detail.unavailable || detail.scrubbed ? [] : connectionsFor({kind:'vector',id}).filter(edge=>{
+    if(edge.kind!=='vector')return true;
+    const latest=db().prepare('SELECT id,scrubbed FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(edge.id);
+    return Boolean(latest && !latest.scrubbed && !sourceState(Number(latest.id)).unavailable);
+  });
   const profileItems = item.kind==='profile' ? related.filter((edge) => edge.kind==='vector').map((edge) => {
     const linked = getMemory(edge.id);
     return {...edge,category:linked?.kind ?? 'connection'};
@@ -98,7 +106,7 @@ export function memoryDetail(id:string,versionId?:number) {
     SELECT r.id,r.outcome,r.at,v.item_id,v.id version_id FROM vector_forecast_review r
     JOIN vector_version v ON v.id=r.finding_version AND v.scrubbed=0 WHERE r.version_id=? ORDER BY r.at DESC LIMIT 20`)
     .all(version.id).filter((row)=>!sourceState(Number(row.version_id)).unavailable);
-  return {assessments,item:{...item,title:detail.unavailable || detail.scrubbed ? 'Источник недоступен' : item.title},...detail,versions,
+  return {assessments,item:{...item,title:detail.unavailable || detail.scrubbed ? 'Источник недоступен' : detail.payload.title ?? item.title},...detail,versions,
     selected:version.id,evidence,related,profileItems,history};
 }
 
@@ -198,14 +206,14 @@ function savePromotedDirection(id:string,title:string,summary:string) {
 
 /** Read-only views. Never call the provider or expose checkpoint payloads. */
 export function memoryIndex(page:number,query='',kind='all',jobId?:string) {
-  const pattern='%'+query.trim().slice(0,180).replace(/[\\%_]/g,c=>'\\'+c)+'%';
+  query=query.trim().slice(0,180);
   const rows=db().prepare(`SELECT i.id,i.kind,i.state,i.publication,i.edition,v.id version_id,v.at,v.payload,v.scrubbed
     FROM vector_item i JOIN vector_version v ON v.item_id=i.id
     WHERE (? IS NULL OR v.job_id=?)
     AND (? IS NOT NULL OR (i.merged_into IS NULL AND v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)))
     AND (?='all' OR (?='hypotheses' AND i.kind IN ('hypothesis','forecast')) OR i.kind=?)
-    AND (?='' OR (v.scrubbed=0 AND (v.payload LIKE ? ESCAPE '\\')))
-    ORDER BY v.id DESC LIMIT 21 OFFSET ?`).all(jobId??null,jobId??null,jobId??null,kind,kind,kind,query,pattern,(page-1)*20);
+    AND (?='' OR (v.scrubbed=0 AND (instr(intra_fold(v.payload),intra_fold(?))>0)))
+    ORDER BY v.id DESC LIMIT 21 OFFSET ?`).all(jobId??null,jobId??null,jobId??null,kind,kind,kind,query,query,(page-1)*20);
   return {more:rows.length>20,items:rows.slice(0,20).flatMap(row=>{
     const version=Number(row.version_id);
     const content=contentOf({id:version,at:Number(row.at),payload:String(row.payload),scrubbed:Number(row.scrubbed)});
