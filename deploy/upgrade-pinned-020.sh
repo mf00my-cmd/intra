@@ -48,6 +48,7 @@ if(i.length!==1||i[0].integrity_check!=='ok'||d.prepare('PRAGMA foreign_key_chec
 d.close();console.log('PAUSE_AND_INTEGRITY PASS');
 JS
 docker exec -i "$cid" node --input-type=module < "$b/pause.mjs"
+[[ $(docker inspect -f '{{.Id}}' "$cid") == $(docker inspect -f '{{.Id}}' "$("${dc[@]}" ps -q app)") ]]
 export BACKUP="$b" NEWTAG="$newtag" ND="$nd" NM="$nm" DATA="$data" MEDIA="$media"
 python3 - <<'PY'
 import os,json,pathlib
@@ -108,7 +109,7 @@ volbytes=$(docker exec -u 0 "$cid" du -sb /data /media | awk '{s+=$1} END{print 
 docker image save -o "$b/old-image.tar" "$oldtag"
 docker build --label "org.opencontainers.image.revision=$target" -t "$newtag" "$b/source"
 newid=$(docker image inspect -f '{{.Id}}' "$newtag")
-checkcode(){ "$@" sh -ec 'f=/app/build/server/chunks/engine.js; test -f "$f"; grep -q packetSources "$f"; grep -q packetInput "$f"; grep -Eq "structured\\(extractionSchema,.*extract.*packetInput" "$f"; ! grep -Eq "structured\\(extractionSchema,.*extract.*supplied" "$f"; grep -rq --include="*.js" vector_stage_checkpoint /app/build; echo PACKET_CODE PASS'; }
+checkcode(){ "$@" sh -ec 'f=/app/build/server/chunks/engine.js; test -f "$f"; grep -q packetSources "$f"; grep -q packetInput "$f"; grep -Eq "structured\\(extractionSchema,.*extract.*packetInput" "$f"; if grep -Eq "structured\\(extractionSchema,.*extract.*supplied" "$f"; then echo OLD_EXTRACT_CALL; exit 1; fi; grep -rq --include="*.js" vector_stage_checkpoint /app/build; echo PACKET_CODE PASS'; }
 checkcode docker run --rm --network none --entrypoint /usr/bin/env "$newtag"
 cat > "$b/schema.mjs" <<'JS'
 import {DatabaseSync} from 'node:sqlite';
@@ -159,6 +160,7 @@ rollback(){ rc=$?; trap - EXIT INT TERM; set +e; docker rm -f "$smoke" >/dev/nul
  "${dc[@]}" up -d --no-build --pull never --no-deps --force-recreate app && health "$cid" && "${dc[@]}" up -d --no-build --pull never --no-deps caddy && https && echo 'ROLLBACK PASS' || echo 'ROLLBACK FAILED: manual intervention required'
  elif ((rc!=0 && exposed==1)); then echo 'PUBLIC TRAFFIC MAY HAVE RESUMED: no automatic rollback; retain new data'; fi; echo "Backup: $b"; exit "$rc"; }
 trap rollback EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+docker exec -i "$cid" node --input-type=module < "$b/pause.mjs"
 stopped=1
 "${dc[@]}" stop caddy app
 for v in "$data" "$media"; do [[ -z $(docker ps -q --filter "volume=$v") ]]; done
@@ -166,7 +168,7 @@ for v in "$data" "$media"; do [[ -z $(docker ps -q --filter "volume=$v") ]]; don
 for pair in "data:$data:$nd" "media:$media:$nm"; do
  IFS=: read -r label old new <<< "$pair"
  docker run --rm --network none --user 0 --mount "type=volume,source=$old,target=/source,readonly" --mount "type=bind,source=$b,target=/backup" --entrypoint sh "$oldtag" -ec 'tar -cpf "/backup/$1.tar" -C /source .; tar -tf "/backup/$1.tar" >/dev/null' sh "$label"
- ! docker volume inspect "$new" >/dev/null 2>&1 || exit 2
+ if docker volume inspect "$new" >/dev/null 2>&1; then echo EXISTING_CLONE_VOLUME; exit 2; fi
  docker volume create "$new" >/dev/null
  docker run --rm --network none --user 0 --mount "type=volume,source=$new,target=/restore" --mount "type=bind,source=$b,target=/backup,readonly" --entrypoint sh "$oldtag" -ec 'tar -xpf "/backup/$1.tar" -C /restore; tar -df "/backup/$1.tar" -C /restore' sh "$label"
 done
