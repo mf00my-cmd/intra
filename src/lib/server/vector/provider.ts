@@ -13,7 +13,7 @@ export class VectorFault extends Error {
     public budget?:{limitMicro:number;chargedMicro:number;requiredMicro:number;requestLimit:number;requests:number}) { super(code); }
 }
 export const faultText:Record<string,string> = {
-  budget:'Месячный лимит достигнут. Задание осталось в очереди.',
+  budget:'Достигнут финансовый лимит или квота обработки. Контрольные точки сохранены.',
   configuration:'Проверьте параметры провайдера и тарифы.',
   network:'Провайдер недоступен.',
   timeout:'Провайдер не ответил вовремя.',
@@ -185,8 +185,8 @@ function reserve(config:Configuration,request:ProviderRequest,job:string|null) {
       if (root?.root_kind!=='entry') throw new VectorFault('budget');
       const ids=database.prepare("SELECT DISTINCT source_id FROM vector_job_source WHERE job_id=? AND kind='entry'").all(job).map(r=>String(r.source_id));
       ids.push(String(root.root_id));
-      const existing=database.prepare('SELECT source_id FROM vector_control_daily_source WHERE day=?').all(day).map(r=>String(r.source_id));
-      if (new Set([...existing,...ids]).size>3) throw new VectorFault('budget');
+      const admitted=database.prepare('SELECT source_id FROM vector_control_daily_source WHERE day=?').all(day).map(r=>String(r.source_id));
+      if (new Set([...admitted,...ids]).size>3) throw new VectorFault('budget');
       for (const id of new Set(ids)) database.prepare('INSERT OR IGNORE INTO vector_control_daily_source(day,source_id) VALUES(?,?)').run(day,id);
     }
     const limitMicro = Math.floor(config.budget*1000000);
