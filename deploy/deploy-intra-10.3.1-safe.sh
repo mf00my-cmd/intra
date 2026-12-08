@@ -130,6 +130,7 @@ JS
 # Copy main + WAL into disposable container storage for SQLite inspection; never open original for writes.
 check_db(){ docker run --rm --network none --user 0 --mount "type=volume,source=$1,target=/source,readonly" --mount "type=bind,source=$BACKUP,target=/backup" -e INTRA_AUDIT_DB=/tmp/audit/intra.sqlite --entrypoint sh "$2" -ec 'mkdir /tmp/audit; cp /source/intra.sqlite /tmp/audit/; if test -f /source/intra.sqlite-wal; then cp /source/intra.sqlite-wal /tmp/audit/; fi; exec node /backup/check.mjs "$1"' sh "$3"; }
 restore_new(){ local vol=$1 archive=$2; if docker volume inspect "$vol" >/dev/null 2>&1; then echo "Refusing existing volume: $vol"; return 1; fi; docker volume create "$vol" >/dev/null; docker run --rm --network none --user 0 --mount "type=volume,source=$vol,target=/restore" --mount "type=bind,source=$BACKUP,target=/backup,readonly" --entrypoint sh "$OLD_TAG" -ec 'test -s "/backup/$1.tar"; tar -tf "/backup/$1.tar" >/dev/null; tar -xpf "/backup/$1.tar" -C /restore; tar -df "/backup/$1.tar" -C /restore' sh "$archive"; }
+https_health(){ local i; for ((i=0;i<30;i++)); do if curl -fsS --max-time 10 "$SITE/login" -o /dev/null; then echo 'HTTPS_HEALTH PASS'; return 0; fi; sleep 2; done; echo 'HTTPS_HEALTH FAIL' >&2; return 1; }
 health(){ local c=$1; for ((i=0;i<60;i++)); do if docker exec "$c" node -e "fetch('http://127.0.0.1:3000/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))" >/dev/null 2>&1; then return 0; fi; sleep 2; done; return 1; }
 LOCK_ENV=(-e INTRA_VECTOR_ENDPOINT= -e INTRA_VECTOR_KEY= -e INTRA_VECTOR_KEY_FILE=/nonexistent/intra-disabled.key -e INTRA_EMBEDDING_ENDPOINT= -e INTRA_EMBEDDING_KEY= -e INTRA_SPEECHKIT_API_KEY=)
 verify_running(){ docker inspect "$1" | python3 -I -c '
@@ -160,7 +161,7 @@ rollback(){ local rc=$?; trap - EXIT INT TERM; set +e; docker rm -f "$SMOKE" >/d
    health "$("${DC[@]}" ps -q app)" || exit 1
    verify_running "$("${DC[@]}" ps -q app)" "$OLD_IMAGE" "$DATA" "$MEDIA" || exit 1
    "${DC[@]}" up -d --no-build caddy || exit 1
-   curl -fsS --max-time 20 "$SITE/login" -o /dev/null || exit 1
+   https_health || exit 1
    echo 'ROLLBACK PASS: original commit, image, data and media volumes restored; providers locked.'
  elif ((rc!=0 && EXPOSED==1)); then echo 'Service already exposed: automatic rollback prohibited to avoid losing new writes.'; fi
  exit "$rc"
@@ -198,7 +199,7 @@ grep -q deliberately_missing_table "$BACKUP/injected-failure.log"
 check_db "$DRILL_DATA" "$OLD_TAG" copy
 # Exercise the code selection on a disposable checkout, not the live checkout.
 git init -q "$BACKUP/drill-code"
-git -C "$BACKUP/drill-code" fetch -q --no-tags "$ROOT" "$TARGET" "$OLD"
+GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=safe.directory GIT_CONFIG_VALUE_1="$ROOT/.git" git -C "$BACKUP/drill-code" fetch -q --no-tags "$ROOT" "$TARGET" "$OLD"
 git -C "$BACKUP/drill-code" switch -q --detach "$TARGET"
 [[ $(git -C "$BACKUP/drill-code" rev-parse HEAD) == "$TARGET" ]]
 git -C "$BACKUP/drill-code" switch -q --detach "$OLD"
@@ -218,7 +219,7 @@ if [[ $MODE == rehearse ]]; then
   cp "$BACKUP/old.override.yaml" "$OVERRIDE"; verify_config "$ROOT" "$OVERRIDE" "$OLD_TAG" "$DATA" "$MEDIA"
   "${DC[@]}" up -d --no-build --no-deps app; health "$("${DC[@]}" ps -q app)"
   verify_running "$("${DC[@]}" ps -q app)" "$OLD_IMAGE" "$DATA" "$MEDIA"
-  EXPOSED=1; "${DC[@]}" up -d --no-build caddy; curl -fsS --max-time 20 "$SITE/login" -o /dev/null
+  EXPOSED=1; "${DC[@]}" up -d --no-build caddy; https_health
   echo 'REHEARSAL ONLY: old version resumed; paid providers remain locked.'; exit 0
 fi
 # Authorized cutover, with original volumes retained for rollback.
@@ -228,6 +229,6 @@ verify_config "$ROOT" "$OVERRIDE" "$NEW_TAG" "$NEW_DATA" "$NEW_MEDIA"
 NEW_CID=$("${DC[@]}" ps -q app); health "$NEW_CID"
 verify_running "$NEW_CID" "$(docker image inspect -f '{{.Id}}' "$NEW_TAG")" "$NEW_DATA" "$NEW_MEDIA"
 # No rollback after opening public traffic: fresh user writes must never be discarded.
-EXPOSED=1; "${DC[@]}" up -d --no-build caddy; curl -fsS --max-time 20 "$SITE/login" -o /dev/null
+EXPOSED=1; "${DC[@]}" up -d --no-build caddy; https_health
 printf 'CUTOVER PASS; original volumes: %s %s; backup: %s\n' "$DATA" "$MEDIA" "$BACKUP"
 echo 'Paid providers remain locked. Owner must verify authenticated UI before unlocking.'
