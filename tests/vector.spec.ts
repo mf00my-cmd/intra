@@ -254,7 +254,11 @@ test('очередь Вектора, происхождение, противо�
       }
       return {content:response,usage:{input:120,output:120}};
     }});
-    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(privacyJob.id)?.state).toBe('done');
+    const privacyState=database.prepare('SELECT state,stage,error,diagnostics FROM vector_job WHERE id=?').get(privacyJob.id);
+    console.log(JSON.stringify({test:'privacy-job-diagnostic',job:privacyState,
+      checkpoints:database.prepare('SELECT stage,packet_id FROM vector_stage_checkpoint WHERE job_id=?').all(privacyJob.id),
+      dependencies:database.prepare('SELECT stage,packet_id,source_kind,source_id FROM vector_checkpoint_dependency WHERE job_id=?').all(privacyJob.id)}));
+    expect(privacyState?.state).toBe('done');
     const markerBefore=Number(database.prepare("SELECT count(*) n FROM vector_stage_checkpoint WHERE job_id=? AND instr(raw_payload,?)>0").get(privacyJob.id,marker)?.n);
     expect(markerBefore,'Маркер не попал в контрольную точку, тест невалиден').toBeGreaterThan(0);
     const beforeTrash=sourceCheckpointCount(privacyEntry.id);
