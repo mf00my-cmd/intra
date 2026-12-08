@@ -27,11 +27,14 @@
     <h1>{data.payload.title ?? data.item.title}</h1>
     {#if data.item.kind==='profile' && data.payload.aliases?.length}<p class="task-meta">В записях · {data.payload.aliases.join(', ')}</p>{/if}
     {#if data.payload.subject}<p class="edition-subject">{data.payload.subject}</p>{/if}
-    {#if !data.item.edition && data.item.kind!=='profile'}<p class="task-meta">Предыдущая редакция</p>{/if}
+    {#if !data.item.edition && data.item.kind!=='profile'}<p class="task-meta">{data.item.publication?'Не в актуальной редакции':'Внутренняя память'}</p>{/if}
   </header>
   {#if data.unavailable || data.scrubbed}
     <p>Первичные источники недоступны.</p>
   {:else}
+    {#if data.payload.hypothesisStatus==='unconfirmed'}<p class="task-meta">Гипотеза не подтверждена</p>{/if}
+    {#if data.payload.truncated}<p class="task-meta">Анализ использовал неполный контекст.</p>{/if}
+    {#if data.changed || data.item.review}<p class="task-meta">Источники изменились. Требуется сверка.</p>{/if}
     {#if data.payload.origin}<p class="task-meta">{originLabels[data.payload.origin]}</p>{/if}
     {#if data.item.kind==='profile' && data.payload.summary}<h2>Текущее понимание</h2>{/if}
     {#each paragraphs(data.item.kind==='profile' ? data.payload.summary : data.payload.narrative || data.payload.summary) as paragraph}
@@ -57,7 +60,7 @@
     </nav>
     {#if data.evidence.length}<section id="primary"><h2>Первичные источники</h2>
       {#each (data.item.kind==='profile' ? [...data.evidence].sort((a,b)=>(a.when ?? 0)-(b.when ?? 0)) : data.evidence) as source}
-        {#if data.item.kind==='profile' && source.when}<small>{new Date(source.when).toLocaleDateString('ru')}{source.role==='against'?' · Противоречащее сведение':''}</small>{/if}
+        <small>{source.role==='against'?'Противоречащее сведение':source.role==='support'?'Подтверждающее сведение':'Основание'}{source.when?' · '+new Date(source.when).toLocaleDateString('ru'):''}</small>
         {#if source.href}<a href={source.href}>{source.title}</a>{/if}
         {#if source.quote}<blockquote>{source.quote}</blockquote>{/if}
       {/each}
@@ -77,6 +80,8 @@
     {#each data.comments as comment}<p class="task-meta">Интерпретация владельца · {comment.body}</p>{/each}
     <nav class="library-utilities edition-actions" aria-label="Действия с материалом">
       {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy} onclick={()=>act({action:'deepen'},'Вектор продолжит исследование.')}>Углубить</button>{/if}
+      <button class="quiet" disabled={busy || data.ratings.includes('useful')} onclick={()=>act({action:'quality',version:data.selected,verdict:'useful'},'Оценка полезности сохранена.')}>Полезно</button>
+      <button class="quiet" disabled={busy || data.ratings.includes('incorrect')} onclick={()=>act({action:'quality',version:data.selected,verdict:'incorrect'},'Оценка точности сохранена.')}>Неточно</button>
       <button class="quiet" disabled={busy} onclick={()=>editing=!editing}>Обратная связь</button>
       {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy || data.item.state==='accounted'} onclick={()=>act({action:'feedback',value:'accounted'},'',true)}>Учтено</button>{/if}
     </nav>
