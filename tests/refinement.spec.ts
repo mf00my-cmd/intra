@@ -275,7 +275,11 @@ test('главная скрывает личный текст, показыва�
   await tiles.getByRole('link', { name: 'Вектор' }).click();
   await expect(page).toHaveURL('/vector');
   await expect(page.getByRole('heading', { name: 'Вектор' })).toBeVisible();
-  await expect(page.getByText('Здесь пока нет аналитических результатов.')).toBeVisible();
+  await expect(page.getByText('Значимых открытий для публикации пока нет. Сохранённые результаты доступны в памяти и заданиях.')).toBeVisible();
+  await page.getByRole('link',{name:'Память',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Интеллектуальная память'})).toBeVisible();
+  await expect(page.getByRole('searchbox',{name:'Поиск по знаниям'})).toBeVisible();
+  await page.getByRole('link',{name:'Открытия',exact:true}).click();
   await page.getByRole('link', { name: 'Главная', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Закреплённое' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Меню', exact: true }).click();
