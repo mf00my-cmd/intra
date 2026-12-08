@@ -8,10 +8,10 @@ import { editionActivity } from '../../../lib/server/vector/edition';
 import { embeddingConfig } from '../../../lib/server/vector/embeddings';
 import { autonomyProgress } from '../../../lib/server/vector/autonomy';
 import { availableQuestions } from '../../../lib/server/vector/initiatives';
-import { feed } from '../../../lib/server/vector/memory';
+import { feed, memoryIndex, jobReadout } from '../../../lib/server/vector/memory';
 import { faultText, providerSettings, usageTotals } from '../../../lib/server/vector/provider';
 
-const tabs = ['new','focus','working','history','profiles','directions','run','settings','diagnostics'] as const;
+const tabs = ['new','focus','working','history','profiles','directions','run','settings','diagnostics','memory','job'] as const;
 export const load:PageServerLoad = ({url}) => {
   const requested = url.searchParams.get('tab') as typeof tabs[number];
   const tab = tabs.includes(requested) ? requested : 'new';
@@ -48,7 +48,12 @@ export const load:PageServerLoad = ({url}) => {
   const trial=config.controlled ? db().prepare('SELECT started_at FROM vector_control_trial WHERE id=1').get() : undefined;
   const spent=(since:number)=>Number(db().prepare('SELECT coalesce(sum(charged_micro),0) n FROM vector_usage WHERE at>=?').get(since)?.n);
   const controlled=config.controlled ? {started:trial?Number(trial.started_at):null,expired:Boolean(trial && now>=Number(trial.started_at)+30*86400000),dailyRemaining:Math.max(0,20000000-spent(day))/1e6,trialRemaining:Math.max(0,500000000-(trial?spent(Number(trial.started_at)):0))/1e6,entries:Number(db().prepare('SELECT count(*) n FROM vector_control_daily_source WHERE day=?').get(day)?.n)} : null;
-  return {controlled,tab,settingsReturn,page,activityLabel,semantic:embeddingConfig().enabled,embedded,progress:autonomyProgress(),questions:tab==='new'?availableQuestions():[],feed: ['settings','run','diagnostics'].includes(tab) ? {items:[],more:false} : feed(tab,page),
+  const query=(url.searchParams.get('q')??'').trim().slice(0,180);
+  const kind=url.searchParams.get('kind')??'all';
+  const jobView=tab==='job'?jobReadout(url.searchParams.get('id')??'',page):null;
+  const memory=tab==='memory'?memoryIndex(page,query,kind):{items:[],more:false};
+  const latestJob=tab==='new'?db().prepare("SELECT id,updated_at FROM vector_job WHERE state='done' ORDER BY updated_at DESC LIMIT 1").get():undefined;
+  return {query,kind,jobView,memory,latestJob:latestJob?{id:String(latestJob.id),at:Number(latestJob.updated_at)}:null,controlled,tab,settingsReturn,page,activityLabel,semantic:embeddingConfig().enabled,embedded,progress:autonomyProgress(),questions:tab==='new'?availableQuestions():[],feed: ['settings','run','diagnostics','memory','job'].includes(tab) ? {items:[],more:false} : feed(tab,page),
     settings:settings(),available:config.configured,models:config.models,usage:usageTotals(),budget:config.budget,
     requestLimit:config.requests,jobs,probe,activity,sources,selectedKind,selectedId};
 };
