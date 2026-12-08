@@ -395,6 +395,19 @@ let active:{id:string;controller:AbortController}|undefined;
 const diagnosticFields = new Set(('observations results reviews title summary origin occurred evidence key quote role profile type identity aliases prior narrative subject significance sections heading text basis horizon conditions scenarios path signal window kind strength relation grounds alternatives limitations verification index accept against value novelty timeliness actionability importance cluster question prompt reason editorial action urgent research researchIntent field lens revisitDays outcome version status').split(' '));
 type Diagnostic = {stage:string;code:string;attempt?:number;schema?:string[];budget?:VectorFault['budget'];
   candidates?:number;verified?:number;submitted?:number;accepted?:number};
+// Caller holds the transaction. Preserve unchanged rows (and their checkpoints).
+export function syncJobSources(database:ReturnType<typeof db>,jobId:string,sources:readonly {source:SourceRef;stamp:string}[]) {
+  const wanted=new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
+  const remove=database.prepare('DELETE FROM vector_job_source WHERE job_id=? AND kind=? AND source_id=?');
+  const upsert=database.prepare(`INSERT INTO vector_job_source(job_id,kind,source_id,source_stamp) VALUES(?,?,?,?)
+    ON CONFLICT(job_id,kind,source_id) DO UPDATE SET source_stamp=excluded.source_stamp
+    WHERE vector_job_source.source_stamp IS NOT excluded.source_stamp`);
+  for (const row of database.prepare('SELECT kind,source_id FROM vector_job_source WHERE job_id=?').all(jobId)) {
+    if (!wanted.has(String(row.kind)+':'+String(row.source_id))) remove.run(jobId,row.kind,row.source_id);
+  }
+  for (const {source,stamp} of wanted.values()) upsert.run(jobId,source.kind,source.id,stamp);
+}
+
 export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void) {
   if (active) return;
   const config = providerSettings();
@@ -435,9 +448,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           return false;
         }
         database.prepare('UPDATE vector_job SET digest=? WHERE id=?').run(digest,job.id);
-        database.prepare('DELETE FROM vector_job_source WHERE job_id=?').run(job.id);
-        const add = database.prepare('INSERT INTO vector_job_source VALUES(?,?,?,?)');
-        for (const source of sources) add.run(job.id,source.source.kind,source.source.id,source.stamp);
+        syncJobSources(database,job.id,sources);
         return true;
       });
       if (!refreshed) return;
