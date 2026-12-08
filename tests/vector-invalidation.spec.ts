@@ -1,6 +1,6 @@
 import { test,expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync,readFileSync,rmSync } from 'node:fs';
+import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { db,resetDatabaseForTests } from '../src/lib/server/db';
@@ -10,7 +10,7 @@ import { enqueue,previewJob,syncJobSources } from '../src/lib/server/vector/engi
 import { writeCheckpoint,readCheckpoint } from '../src/lib/server/vector/checkpoints';
 import { transaction } from '../scripts/database.mjs';
 
-test('точечная инвалидация A/B и корзина — SQL-кандидат только в тестовой базе',()=>{
+test('точечная инвалидация A/B и корзина — миграция 020 в тестовой базе',()=>{
   const directory=mkdtempSync(join(tmpdir(),'intra-checkpoint-invalidation-'));
   const saved={...process.env};
   try {
@@ -23,7 +23,7 @@ test('точечная инвалидация A/B и корзина — SQL-ка
     expect(database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file).toBe(process.env.INTRA_DB);
     database.exec('UPDATE vector_settings SET external=1 WHERE id=1');
     // enqueue validates configuration; no provider call is needed for seeded SQL checkpoints.
-    database.exec(readFileSync('tests/fixtures/checkpoint-invalidation-candidate.sql','utf8'));
+    expect(database.prepare("SELECT name FROM migration WHERE name='020-vector-invalidation.sql'").get()).toBeTruthy();
     const note=(text:string)=>({type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]});
     const marker='MARKER_ERASE_TEST_'+randomUUID();
     const create=(title:string,body:string)=>{
