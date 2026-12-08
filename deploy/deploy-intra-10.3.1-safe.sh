@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 umask 077
 # Dedicated VPS rehearsal launcher: no arguments, no production cutover.
-TARGET=61a8e324b1f85936c1615229231b4875407773fd
+TARGET=e4c42162f592885adcf223f1bcb18c5c592cc76a
 SITE=https://238807.msk.web.highserver.ru
 MODE=rehearse
 export INTRA_DOMAIN=238807.msk.web.highserver.ru
@@ -24,9 +24,9 @@ exec 9>"$HOME/.intra-deploy.lock"; flock -n 9
 [[ -z ${COMPOSE_FILE:-} && -z ${COMPOSE_PROJECT_NAME:-} ]]
 for f in compose.override.yml docker-compose.override.yml docker-compose.override.yaml; do [[ ! -e $f && ! -L $f ]] || { echo "Existing override $f: manual review required"; exit 2; }; done
 [[ ! -L compose.override.yaml ]]
-# Pinned CI attestation: GitHub Actions run 47991092750, completed successfully, verified through repository API before publication.
-[[ "$TARGET" == "61a8e324b1f85936c1615229231b4875407773fd" ]] || { echo 'Unapproved target'; exit 2; }
-echo 'Pinned CI #63 SUCCESS; no GitHub CLI authentication required.'
+# Pinned CI attestation: GitHub Actions run 48054259849, completed successfully, verified through repository API before publication.
+[[ "$TARGET" == "e4c42162f592885adcf223f1bcb18c5c592cc76a" ]] || { echo 'Unapproved target'; exit 2; }
+echo 'Pinned CI #68 SUCCESS; no GitHub CLI authentication required.'
 OLD=$(git rev-parse HEAD); OLD_REF=$(git symbolic-ref --quiet --short HEAD || true)
 BACKUP=$(mktemp -d "$HOME/intra-before-020-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
 [[ "$BACKUP/" != "$ROOT/"* ]]
