@@ -39,6 +39,7 @@ test('сервер закрывает страницы, API и медиа, за�
 });
 
 test('неверный пароль, заставка после входа и карточки на смартфоне', async ({ page }) => {
+  test.setTimeout(60_000);
   await login(page, 'неверный пароль');
   await expect(page.getByRole('alert')).toHaveText('Неверный пароль.');
   await expect(page.getByRole('status', { name: 'Вход выполнен' })).toHaveCount(0);

@@ -11,7 +11,8 @@ RUN npm run build && npm prune --omit=dev && \
 
 FROM dependencies AS acceptance
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN npx playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && \
+    npx playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node . .
 RUN npm run build && chown node:node /app
 USER node

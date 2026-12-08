@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import {readFileSync,mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { db } from '../src/lib/server/db';
+import { db,resetDatabaseForTests } from '../src/lib/server/db';
+import { editorialHistory } from '../src/lib/server/vector/editorial';
+import { checkpointHash } from '../src/lib/server/vector/checkpoints';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
 import { contextPreview,setPolicy,type AnalysisSpec } from '../src/lib/server/vector/context';
 import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
@@ -108,8 +110,10 @@ test('очередь Вектора, происхождение, противо�
   try {
     Object.assign(process.env,{INTRA_DB:join(folder,'data.sqlite'),INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
       INTRA_VECTOR_KEY:'test-only-not-a-real-key',INTRA_VECTOR_MODEL:'test-model',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
-      INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'100'});
+      INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'1000'});
+    resetDatabaseForTests();
     const database = db();
+    expect(database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file).toBe(process.env.INTRA_DB);
     const create = (section:string,title:string,text:string) => {
       const result = mutate({action:'create',section});
       if (!('id' in result) || !result.id) throw new Error('test note was not created');
@@ -126,7 +130,18 @@ test('очередь Вектора, происхождение, противо�
     setPolicy(restricted,'closed');
     const spec = {root,question:'Маркер проекта',selected:[]};
     const preview = previewJob(spec);
-    expect(preview.fragments.map(({source}) => source.id)).toEqual([root.id]);
+    const expectedIds=[root.id];
+    const actualIds=preview.fragments.map(({source})=>source.id);
+    console.log(JSON.stringify({test:'preview-source-isolation',expectedIds,actualIds,
+      fixtures:{root:root.id,hidden:hidden.id,restricted:restricted.id},
+      expectedDatabase:process.env.INTRA_DB,actualDatabases:database.prepare('PRAGMA database_list').all(),
+      settings:database.prepare('SELECT external,automatic,autonomy_at FROM vector_settings WHERE id=1').get(),
+      unexpected:preview.fragments.filter(({source})=>!expectedIds.includes(source.id)).map(({source,mode})=>({
+        id:source.id,kind:source.kind,mode,
+        entry:database.prepare('SELECT id,title,section_id,state FROM entry WHERE id=?').get(source.id),
+        policy:database.prepare('SELECT mode FROM vector_policy WHERE kind=? AND object_id=?').get(source.kind,source.id)
+      }))}));
+    expect(actualIds).toEqual(expectedIds);
     expect(() => enqueue(spec,preview.digest)).toThrow(/явно разрешите/);
     database.exec('UPDATE vector_settings SET external=1');
     expect(() => enqueue(spec,'0'.repeat(64))).toThrow(/Контекст изменился/);
@@ -147,6 +162,26 @@ test('очередь Вектора, происхождение, противо�
     await processVectorJob(provider);
     expect(database.prepare('SELECT state,attempts,error FROM vector_job WHERE id=?').get(queued.id)).toEqual({state:'done',attempts:2,error:null});
     expect(calls).toBe(3);
+    const checkpointCount = (table:'vector_stage_checkpoint'|'vector_checkpoint_dependency', id:string) =>
+      Number(database.prepare('SELECT count(*) n FROM '+table+' WHERE job_id=?').get(id)?.n);
+    const fkBefore = database.prepare('PRAGMA foreign_keys').get()?.foreign_keys;
+    expect(fkBefore).toBe(1);
+    expect(checkpointCount('vector_stage_checkpoint',queued.id)).toBeGreaterThan(0);
+    expect(checkpointCount('vector_checkpoint_dependency',queued.id)).toBeGreaterThan(0);
+    // Exercise the real schema cascade without removing the fixture used below.
+    database.exec('SAVEPOINT checkpoint_cascade_test');
+    try {
+      database.prepare('DELETE FROM vector_job WHERE id=?').run(queued.id);
+      const checkpoints = checkpointCount('vector_stage_checkpoint',queued.id);
+      const dependencies = checkpointCount('vector_checkpoint_dependency',queued.id);
+      const fkAfter = database.prepare('PRAGMA foreign_keys').get()?.foreign_keys;
+      console.log(JSON.stringify({test:'checkpoint-job-cascade',fkBefore,fkAfter,checkpoints,dependencies}));
+      expect(fkAfter).toBe(1);
+      expect(checkpoints).toBe(0);
+      expect(dependencies).toBe(0);
+    } finally {
+      database.exec('ROLLBACK TO checkpoint_cascade_test; RELEASE checkpoint_cascade_test');
+    }
     const result = String(database.prepare("SELECT id FROM vector_item WHERE kind='hypothesis'").get()?.id);
     const observation = String(database.prepare("SELECT id FROM vector_item WHERE kind='observation'").get()?.id);
     expect(memoryDetail(observation).payload.origin).toBe('opinion');
@@ -166,7 +201,7 @@ test('очередь Вектора, происхождение, противо�
       budget:expect.objectContaining({requestLimit:1,requests:3,requiredMicro:0})}));
     expect(calls).toBe(3);
     expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(rerun.id)).toEqual({state:'blocked',error:'budget'});
-    process.env.INTRA_VECTOR_MONTHLY_REQUESTS = '100';
+    process.env.INTRA_VECTOR_MONTHLY_REQUESTS = '1000';
     resumeJob(rerun.id);
     await processVectorJob(provider);
     expect(database.prepare('SELECT count(*) n FROM vector_item').get()?.n).toBe(2);
@@ -194,12 +229,111 @@ test('очередь Вектора, происхождение, противо�
     expect(critiques).toBe(2);
     expect(recovery).toContainEqual(expect.objectContaining({stage:'critique',code:'review_indexes',attempt:1}));
     expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(repair.id)?.state).toBe('done');
+    const restartSpec={...spec,question:'Контроль повторной оплаты после отказа критика'};
+    const restart=enqueue(restartSpec,previewJob(restartSpec).digest);
+    const stageCalls:Record<string,number>={extract:0,analyse:0,critique:0};
+    let failCritique=true;
+    const restartProvider:AiProvider={async complete(request) {
+      stageCalls[request.role]=(stageCalls[request.role]??0)+1;
+      if(request.role==='critique' && failCritique) return {content:{reviews:[]},usage:{input:120,output:120}};
+      return {content:replies[request.role as keyof typeof replies],usage:{input:120,output:120}};
+    }};
+    await processVectorJob(restartProvider);
+    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(restart.id)?.state).toBe('failed');
+    const beforeRestart={...stageCalls};
+    failCritique=false;
+    resumeJob(restart.id);
+    await processVectorJob(restartProvider);
+    const delta={extract:stageCalls.extract-beforeRestart.extract,analyse:stageCalls.analyse-beforeRestart.analyse,critique:stageCalls.critique-beforeRestart.critique};
+    console.log(JSON.stringify({test:'checkpoint-restart-single-critique',beforeRestart,delta}));
+    expect(delta).toEqual({extract:0,analyse:0,critique:1});
+    expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(restart.id)?.state).toBe('done');
     const offlineSpec = {...spec,question:'Ещё проверка'};
     const offline = enqueue(offlineSpec,previewJob(offlineSpec).digest);
     await processVectorJob({async complete() {throw new VectorFault('network',true,1);}});
     expect(database.prepare('SELECT error FROM vector_job WHERE id=?').get(offline.id)?.error).toBe('network');
     expect(database.prepare('SELECT count(*) n FROM vector_usage WHERE job_id=?').get(offline.id)?.n).toBe(2);
 
+    const sourceCheckpointCount = (id:string) => Number(database.prepare(
+      "SELECT count(*) n FROM vector_checkpoint_dependency WHERE source_kind='entry' AND source_id=?").get(id)?.n);
+    const marker='MARKER_ERASE_TEST_'+randomUUID();
+    const privacyEntry=create('notes','Контроль удаления','Маркер проекта изменился. Повторения пока нет. '+marker);
+    setPolicy(privacyEntry,'full');
+    const privacyOther=create('notes','Независимый источник B','Независимый текст без контрольного маркера.');
+    setPolicy(privacyOther,'full');
+    const privacySpec={root:privacyEntry,question:'Контроль удаления контрольных точек',selected:[{source:privacyOther,start:0,length:100}]};
+    const privacyPreview=previewJob(privacySpec);
+    const expectedSources=new Map(privacyPreview.fragments.map(fragment=>[fragment.key,fragment.source]));
+    expect([...expectedSources.values()]).toContainEqual(privacyEntry);
+    expect([...expectedSources.values()]).toContainEqual(privacyOther);
+    const privacyJob=enqueue(privacySpec,privacyPreview.digest);
+    const outboundPackets:{keys:string[];hasMarker:boolean}[]=[];
+    await processVectorJob({async complete(request) {
+      const response=structuredClone(replies[request.role as keyof typeof replies]);
+      if(request.role==='extract') {
+        const data=request.data as {sources:{key:string}[]};
+        const hasMarker=JSON.stringify(request.data).includes(marker);
+        outboundPackets.push({keys:data.sources.map(source=>source.key),hasMarker});
+        if(hasMarker) (response as typeof extraction).observations[0].summary=marker;
+      }
+      return {content:response,usage:{input:120,output:120}};
+    }});
+    const privacyState=database.prepare('SELECT state,stage,error,diagnostics FROM vector_job WHERE id=?').get(privacyJob.id);
+    console.log(JSON.stringify({test:'privacy-job-diagnostic',job:privacyState,
+      checkpoints:database.prepare('SELECT stage,packet_id FROM vector_stage_checkpoint WHERE job_id=?').all(privacyJob.id),
+      dependencies:database.prepare('SELECT stage,packet_id,source_kind,source_id FROM vector_checkpoint_dependency WHERE job_id=?').all(privacyJob.id)}));
+    expect(privacyState?.state).toBe('done');
+    expect(outboundPackets).toHaveLength(expectedSources.size);
+    for(const [key,source] of expectedSources) {
+      expect(outboundPackets.filter(packet=>packet.keys.includes(key))).toEqual([
+        {keys:[key],hasMarker:source.id===privacyEntry.id}
+      ]);
+    }
+    const extractCheckpoints=database.prepare("SELECT packet_id FROM vector_stage_checkpoint WHERE job_id=? AND stage='extract' ORDER BY packet_id").all(privacyJob.id);
+    const extractDependencies=database.prepare("SELECT packet_id,source_kind,source_id FROM vector_checkpoint_dependency WHERE job_id=? AND stage='extract' ORDER BY packet_id,source_kind,source_id").all(privacyJob.id);
+    console.log(JSON.stringify({test:'checkpoint-packet-dependencies',a:privacyEntry.id,b:privacyOther.id,outboundPackets,checkpoints:extractCheckpoints,dependencies:extractDependencies}));
+    for(const fragment of privacyPreview.fragments) {
+      const packetId='source-'+checkpointHash({source:fragment.source,offset:fragment.offset});
+      expect(extractDependencies.filter(dependency=>dependency.packet_id===packetId)).toEqual([
+        {packet_id:packetId,source_kind:fragment.source.kind,source_id:fragment.source.id}
+      ]);
+    }
+    expect(extractCheckpoints).toHaveLength(expectedSources.size);
+    expect(extractDependencies).toHaveLength(expectedSources.size);
+    for(const checkpoint of extractCheckpoints) {
+      expect(extractDependencies.filter(dependency=>dependency.packet_id===checkpoint.packet_id)).toHaveLength(1);
+    }
+    expect(extractDependencies.map(dependency=>({kind:dependency.source_kind,id:dependency.source_id})).sort((a,b)=>String(a.id).localeCompare(String(b.id)))).toEqual(
+      [...expectedSources.values()].sort((a,b)=>a.id.localeCompare(b.id)));
+    const markerBefore=Number(database.prepare("SELECT count(*) n FROM vector_stage_checkpoint WHERE job_id=? AND instr(raw_payload,?)>0").get(privacyJob.id,marker)?.n);
+    expect(markerBefore,'Маркер не попал в контрольную точку, тест невалиден').toBeGreaterThan(0);
+    const beforeTrash=sourceCheckpointCount(privacyEntry.id);
+    expect(beforeTrash).toBeGreaterThan(0);
+    mutate({action:'state',ids:[privacyEntry.id],state:'trash'});
+    const inTrash=sourceCheckpointCount(privacyEntry.id);
+    expect(inTrash).toBe(beforeTrash);
+    mutate({action:'erase',id:privacyEntry.id,confirm:true});
+    const afterErase=sourceCheckpointCount(privacyEntry.id);
+    const remaining=checkpointCount('vector_stage_checkpoint',privacyJob.id);
+    const tables=database.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row=>String(row.name));
+    const identifier=(name:string)=>'"'+name.replaceAll('"','""')+'"';
+    const leaked:string[]=[];
+    for(const table of tables) {
+      const columns=database.prepare('PRAGMA table_info('+identifier(table)+')').all();
+      for(const column of columns) {
+        const name=String(column.name);
+        if(database.prepare('SELECT 1 FROM '+identifier(table)+' WHERE instr(CAST('+identifier(name)+' AS TEXT),?)>0 LIMIT 1').get(marker)) leaked.push(table+'.'+name);
+      }
+    }
+    console.log(JSON.stringify({test:'checkpoint-source-trash-erase',markerBefore,beforeTrash,inTrash,afterErase,remaining,tables,leaked}));
+    expect(leaked).toEqual([]);
+    expect(afterErase).toBe(0);
+    // Only checkpoints depending on the erased source may disappear.
+    const expectedRemaining=extractDependencies.filter(dependency=>dependency.source_id!==privacyEntry.id).length;
+    expect(remaining).toBe(expectedRemaining);
+    for(const dependency of extractDependencies.filter(dependency=>dependency.source_id!==privacyEntry.id)) {
+      expect(database.prepare("SELECT 1 FROM vector_stage_checkpoint WHERE job_id=? AND stage='extract' AND packet_id=?").get(privacyJob.id,dependency.packet_id)).toBeTruthy();
+    }
     mutate({action:'save',id:root.id,revision:1,title:'Новая редакция',document:note('Новые сведения.'),finish:true});
     expect(memoryDetail(result).item.review).toBe(1);
     expect(memoryDetail(result).evidence[0].quote).toBeTruthy();
@@ -237,12 +371,26 @@ test('очередь Вектора, происхождение, противо�
       const initialProvider:AiProvider = {async complete(request) {
         const payload = request.data as {sources:Source[]};
         expect(JSON.stringify(payload)).not.toContain('поставку задержали');
-        const launch = payload.sources.find((source)=>source.title==='Поставка · запуск')!;
-        const contract = payload.sources.find((source)=>source.title==='Поставка · контракт')!;
-        const cites = [{key:launch.key,quote:'Резервного поставщика нет',role:'support'},
-          {key:contract.key,quote:'Договор не гарантирует дату доставки',role:'basis'}];
-        if (request.role==='extract') return {content:{observations:[{title:'Один поставщик',summary:'Запуск зависит от поставки.',
-          origin:'reported',evidence:cites}]}};
+        const launch = payload.sources.find((source)=>source.title==='Поставка · запуск');
+        const contract = payload.sources.find((source)=>source.title==='Поставка · контракт');
+        if (request.role==='extract') {
+          expect(payload.sources).toHaveLength(1);
+          if (launch) {
+            expect(launch.content).toContain('Резервного поставщика нет');
+            return {content:{observations:[{title:'Один поставщик',summary:'Запуск зависит от поставки.',
+              origin:'reported',evidence:[{key:launch.key,quote:'Резервного поставщика нет',role:'support'}]}]}};
+          }
+          if (contract) {
+            expect(contract.content).toContain('Договор не гарантирует дату доставки');
+            return {content:{observations:[{title:'Открытая дата доставки',summary:'Договор не гарантирует дату доставки.',
+              origin:'reported',evidence:[{key:contract.key,quote:'Договор не гарантирует дату доставки',role:'basis'}]}]}};
+          }
+          return {content:{observations:[]}};
+        }
+        expect(launch).toBeDefined();
+        expect(contract).toBeDefined();
+        const cites = [{key:launch!.key,quote:'Резервного поставщика нет',role:'support'},
+          {key:contract!.key,quote:'Договор не гарантирует дату доставки',role:'basis'}];
         if (request.role==='analyse') return {content:{results:[{
           title:'Риск переноса запуска',summary:'Без резерва поставка может задержать запуск.',origin:'inference',
           subject:'Поставка для проекта',significance:'Подготовить запасной канал, пока можно изменить порядок.',
@@ -258,17 +406,21 @@ test('очередь Вектора, происхождение, противо�
       }};
       const quiet = enqueue({root:archived,question:'',selected:[]},'',true,true);
       database.prepare("UPDATE vector_job SET state='running',attempts=1,lease_until=? WHERE id=?").run(baseline-1,quiet.id);
+      const logForecastJob=(label:string,id:string)=>console.log(JSON.stringify({test:'forecast-job-diagnostic',label,
+        job:database.prepare('SELECT state,stage,error,diagnostics,attempts FROM vector_job WHERE id=?').get(id)}));
       await processVectorJob(initialProvider,baseline+1000);
+      logForecastJob('quiet',quiet.id);
       expect(database.prepare('SELECT state,attempts FROM vector_job WHERE id=?').get(quiet.id)).toEqual({state:'done',attempts:2});
       expect(database.prepare('SELECT count(*) n FROM vector_notification').get()?.n).toBe(0);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(0);
       expect(availableQuestions()).toEqual([]);
       await processVectorJob(initialProvider,baseline+130000);
+      logForecastJob('forecast',forecastJob.id);
       expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(forecastJob.id)).toEqual({state:'done',error:null});
       const original = database.prepare("SELECT id FROM vector_item WHERE kind='forecast' AND publication=1").get()!;
       expect(original).toBeTruthy();
       const duplicateSpec = {root:archived,question:'',selected:[]};
-      enqueue(duplicateSpec,'',true);
+      const duplicateJob=enqueue(duplicateSpec,'',true);
       await processVectorJob({async complete(request) {
         const response = await initialProvider.complete(request);
         if (request.role==='analyse') {
@@ -278,6 +430,7 @@ test('очередь Вектора, происхождение, противо�
         }
         return response;
       }},baseline+130000);
+      logForecastJob('duplicate',duplicateJob.id);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='risk' AND publication=1").get()?.n).toBe(0);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(1);
       const originalVersion = memoryDetail(String(original.id)).selected;
@@ -302,6 +455,7 @@ test('очередь Вектора, происхождение, противо�
         return {content:{reviews:[{index:0,accept:true,limitations:'',against:[],value:priority,
           cluster:'зависимость запуска от поставки',outcome:{version:originalVersion,status:'supported'}}]}};
       }},observedAt+130000);
+      logForecastJob('later',second.id);
       expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(second.id)).toEqual({state:'done',error:null});
       expect(memoryDetail(String(original.id)).selected).toBe(originalVersion);
       expect(memoryDetail(String(original.id)).assessments[0]?.outcome).toBe('supported');
@@ -348,62 +502,86 @@ test('очередь Вектора, происхождение, противо�
       expect(database.prepare('SELECT 1 FROM vector_study WHERE source_id=?').get(long.id)).toBeUndefined();
     });
     await test.step('редактура без суточного лимита, перефразированный вывод и автономный запуск', async () => {
-      const root=create('notes','Связанный эксперимент · график','Первичная контрольная точка известна.');
-      const linked=create('blind-b','Связанный эксперимент · протокол','Вторичная контрольная точка независима.');
-      changeConnection(root,linked,'semantic',true);
-      setResearchTopic('public spaced learning',true);
-      const topic=database.prepare('SELECT id FROM vector_research_topic').get()?.id;
-      const initial=Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n);
-      let published='';
-      async function run(number:number,title:string,decision:'new'|'duplicate'|'update') {
-        const id=enqueue({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},'',true).id;
-        await processVectorJob({async complete(request){
-          const data=request.data as {sources:{key:string;content:string}[];editorialHistory?:{id:string}[]};
-          const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'))!;
-          const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'))!;
-          const support=[{key:first.key,quote:'Первичная контрольная точка',role:'basis'},
-            {key:second.key,quote:'Вторичная контрольная точка',role:'support'}];
-          if (request.role==='extract') return {content:{observations:[]}};
-          if (request.role==='analyse') return {content:{results:[{
-            title,summary:'Контрольные точки требуют различать два фактора.',origin:'inference',kind:'risk',
-            subject:'График эксперимента',significance:'Уточнить окно до запуска измерений.',narrative:'Независимые точки показывают разницу между графиком и результатом.',
-            strength:'supported',relation:'unknown',grounds:'Два основания',alternatives:'Независимая причина',
-            limitations:'Выборка неполная',verification:'Сверить в следующем периоде',evidence:support
-          }]}};
-          if (decision==='duplicate') expect(data.editorialHistory?.some((item)=>item.id===published)).toBe(true);
-          return {content:{reviews:[{index:0,accept:true,against:[],limitations:'',cluster:'группа эксперимента '+number,
-            value:{novelty:3,significance:3,timeliness:3,evidence:3,actionability:3},
-            editorial:{action:decision,reason:'Сопоставлены независимые сведения.',...(decision==='new'?{}:{prior:published}),...(decision==='update'?{urgent:true}:{})},
-            ...(number===1?{research:topic,revisitDays:7}:{})
-          }]}};
-        }},Date.now()+130000);
-        expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(id)?.state).toBe('done');
+      // Stage 10.3.4: preserve relevant editorial history under the normal input budget.
+      const previousInputLimit=process.env.INTRA_VECTOR_INPUT_BYTES;
+      process.env.INTRA_VECTOR_INPUT_BYTES='24000';
+      try {
+        const root=create('notes','Связанный эксперимент · график','Первичная контрольная точка известна.');
+        const linked=create('blind-b','Связанный эксперимент · протокол','Вторичная контрольная точка независима.');
+        changeConnection(root,linked,'semantic',true);
+        setResearchTopic('public spaced learning',true);
+        const topic=database.prepare('SELECT id FROM vector_research_topic').get()?.id;
+        const initial=Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n);
+        let published='';
+        async function run(number:number,title:string,decision:'new'|'duplicate'|'update') {
+          const id=enqueue({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},'',true).id;
+          await processVectorJob({async complete(request){
+            const data=request.data as {sources:{key:string;content:string}[];editorialHistory?:{id:string}[]};
+            if (request.role==='extract') {
+              expect(data.sources).toHaveLength(1);
+              return {content:{observations:[]}};
+            }
+            const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'));
+            const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'));
+            if (request.role==='critique' && decision!=='new') {
+              const current=contextPreview({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},5100,true);
+              const history=editorialHistory(current.fragments.map(({source})=>source),title+' Контрольные точки требуют различать два фактора.');
+              console.log(JSON.stringify({test:'editorial-history-diagnostic',number,decision,expectedId:published,
+                firstPresent:Boolean(first),secondPresent:Boolean(second),sourceKeys:data.sources.map(source=>source.key),
+                shortlistIds:history.map(item=>item.id),receivedIds:data.editorialHistory?.map(item=>item.id)??[],
+                payloadBytes:Buffer.byteLength(JSON.stringify(request.data)),systemBytes:Buffer.byteLength(request.system),
+                inputLimit:providerSettings().inputBytes}));
+            }
+            expect(first).toBeDefined();
+            expect(second).toBeDefined();
+            const support=[{key:first!.key,quote:'Первичная контрольная точка',role:'basis'},
+              {key:second!.key,quote:'Вторичная контрольная точка',role:'support'}];
+            if (request.role==='analyse') return {content:{results:[{
+              title,summary:'Контрольные точки требуют различать два фактора.',origin:'inference',kind:'risk',
+              subject:'График эксперимента',significance:'Уточнить окно до запуска измерений.',narrative:'Независимые точки показывают разницу между графиком и результатом.',
+              strength:'supported',relation:'unknown',grounds:'Два основания',alternatives:'Независимая причина',
+              limitations:'Выборка неполная',verification:'Сверить в следующем периоде',evidence:support
+            }]}};
+            if (decision==='duplicate') expect(data.editorialHistory?.some((item)=>item.id===published)).toBe(true);
+            return {content:{reviews:[{index:0,accept:true,against:[],limitations:'',cluster:'группа эксперимента '+number,
+              value:{novelty:3,significance:3,timeliness:3,evidence:3,actionability:3},
+              editorial:{action:decision,reason:'Сопоставлены независимые сведения.',...(decision==='new'?{}:{prior:published}),...(decision==='update'?{urgent:true}:{})},
+              ...(number===1?{research:topic,revisitDays:7}:{})
+            }]}};
+          }},Date.now()+130000);
+          console.log(JSON.stringify({test:'editorial-job-diagnostic',number,title,decision,
+            job:database.prepare('SELECT state,stage,error,attempts,diagnostics FROM vector_job WHERE id=?').get(id)}));
+          expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(id)?.state).toBe('done');
+        }
+        await run(1,'Эффект контрольной точки','new');
+        published=String(database.prepare("SELECT id FROM vector_item WHERE title='Эффект контрольной точки'").get()?.id);
+        expect(published).not.toBe('undefined');
+        expect(database.prepare("SELECT origin FROM vector_research WHERE item_id=?").get(published)?.origin).toBe('vector');
+        expect(database.prepare("SELECT 1 FROM vector_revisit WHERE item_id=?").get(published)).toBeTruthy();
+        await run(2,'Сдвиг периода независимой проверки','new');
+        await run(3,'Риск смещения выборки','new');
+        await run(4,'Промежуточные измерения искажают картину','duplicate');
+        expect(Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n)-initial).toBe(3);
+        const firstEdition=memoryDetail(published).selected;
+        database.prepare("UPDATE vector_item SET state='accounted' WHERE id=?").run(published);
+        const revision=Number(database.prepare('SELECT revision FROM entry WHERE id=?').get(root.id)?.revision);
+        mutate({action:'save',id:root.id,revision,title:'Связанный эксперимент · график',
+          document:note('Первичная контрольная точка перенесена в новый период.'),finish:true});
+        await run(5,'Эффект контрольной точки · новый период','update');
+        expect(memoryDetail(published).item.state).toBe('new');
+        expect(memoryDetail(published).versions.some(({id})=>id===firstEdition)).toBe(true);
+        expect(memoryDetail(published).payload.revisionReason).toBe('Сопоставлены независимые сведения.');
+        recordQuality(published,memoryDetail(published).selected,'timely');
+        expect(database.prepare("SELECT verdict FROM vector_quality_feedback WHERE item_id=?").get(published)?.verdict).toBe('timely');
+        expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
+        await run(6,'Повторное уведомление о том же периоде','update');
+        expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
+        database.prepare('DELETE FROM vector_research WHERE item_id=?').run(published);
+        setResearchTopic('public spaced learning',false);
+      } finally {
+        if (previousInputLimit===undefined) delete process.env.INTRA_VECTOR_INPUT_BYTES;
+        else process.env.INTRA_VECTOR_INPUT_BYTES=previousInputLimit;
       }
-      await run(1,'Эффект контрольной точки','new');
-      published=String(database.prepare("SELECT id FROM vector_item WHERE title='Эффект контрольной точки'").get()?.id);
-      expect(published).not.toBe('undefined');
-      expect(database.prepare("SELECT origin FROM vector_research WHERE item_id=?").get(published)?.origin).toBe('vector');
-      expect(database.prepare("SELECT 1 FROM vector_revisit WHERE item_id=?").get(published)).toBeTruthy();
-      await run(2,'Сдвиг периода независимой проверки','new');
-      await run(3,'Риск смещения выборки','new');
-      await run(4,'Промежуточные измерения искажают картину','duplicate');
-      expect(Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n)-initial).toBe(3);
-      const firstEdition=memoryDetail(published).selected;
-      database.prepare("UPDATE vector_item SET state='accounted' WHERE id=?").run(published);
-      const revision=Number(database.prepare('SELECT revision FROM entry WHERE id=?').get(root.id)?.revision);
-      mutate({action:'save',id:root.id,revision,title:'Связанный эксперимент · график',
-        document:note('Первичная контрольная точка перенесена в новый период.'),finish:true});
-      await run(5,'Эффект контрольной точки · новый период','update');
-      expect(memoryDetail(published).item.state).toBe('new');
-      expect(memoryDetail(published).versions.some(({id})=>id===firstEdition)).toBe(true);
-      expect(memoryDetail(published).payload.revisionReason).toBe('Сопоставлены независимые сведения.');
-      recordQuality(published,memoryDetail(published).selected,'timely');
-      expect(database.prepare("SELECT verdict FROM vector_quality_feedback WHERE item_id=?").get(published)?.verdict).toBe('timely');
-      expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
-      await run(6,'Повторное уведомление о том же периоде','update');
-      expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
-      database.prepare('DELETE FROM vector_research WHERE item_id=?').run(published);
-      setResearchTopic('public spaced learning',false);
     });
     await test.step('проверенный научный поиск, отзыв разрешения, восстановление очереди и локальный экспорт', async () => {
       const query='public spaced learning';
@@ -529,11 +707,11 @@ test('очередь Вектора, происхождение, противо�
       expect(after.reserved_micro-before.reserved_micro).toBe(500000);
       expect(after.uncertain_micro-before.uncertain_micro).toBe(300000);
     });
-    database.close();
   } finally {
     for (const key of keys) {
       if (previous[key]===undefined) delete process.env[key]; else process.env[key]=previous[key];
     }
+    resetDatabaseForTests();
     rmSync(folder,{recursive:true,force:true});
   }
 });

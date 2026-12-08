@@ -14,6 +14,7 @@ import { queueResearch, researchTopics, processResearch, priorResearch } from '.
 import { scheduleAutonomy } from './autonomy';
 import { nextSynthesis, synthesisMemory } from './synthesis';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
+import { checkpointHash, packetInputHash, readCheckpoint, writeCheckpoint } from './checkpoints';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
@@ -394,6 +395,19 @@ let active:{id:string;controller:AbortController}|undefined;
 const diagnosticFields = new Set(('observations results reviews title summary origin occurred evidence key quote role profile type identity aliases prior narrative subject significance sections heading text basis horizon conditions scenarios path signal window kind strength relation grounds alternatives limitations verification index accept against value novelty timeliness actionability importance cluster question prompt reason editorial action urgent research researchIntent field lens revisitDays outcome version status').split(' '));
 type Diagnostic = {stage:string;code:string;attempt?:number;schema?:string[];budget?:VectorFault['budget'];
   candidates?:number;verified?:number;submitted?:number;accepted?:number};
+// Caller holds the transaction. Preserve unchanged rows (and their checkpoints).
+export function syncJobSources(database:ReturnType<typeof db>,jobId:string,sources:readonly {source:SourceRef;stamp:string}[]) {
+  const wanted=new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
+  const remove=database.prepare('DELETE FROM vector_job_source WHERE job_id=? AND kind=? AND source_id=?');
+  const upsert=database.prepare(`INSERT INTO vector_job_source(job_id,kind,source_id,source_stamp) VALUES(?,?,?,?)
+    ON CONFLICT(job_id,kind,source_id) DO UPDATE SET source_stamp=excluded.source_stamp
+    WHERE vector_job_source.source_stamp IS NOT excluded.source_stamp`);
+  for (const row of database.prepare('SELECT kind,source_id FROM vector_job_source WHERE job_id=?').all(jobId)) {
+    if (!wanted.has(String(row.kind)+':'+String(row.source_id))) remove.run(jobId,row.kind,row.source_id);
+  }
+  for (const {source,stamp} of wanted.values()) upsert.run(jobId,source.kind,source.id,stamp);
+}
+
 export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void) {
   if (active) return;
   const config = providerSettings();
@@ -434,9 +448,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           return false;
         }
         database.prepare('UPDATE vector_job SET digest=? WHERE id=?').run(digest,job.id);
-        database.prepare('DELETE FROM vector_job_source WHERE job_id=?').run(job.id);
-        const add = database.prepare('INSERT INTO vector_job_source VALUES(?,?,?,?)');
-        for (const source of sources) add.run(job.id,source.source.kind,source.source.id,source.stamp);
+        syncJobSources(database,job.id,sources);
         return true;
       });
       if (!refreshed) return;
@@ -466,10 +478,21 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const outputLimits = {extract:850,analyse:2400,critique:1150};
     async function structured<S extends z.ZodType>(
       schema:S,role:keyof typeof outputLimits,data:unknown,
-      valid:(result:z.output<S>)=>boolean = ()=>true
+      valid:(result:z.output<S>)=>boolean = ()=>true, packetId='input', packetDependencies: typeof dependencyMap extends Map<string,infer D> ? D[] : never = [...dependencyMap.values()]
     ) {
       stage=role;
       db().prepare("UPDATE vector_job SET stage=?,updated_at=? WHERE id=? AND state='running'").run(role,Date.now(),job.id);
+      const checkpointDependencies = packetDependencies;
+      const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
+        inputHash:packetInputHash({role,data,prompt:prompt(role),model:config.models[role],
+          endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
+          reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
+      check();
+      const saved = readCheckpoint(checkpointKey);
+      if (saved) {
+        const parsed = schema.safeParse(saved.raw);
+        if (parsed.success && valid(parsed.data)) return parsed;
+      }
       let failure:VectorFault|undefined;
       let correction='';
       for(let attempt=0;attempt<2;attempt++) {
@@ -478,7 +501,13 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,
             depth:attempt || role!=='analyse' ? 'low' : 'medium',maxOutput:Math.min(config.output,outputLimits[role]),signal:controller.signal},job.id,check);
           const parsed=schema.safeParse(content);
-          if(parsed.success && valid(parsed.data)) return parsed;
+          if(parsed.success && valid(parsed.data)) {
+            transaction(db(),()=>{
+              check();
+              writeCheckpoint(checkpointKey,content,parsed.data,checkpointDependencies);
+            });
+            return parsed;
+          }
           const issues = parsed.success ? undefined : parsed.error.issues.slice(0,12).map(({code,path})=>
             [code,...path.map((key)=>typeof key==='number' ? '#' : diagnosticFields.has(String(key)) ? String(key) : '?')].join(':'));
           diagnostic?.({stage,code:parsed.success ? 'review_indexes' : 'schema',attempt:attempt+1,schema:issues});
@@ -498,7 +527,15 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       if (checkpoint?.digest===digest) {
         observedVersions=checkpoint.versions;
       } else {
-        const {data:{observations:extracted}}=await structured(extractionSchema,'extract',supplied);
+        const extracted: z.output<typeof extractionSchema>['observations'] = [];
+        for (const fragment of sources) {
+          const packetSources=[fragment];
+          const packetDependencies=[{source:fragment.source,stamp:fragment.stamp}];
+          const packetId='source-'+checkpointHash({source:fragment.source,offset:fragment.offset});
+          const packetInput={question:supplied.question,contextIncomplete:supplied.contextIncomplete,sources:providerSources(packetSources)};
+          const response=await structured(extractionSchema,'extract',packetInput,()=>true,packetId,packetDependencies);
+          extracted.push(...response.data.observations);
+        }
         const observations=extracted.map((value)=>({value:{...value,kind:'observation' as const},
           evidence:verifyEvidence(value.evidence,sources)})).filter(({evidence})=>evidence.length>0);
         diagnostic({stage,code:'counts',candidates:extracted.length,verified:observations.length});
@@ -560,27 +597,33 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes-360);
     const researchIds = new Set(offeredTopics.map(({id})=>id));
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
-    const submitted = fit(machine,makeCriticalInput,prompt('critique'),config.inputBytes-360);
-    if (machine.length && !submitted.length) {
-      stage='critique';
-      diagnostic({stage,code:'critique_input',verified:machine.length,submitted:0});
-      throw new VectorFault('context');
-    }
+    const submitted:typeof machine = [];
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
-    if (submitted.length) {
-      const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(submitted),({reviews})=>
-        reviews.length===submitted.length && new Set(reviews.map(({index})=>index)).size===submitted.length &&
-        reviews.every(({index})=>index<submitted.length));
+    // Each bounded critique packet has its own durable response. Never
+    // silently discard candidates that did not fit the first packet.
+    for (let offset=0;offset<machine.length;) {
+      const packet = fit(machine.slice(offset),makeCriticalInput,prompt('critique'),config.inputBytes-360);
+      if (!packet.length) {
+        stage='critique';
+        diagnostic({stage,code:'critique_input',verified:machine.length,submitted:submitted.length});
+        throw new VectorFault('context');
+      }
+      const checkResponse = await structured(critiqueSchema,'critique',makeCriticalInput(packet),({reviews})=>
+        reviews.length===packet.length && new Set(reviews.map(({index})=>index)).size===packet.length &&
+        reviews.every(({index})=>index<packet.length), 'candidate-'+checkpointHash(packet.map(({value,evidence})=>({value,evidence:evidence.map(({fragment,role})=>({source:fragment.source,stamp:fragment.stamp,role}))}))));
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
-      for (let index=0;index<submitted.length;index++) {
+      for (let index=0;index<packet.length;index++) {
         const review = reviews.get(index)!;
         if (!review.accept) continue;
-        const {value,evidence} = submitted[index];
+        const {value,evidence} = packet[index];
         const against = verifyEvidence(review.against,sources).map((item) => ({...item,role:'against' as const}));
         accepted.push({value:{...value,strength:against.length ? 'tentative' : value.strength,
           limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence:[...evidence,...against],review:{...review,research:review.research && researchIds.has(review.research) ? review.research : undefined,editorial:review.editorial?.prior && !editorial.some((item)=>item.id===review.editorial?.prior) ? {action:'memory',reason:''} : review.editorial,outcome:review.outcome &&
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
       }
+
+      submitted.push(...packet);
+      offset+=packet.length;
     }
     diagnostic?.({stage:'validation',code:'counts',candidates:analysis.data.results.length,verified:machine.length,submitted:submitted.length,accepted:accepted.length});
     stage='persist';
