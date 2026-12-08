@@ -46,7 +46,7 @@
       </section>
     {/each}
     {#each [['Основания',data.payload.grounds],['Альтернативные объяснения',data.payload.alternatives],['Границы вывода',data.payload.limitations],['Когда пересмотреть',data.payload.verification],['Временное окно',data.payload.horizon],['Условия прогноза',data.payload.conditions]] as [label,text]}
-      {#if text}<section><h2>{label}</h2><p>{text}</p></section>{/if}
+      {#if text}<details class="vector-disclosure"><summary>{label}</summary><p>{text}</p></details>{/if}
     {/each}
     {#if data.payload.scenarios?.length}<section><h2>Сценарии развития</h2>
       {#each data.payload.scenarios as scenario}<p>{scenario.path}</p><p class="task-meta">{scenario.signal} · {scenario.window}</p>{/each}
@@ -95,7 +95,7 @@
   {/if}
 </article>
 <style>
-.edition-reader{max-width:44rem;margin:auto;overflow-wrap:anywhere}.edition-reader h1{text-transform:uppercase;line-height:1.12;font-size:clamp(1.55rem,6vw,2.55rem)}
+.edition-reader{max-width:44rem;margin:auto;overflow-wrap:anywhere}.edition-reader h1{line-height:1.2;font-size:clamp(1.35rem,4.8vw,2rem)}
 .edition-reader section{margin-block:1.55rem}.edition-reader p,.edition-reader blockquote{line-height:1.63;white-space:pre-wrap}
 .edition-reader small{color:#aaa}.edition-subject{font-weight:680}.edition-actions{margin-top:1.5rem}
 </style>
