@@ -484,78 +484,86 @@ test('очередь Вектора, происхождение, противо�
       expect(database.prepare('SELECT 1 FROM vector_study WHERE source_id=?').get(long.id)).toBeUndefined();
     });
     await test.step('редактура без суточного лимита, перефразированный вывод и автономный запуск', async () => {
-      const root=create('notes','Связанный эксперимент · график','Первичная контрольная точка известна.');
-      const linked=create('blind-b','Связанный эксперимент · протокол','Вторичная контрольная точка независима.');
-      changeConnection(root,linked,'semantic',true);
-      setResearchTopic('public spaced learning',true);
-      const topic=database.prepare('SELECT id FROM vector_research_topic').get()?.id;
-      const initial=Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n);
-      let published='';
-      async function run(number:number,title:string,decision:'new'|'duplicate'|'update') {
-        const id=enqueue({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},'',true).id;
-        await processVectorJob({async complete(request){
-          const data=request.data as {sources:{key:string;content:string}[];editorialHistory?:{id:string}[]};
-          if (request.role==='extract') {
-            expect(data.sources).toHaveLength(1);
-            return {content:{observations:[]}};
-          }
-          const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'));
-          const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'));
-          if (request.role==='critique' && decision!=='new') {
-            const current=contextPreview({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},5100,true);
-            const history=editorialHistory(current.fragments.map(({source})=>source),title+' Контрольные точки требуют различать два фактора.');
-            console.log(JSON.stringify({test:'editorial-history-diagnostic',number,decision,expectedId:published,
-              firstPresent:Boolean(first),secondPresent:Boolean(second),sourceKeys:data.sources.map(source=>source.key),
-              shortlistIds:history.map(item=>item.id),receivedIds:data.editorialHistory?.map(item=>item.id)??[],
-              payloadBytes:Buffer.byteLength(JSON.stringify(request.data)),systemBytes:Buffer.byteLength(request.system),
-              inputLimit:providerSettings().inputBytes}));
-          }
-          expect(first).toBeDefined();
-          expect(second).toBeDefined();
-          const support=[{key:first!.key,quote:'Первичная контрольная точка',role:'basis'},
-            {key:second!.key,quote:'Вторичная контрольная точка',role:'support'}];
-          if (request.role==='analyse') return {content:{results:[{
-            title,summary:'Контрольные точки требуют различать два фактора.',origin:'inference',kind:'risk',
-            subject:'График эксперимента',significance:'Уточнить окно до запуска измерений.',narrative:'Независимые точки показывают разницу между графиком и результатом.',
-            strength:'supported',relation:'unknown',grounds:'Два основания',alternatives:'Независимая причина',
-            limitations:'Выборка неполная',verification:'Сверить в следующем периоде',evidence:support
-          }]}};
-          if (decision==='duplicate') expect(data.editorialHistory?.some((item)=>item.id===published)).toBe(true);
-          return {content:{reviews:[{index:0,accept:true,against:[],limitations:'',cluster:'группа эксперимента '+number,
-            value:{novelty:3,significance:3,timeliness:3,evidence:3,actionability:3},
-            editorial:{action:decision,reason:'Сопоставлены независимые сведения.',...(decision==='new'?{}:{prior:published}),...(decision==='update'?{urgent:true}:{})},
-            ...(number===1?{research:topic,revisitDays:7}:{})
-          }]}};
-        }},Date.now()+130000);
-        console.log(JSON.stringify({test:'editorial-job-diagnostic',number,title,decision,
-          job:database.prepare('SELECT state,stage,error,attempts,diagnostics FROM vector_job WHERE id=?').get(id)}));
-        expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(id)?.state).toBe('done');
+      // Stage 10.3.4: preserve relevant editorial history under the normal input budget.
+      const previousInputLimit=process.env.INTRA_VECTOR_INPUT_BYTES;
+      process.env.INTRA_VECTOR_INPUT_BYTES='24000';
+      try {
+        const root=create('notes','Связанный эксперимент · график','Первичная контрольная точка известна.');
+        const linked=create('blind-b','Связанный эксперимент · протокол','Вторичная контрольная точка независима.');
+        changeConnection(root,linked,'semantic',true);
+        setResearchTopic('public spaced learning',true);
+        const topic=database.prepare('SELECT id FROM vector_research_topic').get()?.id;
+        const initial=Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n);
+        let published='';
+        async function run(number:number,title:string,decision:'new'|'duplicate'|'update') {
+          const id=enqueue({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},'',true).id;
+          await processVectorJob({async complete(request){
+            const data=request.data as {sources:{key:string;content:string}[];editorialHistory?:{id:string}[]};
+            if (request.role==='extract') {
+              expect(data.sources).toHaveLength(1);
+              return {content:{observations:[]}};
+            }
+            const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'));
+            const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'));
+            if (request.role==='critique' && decision!=='new') {
+              const current=contextPreview({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},5100,true);
+              const history=editorialHistory(current.fragments.map(({source})=>source),title+' Контрольные точки требуют различать два фактора.');
+              console.log(JSON.stringify({test:'editorial-history-diagnostic',number,decision,expectedId:published,
+                firstPresent:Boolean(first),secondPresent:Boolean(second),sourceKeys:data.sources.map(source=>source.key),
+                shortlistIds:history.map(item=>item.id),receivedIds:data.editorialHistory?.map(item=>item.id)??[],
+                payloadBytes:Buffer.byteLength(JSON.stringify(request.data)),systemBytes:Buffer.byteLength(request.system),
+                inputLimit:providerSettings().inputBytes}));
+            }
+            expect(first).toBeDefined();
+            expect(second).toBeDefined();
+            const support=[{key:first!.key,quote:'Первичная контрольная точка',role:'basis'},
+              {key:second!.key,quote:'Вторичная контрольная точка',role:'support'}];
+            if (request.role==='analyse') return {content:{results:[{
+              title,summary:'Контрольные точки требуют различать два фактора.',origin:'inference',kind:'risk',
+              subject:'График эксперимента',significance:'Уточнить окно до запуска измерений.',narrative:'Независимые точки показывают разницу между графиком и результатом.',
+              strength:'supported',relation:'unknown',grounds:'Два основания',alternatives:'Независимая причина',
+              limitations:'Выборка неполная',verification:'Сверить в следующем периоде',evidence:support
+            }]}};
+            if (decision==='duplicate') expect(data.editorialHistory?.some((item)=>item.id===published)).toBe(true);
+            return {content:{reviews:[{index:0,accept:true,against:[],limitations:'',cluster:'группа эксперимента '+number,
+              value:{novelty:3,significance:3,timeliness:3,evidence:3,actionability:3},
+              editorial:{action:decision,reason:'Сопоставлены независимые сведения.',...(decision==='new'?{}:{prior:published}),...(decision==='update'?{urgent:true}:{})},
+              ...(number===1?{research:topic,revisitDays:7}:{})
+            }]}};
+          }},Date.now()+130000);
+          console.log(JSON.stringify({test:'editorial-job-diagnostic',number,title,decision,
+            job:database.prepare('SELECT state,stage,error,attempts,diagnostics FROM vector_job WHERE id=?').get(id)}));
+          expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(id)?.state).toBe('done');
+        }
+        await run(1,'Эффект контрольной точки','new');
+        published=String(database.prepare("SELECT id FROM vector_item WHERE title='Эффект контрольной точки'").get()?.id);
+        expect(published).not.toBe('undefined');
+        expect(database.prepare("SELECT origin FROM vector_research WHERE item_id=?").get(published)?.origin).toBe('vector');
+        expect(database.prepare("SELECT 1 FROM vector_revisit WHERE item_id=?").get(published)).toBeTruthy();
+        await run(2,'Сдвиг периода независимой проверки','new');
+        await run(3,'Риск смещения выборки','new');
+        await run(4,'Промежуточные измерения искажают картину','duplicate');
+        expect(Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n)-initial).toBe(3);
+        const firstEdition=memoryDetail(published).selected;
+        database.prepare("UPDATE vector_item SET state='accounted' WHERE id=?").run(published);
+        const revision=Number(database.prepare('SELECT revision FROM entry WHERE id=?').get(root.id)?.revision);
+        mutate({action:'save',id:root.id,revision,title:'Связанный эксперимент · график',
+          document:note('Первичная контрольная точка перенесена в новый период.'),finish:true});
+        await run(5,'Эффект контрольной точки · новый период','update');
+        expect(memoryDetail(published).item.state).toBe('new');
+        expect(memoryDetail(published).versions.some(({id})=>id===firstEdition)).toBe(true);
+        expect(memoryDetail(published).payload.revisionReason).toBe('Сопоставлены независимые сведения.');
+        recordQuality(published,memoryDetail(published).selected,'timely');
+        expect(database.prepare("SELECT verdict FROM vector_quality_feedback WHERE item_id=?").get(published)?.verdict).toBe('timely');
+        expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
+        await run(6,'Повторное уведомление о том же периоде','update');
+        expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
+        database.prepare('DELETE FROM vector_research WHERE item_id=?').run(published);
+        setResearchTopic('public spaced learning',false);
+      } finally {
+        if (previousInputLimit===undefined) delete process.env.INTRA_VECTOR_INPUT_BYTES;
+        else process.env.INTRA_VECTOR_INPUT_BYTES=previousInputLimit;
       }
-      await run(1,'Эффект контрольной точки','new');
-      published=String(database.prepare("SELECT id FROM vector_item WHERE title='Эффект контрольной точки'").get()?.id);
-      expect(published).not.toBe('undefined');
-      expect(database.prepare("SELECT origin FROM vector_research WHERE item_id=?").get(published)?.origin).toBe('vector');
-      expect(database.prepare("SELECT 1 FROM vector_revisit WHERE item_id=?").get(published)).toBeTruthy();
-      await run(2,'Сдвиг периода независимой проверки','new');
-      await run(3,'Риск смещения выборки','new');
-      await run(4,'Промежуточные измерения искажают картину','duplicate');
-      expect(Number(database.prepare("SELECT count(*) n FROM vector_item WHERE publication=1").get()?.n)-initial).toBe(3);
-      const firstEdition=memoryDetail(published).selected;
-      database.prepare("UPDATE vector_item SET state='accounted' WHERE id=?").run(published);
-      const revision=Number(database.prepare('SELECT revision FROM entry WHERE id=?').get(root.id)?.revision);
-      mutate({action:'save',id:root.id,revision,title:'Связанный эксперимент · график',
-        document:note('Первичная контрольная точка перенесена в новый период.'),finish:true});
-      await run(5,'Эффект контрольной точки · новый период','update');
-      expect(memoryDetail(published).item.state).toBe('new');
-      expect(memoryDetail(published).versions.some(({id})=>id===firstEdition)).toBe(true);
-      expect(memoryDetail(published).payload.revisionReason).toBe('Сопоставлены независимые сведения.');
-      recordQuality(published,memoryDetail(published).selected,'timely');
-      expect(database.prepare("SELECT verdict FROM vector_quality_feedback WHERE item_id=?").get(published)?.verdict).toBe('timely');
-      expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
-      await run(6,'Повторное уведомление о том же периоде','update');
-      expect(database.prepare('SELECT count(*) n FROM vector_attention WHERE item_id=?').get(published)?.n).toBe(1);
-      database.prepare('DELETE FROM vector_research WHERE item_id=?').run(published);
-      setResearchTopic('public spaced learning',false);
     });
     await test.step('проверенный научный поиск, отзыв разрешения, восстановление очереди и локальный экспорт', async () => {
       const query='public spaced learning';
