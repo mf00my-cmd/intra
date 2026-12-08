@@ -126,9 +126,13 @@ imagebytes=$(docker image inspect -f '{{.Size}}' "$oldid")
 volbytes=$(docker exec -u 0 "$cid" du -sb /data /media | awk '{s+=$1} END{print s}')
 [[ "$disk" -gt $((imagebytes + 2*volbytes + 3*1024*1024*1024)) ]] || { echo 'Insufficient free space; no cutover'; exit 2; }
 docker image save -o "$b/old-image.tar" "$oldtag"
-docker build --label "org.opencontainers.image.revision=$target" -t "$newtag" "$b/source"
+# Reuse the locally built image explicitly inspected by the owner; never pull it.
+reuse=91d26c10425d
+[[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reuse") == "$target" ]]
+docker image tag "$reuse" "$newtag"
+echo 'VERIFIED_LOCAL_IMAGE_REUSED'
 newid=$(docker image inspect -f '{{.Id}}' "$newtag")
-checkcode(){ "$@" sh -ec 'f=/app/build/server/chunks/engine.js; test -f "$f"; grep -q packetSources "$f"; grep -q packetInput "$f"; grep -Eq "structured\\(extractionSchema,.*extract.*packetInput" "$f"; if grep -Eq "structured\\(extractionSchema,.*extract.*supplied" "$f"; then echo OLD_EXTRACT_CALL; exit 1; fi; grep -rq --include="*.js" vector_stage_checkpoint /app/build; echo PACKET_CODE PASS'; }
+checkcode(){ "$@" node -e 'const fs=require("node:fs");const p="/app/build/server/chunks/engine.js";const s=fs.readFileSync(p,"utf8");const calls=[...s.matchAll(/structured\s*\(\s*extractionSchema\s*,\s*["\x27]extract["\x27]\s*,\s*/g)];if(calls.length!==1)throw Error("Unexpected Extract call count");const at=calls[0].index;const before=s.slice(Math.max(0,at-1600),at);const after=s.slice(at+calls[0][0].length,at+calls[0][0].length+450);if(!/for\s*\(const fragment of sources\)/.test(before)||!/const packetSources\s*=\s*\[fragment\]/.test(before)||!/^\{\s*question:\s*supplied\.question,\s*contextIncomplete:\s*supplied\.contextIncomplete,\s*sources:\s*providerSources\(packetSources\)\s*\}/.test(after)||!s.includes("vector_stage_checkpoint"))throw Error("Compiled packet structure mismatch");console.log("PACKET_CODE PASS")'; }
 checkcode docker run --rm --network none --entrypoint /usr/bin/env "$newtag"
 cat > "$b/schema.mjs" <<'JS'
 import {DatabaseSync} from 'node:sqlite';
