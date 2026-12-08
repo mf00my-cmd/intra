@@ -139,6 +139,9 @@
   <a class="quiet" href={data.tab==='settings' ? '?tab='+data.settingsReturn : '?tab=settings&return='+data.tab} aria-current={data.tab==='settings'?'page':undefined}>Настройки</a>
 </div>
 <nav class="library-utilities vector-nav" aria-label="Пространства Вектора">
+  <a class="quiet" href="/vector" aria-current={data.tab==='new'?'page':undefined}>Открытия</a>
+  <a class="quiet" href="?tab=memory" aria-current={data.tab==='memory'?'page':undefined}>Память</a>
+  <a class="quiet" href="?tab=diagnostics" aria-current={data.tab==='diagnostics'?'page':undefined}>Задания</a>
   <a class="quiet" href="?tab=directions" aria-current={data.tab==='directions'?'page':undefined}>Ориентиры</a>
   <a class="quiet" href="/vector/research?view=library">Научная база</a>
   <a class="quiet" href="?tab=profiles" aria-current={data.tab==='profiles'?'page':undefined}>Профили</a>
@@ -152,6 +155,9 @@
 {#if error}<p role="alert" class="library-alert">{error}</p>{/if}
 {#if message}<p role="status">{message}</p>{/if}
 
+{#if data.tab==='new' && data.latestJob}
+  <section class="library-block"><a class="material-result" href={'?tab=job&id='+encodeURIComponent(data.latestJob.id)}>Последний анализ · результаты <small>{date(data.latestJob.at)}</small></a></section>
+{/if}
 {#if data.tab==='profiles' || data.tab==='directions'}
   <section class="library-block">
     <h2>{data.tab==='profiles'?'Профили':'Ориентиры'}</h2>
@@ -177,7 +183,48 @@
   </section>
 {/if}
 
-{#if data.tab==='run' || data.tab==='settings' || data.tab==='diagnostics'}
+{#if data.tab==='memory' || data.tab==='job'}
+  {@const result = data.tab==='job' ? data.jobView?.results : data.memory}
+  {#if data.tab==='job'}
+    <a class="back" href="?tab=diagnostics">← Задания</a>
+    {#if data.jobView}
+      <h2>Результаты анализа</h2>
+      <p class="task-meta">{statuses[data.jobView.state] ?? data.jobView.state} · {date(data.jobView.updated)} · сохранено версий: {data.jobView.total}</p>
+      <details class="vector-disclosure"><summary>Расходы задания · {data.jobView.usage.reduce((sum,row)=>sum+row.rub,0).toFixed(2)} ₽</summary>
+        {#each data.jobView.usage as row (row.role)}
+          <p>{stages[row.role] ?? row.role} · {row.rub.toFixed(2)} ₽</p>
+          <p class="task-meta">{row.calls} выз. · {row.input} вход / {row.output} выход{row.uncertain?' · есть неподтверждённые начисления':''}</p>
+        {/each}
+      </details>
+      <p class="task-meta">Показаны сохранённые версии именно этого задания. Статус публикации отражает текущее состояние объекта; историческая причина отбора ранее не сохранялась.</p>
+    {:else}<p>Задание не найдено.</p>{/if}
+  {:else}
+    <h2>Интеллектуальная память</h2>
+    <form method="GET" class="stack-form">
+      <input type="hidden" name="tab" value="memory" />
+      <label>Поиск по знаниям<input type="search" name="q" value={data.query} maxlength="180" /></label>
+      <label>Тип<select name="kind" value={data.kind}><option value="all">Все результаты</option><option value="observation">Наблюдения</option><option value="claim">Утверждения</option><option value="hypotheses">Гипотезы и прогнозы</option><option value="profile">Профили</option></select></label>
+      <button class="quiet">Найти</button>
+    </form>
+  {/if}
+  {#each result?.items ?? [] as item (item.version)}
+    <article class="vector-card">
+      <small>{kindLabels[item.kind]} · {date(item.at)}</small>
+      <a class="material-result" href={'/vector/item/'+item.id+'?version='+item.version}>{item.title}</a>
+      {#if !item.unavailable}
+        <p>{item.summary}</p>
+        {#if item.hypothesisStatus==='unconfirmed'}<p class="task-meta">Гипотеза не подтверждена</p>{/if}
+        {#if item.truncated}<p class="task-meta">Контекст неполный</p>{/if}
+        {#if item.changed}<p class="task-meta">Источники изменились</p>{/if}
+        <small>{item.evidence} свидетельств · {item.against} против · {item.publication==='edition'?'Редакционный материал':item.publication==='history'?'История':'Внутренняя память'}</small>
+      {/if}
+    </article>
+  {:else}<p class="library-empty">Сохранённых результатов по этому запросу нет.</p>{/each}
+  <nav class="library-utilities" aria-label="Страницы памяти">
+    {#if data.page>1}<a class="quiet" href={'?'+new URLSearchParams({tab:data.tab,p:String(data.page-1),q:data.query,kind:data.kind,...(data.jobView?{id:data.jobView.id}:{})})}>Назад</a>{/if}
+    {#if result?.more}<a class="quiet" href={'?'+new URLSearchParams({tab:data.tab,p:String(data.page+1),q:data.query,kind:data.kind,...(data.jobView?{id:data.jobView.id}:{})})}>Дальше</a>{/if}
+  </nav>
+{:else if data.tab==='run' || data.tab==='settings' || data.tab==='diagnostics'}
   {#if data.tab==='settings'}
     <section class="library-block">
       <h2>Автономная работа</h2>
@@ -229,6 +276,7 @@
     {#if data.jobs.length}<section class="library-block"><h2>Последние задания</h2>
       {#each data.jobs as job (job.id)}
         <article class="vector-card">
+          {#if ['done','blocked','failed','cancelled'].includes(job.state)}<a class="material-result" href={'?tab=job&id='+encodeURIComponent(job.id)}>Результаты анализа</a>{/if}
           <strong>{statuses[job.state]} · {stages[job.stage] ?? job.stage}</strong><small>{date(job.created)}{job.automatic?' · автоматически':''}</small>
           {#if job.error}<p>{job.error}</p>{/if}
           {#if job.sources.length}<details class="vector-disclosure"><summary>Источники задания</summary>
@@ -335,7 +383,7 @@
       </article>
     {/each}
   {/if}
-  {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':'Здесь пока нет аналитических результатов.'}</p>{/if}
+  {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':data.tab==='new'?'Значимых открытий для публикации пока нет. Сохранённые результаты доступны в памяти и заданиях.':'Здесь пока нет аналитических результатов.'}</p>{/if}
   {#each data.feed.items as item (item.id)}
     {@const level=item.payload.importance ?? 'ordinary'}
     <article class="edition-story" data-importance={level}>
