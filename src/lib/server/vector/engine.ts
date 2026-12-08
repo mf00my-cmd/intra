@@ -15,7 +15,7 @@ import { queueResearch, researchTopics, processResearch, priorResearch } from '.
 import { scheduleAutonomy } from './autonomy';
 import { nextSynthesis, synthesisMemory } from './synthesis';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
-import { checkpointHash, packetInputHash, readCheckpoint, writeCheckpoint } from './checkpoints';
+import { checkpointHash, packetInputHash, readCheckpoint, readReusableExtraction, writeCheckpoint } from './checkpoints';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
@@ -499,10 +499,14 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
           reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
       check();
-      const saved = readCheckpoint(checkpointKey);
+      const local = readCheckpoint(checkpointKey);
+      const saved = local ?? (packetized && role==='extract'?readReusableExtraction(checkpointKey,checkpointDependencies):undefined);
       if (saved) {
         const parsed = schema.safeParse(saved.raw);
-        if (parsed.success && valid(parsed.data)) {reused++;return parsed;}
+        if (parsed.success && valid(parsed.data)) {
+          if(!local)transaction(db(),()=>{check();writeCheckpoint(checkpointKey,saved.raw,parsed.data,checkpointDependencies);});
+          reused++;return parsed;
+        }
       }
       let failure:VectorFault|undefined;
       let correction='';
@@ -536,7 +540,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     let observedVersions:number[] = [];
     const completedWindows:{start:number;end:number}[]=[];
     const coverage=()=>({stage:'extract',code:'coverage',covered:coveredLength(completedWindows),total:sources[0]?.totalLength??0,packets:sources.length,completed:completedWindows.length,reused,privacyExcluded:preview.privacyExcluded});
-    const saveCoverage=()=>{if(packetized){const next=coverage();const index=trace.findIndex(row=>row.code==='coverage');if(index<0)trace.unshift(next);else trace[index]=next;}};
+    const saveCoverage=()=>{if(packetized){const next=coverage();const index=trace.findIndex(row=>row.stage==='extract'&&row.code==='coverage');if(index<0)trace.unshift(next);else trace[index]=next;db().prepare('UPDATE vector_job SET diagnostics=? WHERE id=? AND state=\'running\'').run(JSON.stringify(trace),job.id);}};
     saveCoverage();
     if (!seed && spec.question!==revisitQuestion) {
       const checkpoint=job.extraction_checkpoint ? JSON.parse(job.extraction_checkpoint) as {digest:string;versions:number[]} : undefined;
@@ -550,7 +554,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           const packetDependencies=[{source:fragment.source,stamp:fragment.stamp}];
           const packetId='source-'+checkpointHash({source:fragment.source,offset:fragment.offset});
           const packetInput={question:supplied.question,contextIncomplete:supplied.contextIncomplete,sources:providerSources(packetSources)};
-          const response=await structured(extractionSchema,'extract',packetInput,()=>true,packetId,packetDependencies);
+          const response=await structured(extractionSchema,'extract',packetInput,result=>!packetized || result.observations.every(value=>verifyEvidence(value.evidence,packetSources).length===value.evidence.length),packetId,packetDependencies);
           extracted.push(...response.data.observations.filter(value=>!packetized || verifyEvidence(value.evidence,packetSources).length>0));
           if(packetized){completedWindows.push({start:fragment.offset,end:fragment.offset+fragment.content.length});saveCoverage();}
         }
