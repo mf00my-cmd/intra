@@ -15,7 +15,7 @@ export type MemoryItem = {
 type MemoryPayload = {
   title?:string;subject?:string;significance?:string;importance?:'ordinary'|'elevated'|'critical';sections?:{heading:string;text:string;basis:string}[];revisionReason?:string;summary?:string;narrative?:string;horizon?:string;conditions?:string;origin?:typeof origins[number];occurred?:string|null;profileType?:string;aliases?:string[];
   scenarios?:{path:string;signal:string;window:string}[];grounds?:string;alternatives?:string;limitations?:string;verification?:string;
-  strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;
+  strength?:'tentative'|'supported'|'strong';relation?:'unknown'|'correlation'|'causation'|'coincidence';truncated?:boolean;hypothesisStatus?:string;
 };
 type Version = {id:number;at:number;payload:string;scrubbed:number};
 type Evidence = {id:string;source_kind:SourceRef['kind'];source_id:string;entry_version_id:number|null;
@@ -59,7 +59,7 @@ export function feed(tab:string,page:number) {
     const content = contentOf({id:version_id,at,payload,scrubbed});
     const citations = db().prepare('SELECT * FROM vector_evidence WHERE result_version=? ORDER BY id LIMIT 3')
       .all(version_id) as Evidence[];
-    return {...row,...content,sourceCount:Number(db().prepare("SELECT count(DISTINCT source_kind||':'||source_id) n FROM vector_evidence WHERE result_version=?").get(version_id)?.n ?? 0),title:content.unavailable ? 'Источник временно недоступен' : row.title,
+    return {...row,...content,sourceCount:Number(db().prepare("SELECT count(DISTINCT source_kind||':'||source_id) n FROM vector_evidence WHERE result_version=?").get(version_id)?.n ?? 0),title:content.unavailable || content.scrubbed ? 'Источник недоступен' : row.title,
       sources:content.unavailable ? [] : citations.flatMap((evidence) => {
         const ref = {kind:evidence.source_kind,id:evidence.source_id};
         return readSource(ref) ? [{href:sourceHref(ref,evidence.entry_version_id),label:'Источник'}] : [];
@@ -98,7 +98,7 @@ export function memoryDetail(id:string,versionId?:number) {
     SELECT r.id,r.outcome,r.at,v.item_id,v.id version_id FROM vector_forecast_review r
     JOIN vector_version v ON v.id=r.finding_version AND v.scrubbed=0 WHERE r.version_id=? ORDER BY r.at DESC LIMIT 20`)
     .all(version.id).filter((row)=>!sourceState(Number(row.version_id)).unavailable);
-  return {assessments,item:{...item,title:detail.unavailable ? 'Источник временно недоступен' : item.title},...detail,versions,
+  return {assessments,item:{...item,title:detail.unavailable || detail.scrubbed ? 'Источник недоступен' : item.title},...detail,versions,
     selected:version.id,evidence,related,profileItems,history};
 }
 
@@ -194,4 +194,40 @@ function savePromotedDirection(id:string,title:string,summary:string) {
   const saved = applyOwnerItem({kind:'direction',title,summary});
   changeConnection({kind:'vector',id},{kind:'vector',id:saved.id},'semantic',true);
   return {href:'/vector/item/'+saved.id};
+}
+
+/** Read-only views. Never call the provider or expose checkpoint payloads. */
+export function memoryIndex(page:number,query='',kind='all',jobId?:string) {
+  const pattern='%'+query.trim().slice(0,180).replace(/[\\%_]/g,c=>'\\'+c)+'%';
+  const rows=db().prepare(`SELECT i.id,i.kind,i.state,i.publication,i.edition,v.id version_id,v.at,v.payload,v.scrubbed
+    FROM vector_item i JOIN vector_version v ON v.item_id=i.id
+    WHERE (? IS NULL OR v.job_id=?)
+    AND (? IS NOT NULL OR (i.merged_into IS NULL AND v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)))
+    AND (?='all' OR (?='hypotheses' AND i.kind IN ('hypothesis','forecast')) OR i.kind=?)
+    AND (?='' OR (v.scrubbed=0 AND (v.payload LIKE ? ESCAPE '\\')))
+    ORDER BY v.id DESC LIMIT 21 OFFSET ?`).all(jobId??null,jobId??null,jobId??null,kind,kind,kind,query,pattern,(page-1)*20);
+  return {more:rows.length>20,items:rows.slice(0,20).flatMap(row=>{
+    const version=Number(row.version_id);
+    const content=contentOf({id:version,at:Number(row.at),payload:String(row.payload),scrubbed:Number(row.scrubbed)});
+    if(query && (content.unavailable || content.scrubbed))return [];
+    const counts=db().prepare("SELECT count(*) n,sum(role='against') against FROM vector_evidence WHERE result_version=?").get(version);
+    return [{id:String(row.id),kind:row.kind as MemoryItem['kind'],version,at:Number(row.at),
+      title:content.scrubbed||content.unavailable?'Источник недоступен':content.payload.title??'Без заголовка',
+      summary:content.payload.summary??'',hypothesisStatus:content.payload.hypothesisStatus??'',
+      truncated:Boolean(content.payload.truncated),unavailable:content.unavailable||content.scrubbed,
+      changed:content.changed,publication:row.publication===1 && row.edition===1?'edition':row.publication===1?'history':'memory',
+      evidence:content.scrubbed||content.unavailable?0:Number(counts?.n??0),
+      against:content.scrubbed||content.unavailable?0:Number(counts?.against??0)}];
+  })};
+}
+export function jobReadout(id:string,page=1) {
+  const job=db().prepare('SELECT id,state,stage,created_at,updated_at FROM vector_job WHERE id=?').get(id);
+  if(!job) return null;
+  const usage=db().prepare(`SELECT role,count(*) calls,coalesce(sum(input_tokens),0) input,
+    coalesce(sum(output_tokens),0) output,coalesce(sum(charged_micro),0) micro,
+    sum(status!='accepted') uncertain FROM vector_usage WHERE job_id=? GROUP BY role ORDER BY role`).all(id);
+  const results=memoryIndex(page,'','all',id);
+  return {id:String(job.id),state:String(job.state),stage:String(job.stage),created:Number(job.created_at),updated:Number(job.updated_at),
+    total:Number(db().prepare('SELECT count(*) n FROM vector_version WHERE job_id=?').get(id)?.n??0),
+    usage:usage.map(r=>({role:String(r.role),calls:Number(r.calls),input:Number(r.input),output:Number(r.output),rub:Number(r.micro)/1e6,uncertain:Number(r.uncertain)})),results};
 }
