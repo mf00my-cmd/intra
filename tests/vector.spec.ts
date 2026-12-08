@@ -702,7 +702,6 @@ test('очередь Вектора, происхождение, противо�
       expect(after.reserved_micro-before.reserved_micro).toBe(500000);
       expect(after.uncertain_micro-before.uncertain_micro).toBe(300000);
     });
-    database.close();
   } finally {
     for (const key of keys) {
       if (previous[key]===undefined) delete process.env[key]; else process.env[key]=previous[key];
