@@ -191,7 +191,7 @@ function claimJob(now:number,lease:number,only?:string) {
     if (database.prepare("SELECT 1 FROM vector_research WHERE state='running' AND lease>=? LIMIT 1").get(now) ||
         database.prepare("SELECT 1 FROM vector_job WHERE state='running' LIMIT 1").get()) return undefined;
     if (only) return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
-      WHERE id=? AND root_kind='entry' AND automatic=0 AND baseline=0 AND state='queued' AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
+      WHERE id=? AND root_kind IN ('entry','section') AND automatic=0 AND baseline=0 AND state='queued' AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
       .get(now+lease,now,only,now) as Job|undefined;
     return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
       WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?) AND (automatic=0 OR ?)
@@ -458,7 +458,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       if (!refreshed) return;
     }
     const cutoff = now;
-    const priorCandidates = autonomous || only ? priorUnderstanding(sources.map(({source})=>source),cutoff) : [];
+    const scopedKeys=new Set(sources.map(({source})=>sourceKey(source)));
+    const priorCandidates = autonomous || only ? priorUnderstanding(sources.map(({source})=>source),cutoff).filter(item=>!only || db().prepare('SELECT source_kind,source_id FROM vector_dependency WHERE result_version=?').all(item.version).every(ref=>scopedKeys.has(String(ref.source_kind)+':'+String(ref.source_id)))) : [];
     const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:providerSources(sources)};
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
