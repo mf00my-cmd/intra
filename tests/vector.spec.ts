@@ -109,7 +109,7 @@ test('очередь Вектора, происхождение, противо�
   try {
     Object.assign(process.env,{INTRA_DB:join(folder,'data.sqlite'),INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
       INTRA_VECTOR_KEY:'test-only-not-a-real-key',INTRA_VECTOR_MODEL:'test-model',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
-      INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'100'});
+      INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'1000'});
     const database = db();
     const create = (section:string,title:string,text:string) => {
       const result = mutate({action:'create',section});
@@ -187,7 +187,7 @@ test('очередь Вектора, происхождение, противо�
       budget:expect.objectContaining({requestLimit:1,requests:3,requiredMicro:0})}));
     expect(calls).toBe(3);
     expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(rerun.id)).toEqual({state:'blocked',error:'budget'});
-    process.env.INTRA_VECTOR_MONTHLY_REQUESTS = '100';
+    process.env.INTRA_VECTOR_MONTHLY_REQUESTS = '1000';
     resumeJob(rerun.id);
     await processVectorJob(provider);
     expect(database.prepare('SELECT count(*) n FROM vector_item').get()?.n).toBe(2);
