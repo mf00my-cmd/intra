@@ -81,10 +81,13 @@ test('controlled trial: one job, deferred memory, daily budget and source quota'
     // Accumulated trial spending from a prior UTC day must also block.
     database.prepare('UPDATE vector_control_trial SET started_at=? WHERE id=1').run(day.getTime()-86400000);
     database.prepare("INSERT INTO vector_usage(at,job_id,role,model,status,charged_micro) VALUES(?,NULL,'extract','fake','reserved',500000001)").run(day.getTime()-1000);
-    resumeJob(c.job.id);
-    await processVectorJob(provider,Date.now(),undefined,c.job.id);
+    // Adding the fourth entry can change the earlier approved context.
+    // Use a freshly approved digest to reach the financial guard, not the context guard.
+    const trialSpec={root:c.root,question:'Проверка месячного бюджета',selected:[]};
+    const trialJob=enqueue(trialSpec,previewJob(trialSpec).digest);
+    await processVectorJob(provider,Date.now(),undefined,trialJob.id);
     expect(calls.length).toBe(count);
-    expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(c.job.id)).toEqual({state:'blocked',error:'budget'});
+    expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(trialJob.id)).toEqual({state:'blocked',error:'budget'});
     expect(database.prepare('SELECT paused FROM vector_settings WHERE id=1').get()?.paused).toBe(1);
   } finally {
     for (const key of Object.keys(process.env)) if (saved[key]===undefined) delete process.env[key];
