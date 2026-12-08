@@ -128,7 +128,18 @@ test('очередь Вектора, происхождение, противо�
     setPolicy(restricted,'closed');
     const spec = {root,question:'Маркер проекта',selected:[]};
     const preview = previewJob(spec);
-    expect(preview.fragments.map(({source}) => source.id)).toEqual([root.id]);
+    const expectedIds=[root.id];
+    const actualIds=preview.fragments.map(({source})=>source.id);
+    console.log(JSON.stringify({test:'preview-source-isolation',expectedIds,actualIds,
+      fixtures:{root:root.id,hidden:hidden.id,restricted:restricted.id},
+      expectedDatabase:process.env.INTRA_DB,actualDatabases:database.prepare('PRAGMA database_list').all(),
+      settings:database.prepare('SELECT external,automatic,autonomy_at FROM vector_settings WHERE id=1').get(),
+      unexpected:preview.fragments.filter(({source})=>!expectedIds.includes(source.id)).map(({source,mode})=>({
+        id:source.id,kind:source.kind,mode,
+        entry:database.prepare('SELECT id,title,section_id,state FROM entry WHERE id=?').get(source.id),
+        policy:database.prepare('SELECT mode FROM vector_policy WHERE kind=? AND object_id=?').get(source.kind,source.id)
+      }))}));
+    expect(actualIds).toEqual(expectedIds);
     expect(() => enqueue(spec,preview.digest)).toThrow(/явно разрешите/);
     database.exec('UPDATE vector_settings SET external=1');
     expect(() => enqueue(spec,'0'.repeat(64))).toThrow(/Контекст изменился/);
