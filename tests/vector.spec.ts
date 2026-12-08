@@ -352,12 +352,26 @@ test('очередь Вектора, происхождение, противо�
       const initialProvider:AiProvider = {async complete(request) {
         const payload = request.data as {sources:Source[]};
         expect(JSON.stringify(payload)).not.toContain('поставку задержали');
-        const launch = payload.sources.find((source)=>source.title==='Поставка · запуск')!;
-        const contract = payload.sources.find((source)=>source.title==='Поставка · контракт')!;
-        const cites = [{key:launch.key,quote:'Резервного поставщика нет',role:'support'},
-          {key:contract.key,quote:'Договор не гарантирует дату доставки',role:'basis'}];
-        if (request.role==='extract') return {content:{observations:[{title:'Один поставщик',summary:'Запуск зависит от поставки.',
-          origin:'reported',evidence:cites}]}};
+        const launch = payload.sources.find((source)=>source.title==='Поставка · запуск');
+        const contract = payload.sources.find((source)=>source.title==='Поставка · контракт');
+        if (request.role==='extract') {
+          expect(payload.sources).toHaveLength(1);
+          if (launch) {
+            expect(launch.content).toContain('Резервного поставщика нет');
+            return {content:{observations:[{title:'Один поставщик',summary:'Запуск зависит от поставки.',
+              origin:'reported',evidence:[{key:launch.key,quote:'Резервного поставщика нет',role:'support'}]}]}};
+          }
+          if (contract) {
+            expect(contract.content).toContain('Договор не гарантирует дату доставки');
+            return {content:{observations:[{title:'Открытая дата доставки',summary:'Договор не гарантирует дату доставки.',
+              origin:'reported',evidence:[{key:contract.key,quote:'Договор не гарантирует дату доставки',role:'basis'}]}]}};
+          }
+          return {content:{observations:[]}};
+        }
+        expect(launch).toBeDefined();
+        expect(contract).toBeDefined();
+        const cites = [{key:launch!.key,quote:'Резервного поставщика нет',role:'support'},
+          {key:contract!.key,quote:'Договор не гарантирует дату доставки',role:'basis'}];
         if (request.role==='analyse') return {content:{results:[{
           title:'Риск переноса запуска',summary:'Без резерва поставка может задержать запуск.',origin:'inference',
           subject:'Поставка для проекта',significance:'Подготовить запасной канал, пока можно изменить порядок.',
@@ -373,17 +387,21 @@ test('очередь Вектора, происхождение, противо�
       }};
       const quiet = enqueue({root:archived,question:'',selected:[]},'',true,true);
       database.prepare("UPDATE vector_job SET state='running',attempts=1,lease_until=? WHERE id=?").run(baseline-1,quiet.id);
+      const logForecastJob=(label:string,id:string)=>console.log(JSON.stringify({test:'forecast-job-diagnostic',label,
+        job:database.prepare('SELECT state,stage,error,diagnostics,attempts FROM vector_job WHERE id=?').get(id)}));
       await processVectorJob(initialProvider,baseline+1000);
+      logForecastJob('quiet',quiet.id);
       expect(database.prepare('SELECT state,attempts FROM vector_job WHERE id=?').get(quiet.id)).toEqual({state:'done',attempts:2});
       expect(database.prepare('SELECT count(*) n FROM vector_notification').get()?.n).toBe(0);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(0);
       expect(availableQuestions()).toEqual([]);
       await processVectorJob(initialProvider,baseline+130000);
+      logForecastJob('forecast',forecastJob.id);
       expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(forecastJob.id)).toEqual({state:'done',error:null});
       const original = database.prepare("SELECT id FROM vector_item WHERE kind='forecast' AND publication=1").get()!;
       expect(original).toBeTruthy();
       const duplicateSpec = {root:archived,question:'',selected:[]};
-      enqueue(duplicateSpec,'',true);
+      const duplicateJob=enqueue(duplicateSpec,'',true);
       await processVectorJob({async complete(request) {
         const response = await initialProvider.complete(request);
         if (request.role==='analyse') {
@@ -393,6 +411,7 @@ test('очередь Вектора, происхождение, противо�
         }
         return response;
       }},baseline+130000);
+      logForecastJob('duplicate',duplicateJob.id);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='risk' AND publication=1").get()?.n).toBe(0);
       expect(database.prepare("SELECT count(*) n FROM vector_item WHERE kind='forecast' AND publication=1").get()?.n).toBe(1);
       const originalVersion = memoryDetail(String(original.id)).selected;
@@ -417,6 +436,7 @@ test('очередь Вектора, происхождение, противо�
         return {content:{reviews:[{index:0,accept:true,limitations:'',against:[],value:priority,
           cluster:'зависимость запуска от поставки',outcome:{version:originalVersion,status:'supported'}}]}};
       }},observedAt+130000);
+      logForecastJob('later',second.id);
       expect(database.prepare('SELECT state,error FROM vector_job WHERE id=?').get(second.id)).toEqual({state:'done',error:null});
       expect(memoryDetail(String(original.id)).selected).toBe(originalVersion);
       expect(memoryDetail(String(original.id)).assessments[0]?.outcome).toBe('supported');
