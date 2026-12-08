@@ -19,10 +19,10 @@ export const load:PageServerLoad = ({url}) => {
   const settingsReturn = previous !== 'settings' && tabs.includes(previous) ? previous : 'new';
   const page = pageNumber(url.searchParams.get('p'));
   const config = providerSettings();
-  const jobs = (tab==='diagnostics' ? db().prepare(`SELECT id,state,stage,error,created_at,updated_at,automatic
+  const jobs = (tab==='diagnostics' ? db().prepare(`SELECT id,state,stage,error,created_at,updated_at,automatic,baseline,root_kind
     FROM vector_job ORDER BY created_at DESC LIMIT 20`).all() : []).map((job) => ({
       id:String(job.id),state:String(job.state),stage:String(job.stage),error:faultText[String(job.error)] ?? '',
-      created:Number(job.created_at),updated:Number(job.updated_at),automatic:Boolean(job.automatic),
+      created:Number(job.created_at),updated:Number(job.updated_at),automatic:Boolean(job.automatic),singleEligible:job.state==='queued' && !job.automatic && !job.baseline && job.root_kind==='entry',
       sources:db().prepare('SELECT kind,source_id FROM vector_job_source WHERE job_id=? ORDER BY kind,source_id').all(job.id)
         .flatMap((row) => {
           const ref = {kind:row.kind,id:row.source_id} as SourceRef;
@@ -44,7 +44,11 @@ export const load:PageServerLoad = ({url}) => {
       job?.stage==='extract' && !job.baseline ? 'Анализ новых записей' :
       job?.stage==='analyse' && !job.baseline ? 'Поиск взаимосвязей' : research ? 'Научное исследование' :
       live ? 'Анализ новых записей' : archive || Boolean(job?.baseline) ? 'Изучение архива' : 'Наблюдение активно';
-  return {tab,settingsReturn,page,activityLabel,semantic:embeddingConfig().enabled,embedded,progress:autonomyProgress(),questions:tab==='new'?availableQuestions():[],feed: ['settings','run','diagnostics'].includes(tab) ? {items:[],more:false} : feed(tab,page),
+  const now=Date.now(),day=now-now%86400000;
+  const trial=config.controlled ? db().prepare('SELECT started_at FROM vector_control_trial WHERE id=1').get() : undefined;
+  const spent=(since:number)=>Number(db().prepare('SELECT coalesce(sum(charged_micro),0) n FROM vector_usage WHERE at>=?').get(since)?.n);
+  const controlled=config.controlled ? {started:trial?Number(trial.started_at):null,expired:Boolean(trial && now>=Number(trial.started_at)+30*86400000),dailyRemaining:Math.max(0,20000000-spent(day))/1e6,trialRemaining:Math.max(0,500000000-(trial?spent(Number(trial.started_at)):0))/1e6,entries:Number(db().prepare('SELECT count(*) n FROM vector_control_daily_source WHERE day=?').get(day)?.n)} : null;
+  return {controlled,tab,settingsReturn,page,activityLabel,semantic:embeddingConfig().enabled,embedded,progress:autonomyProgress(),questions:tab==='new'?availableQuestions():[],feed: ['settings','run','diagnostics'].includes(tab) ? {items:[],more:false} : feed(tab,page),
     settings:settings(),available:config.configured,models:config.models,usage:usageTotals(),budget:config.budget,
     requestLimit:config.requests,jobs,probe,activity,sources,selectedKind,selectedId};
 };
