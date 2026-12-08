@@ -14,8 +14,13 @@ test('точечная инвалидация A/B и корзина — SQL-ка
   const directory=mkdtempSync(join(tmpdir(),'intra-checkpoint-invalidation-'));
   const saved={...process.env};
   try {
-    process.env.INTRA_DB=join(directory,'db.sqlite');
+    Object.assign(process.env,{INTRA_DB:join(directory,'db.sqlite'),
+      INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',INTRA_VECTOR_KEY:'test-only-not-a-real-key',
+      INTRA_VECTOR_MODEL:'test-model',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
+      INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'1000'});
     const database=db();
+    database.exec('UPDATE vector_settings SET external=1 WHERE id=1');
+    // enqueue validates configuration; no provider call is needed for seeded SQL checkpoints.
     database.exec(readFileSync('tests/fixtures/checkpoint-invalidation-candidate.sql','utf8'));
     const note=(text:string)=>({type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]});
     const marker='MARKER_ERASE_TEST_'+randomUUID();
