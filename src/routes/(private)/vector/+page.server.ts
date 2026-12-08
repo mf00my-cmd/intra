@@ -22,7 +22,7 @@ export const load:PageServerLoad = ({url}) => {
   const jobs = (tab==='diagnostics' ? db().prepare(`SELECT id,state,stage,error,created_at,updated_at,automatic,baseline,root_kind
     FROM vector_job ORDER BY created_at DESC LIMIT 20`).all() : []).map((job) => ({
       id:String(job.id),state:String(job.state),stage:String(job.stage),error:faultText[String(job.error)] ?? '',
-      created:Number(job.created_at),updated:Number(job.updated_at),automatic:Boolean(job.automatic),singleEligible:job.state==='queued' && !job.automatic && !job.baseline && job.root_kind==='entry',
+      created:Number(job.created_at),updated:Number(job.updated_at),automatic:Boolean(job.automatic),singleEligible:job.state==='queued' && !job.automatic && !job.baseline && ['entry','section'].includes(String(job.root_kind)),
       sources:db().prepare('SELECT kind,source_id FROM vector_job_source WHERE job_id=? ORDER BY kind,source_id').all(job.id)
         .flatMap((row) => {
           const ref = {kind:row.kind,id:row.source_id} as SourceRef;
