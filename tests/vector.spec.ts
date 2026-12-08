@@ -328,7 +328,12 @@ test('очередь Вектора, происхождение, противо�
     console.log(JSON.stringify({test:'checkpoint-source-trash-erase',markerBefore,beforeTrash,inTrash,afterErase,remaining,tables,leaked}));
     expect(leaked).toEqual([]);
     expect(afterErase).toBe(0);
-    expect(remaining).toBe(0);
+    // Only checkpoints depending on the erased source may disappear.
+    const expectedRemaining=extractDependencies.filter(dependency=>dependency.source_id!==privacyEntry.id).length;
+    expect(remaining).toBe(expectedRemaining);
+    for(const dependency of extractDependencies.filter(dependency=>dependency.source_id!==privacyEntry.id)) {
+      expect(database.prepare("SELECT 1 FROM vector_stage_checkpoint WHERE job_id=? AND stage='extract' AND packet_id=?").get(privacyJob.id,dependency.packet_id)).toBeTruthy();
+    }
     mutate({action:'save',id:root.id,revision:1,title:'Новая редакция',document:note('Новые сведения.'),finish:true});
     expect(memoryDetail(result).item.review).toBe(1);
     expect(memoryDetail(result).evidence[0].quote).toBeTruthy();
