@@ -494,11 +494,16 @@ test('очередь Вектора, происхождение, противо�
         const id=enqueue({root,question:'Связанный эксперимент '+number,selected:[{source:linked,start:0,length:100}]},'',true).id;
         await processVectorJob({async complete(request){
           const data=request.data as {sources:{key:string;content:string}[];editorialHistory?:{id:string}[]};
-          const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'))!;
-          const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'))!;
-          const support=[{key:first.key,quote:'Первичная контрольная точка',role:'basis'},
-            {key:second.key,quote:'Вторичная контрольная точка',role:'support'}];
-          if (request.role==='extract') return {content:{observations:[]}};
+          if (request.role==='extract') {
+            expect(data.sources).toHaveLength(1);
+            return {content:{observations:[]}};
+          }
+          const first=data.sources.find((source)=>source.content.includes('Первичная контрольная точка'));
+          const second=data.sources.find((source)=>source.content.includes('Вторичная контрольная точка'));
+          expect(first).toBeDefined();
+          expect(second).toBeDefined();
+          const support=[{key:first!.key,quote:'Первичная контрольная точка',role:'basis'},
+            {key:second!.key,quote:'Вторичная контрольная точка',role:'support'}];
           if (request.role==='analyse') return {content:{results:[{
             title,summary:'Контрольные точки требуют различать два фактора.',origin:'inference',kind:'risk',
             subject:'График эксперимента',significance:'Уточнить окно до запуска измерений.',narrative:'Независимые точки показывают разницу между графиком и результатом.',
@@ -512,6 +517,8 @@ test('очередь Вектора, происхождение, противо�
             ...(number===1?{research:topic,revisitDays:7}:{})
           }]}};
         }},Date.now()+130000);
+        console.log(JSON.stringify({test:'editorial-job-diagnostic',number,title,decision,
+          job:database.prepare('SELECT state,stage,error,attempts,diagnostics FROM vector_job WHERE id=?').get(id)}));
         expect(database.prepare('SELECT state FROM vector_job WHERE id=?').get(id)?.state).toBe('done');
       }
       await run(1,'Эффект контрольной точки','new');
