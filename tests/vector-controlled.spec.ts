@@ -8,7 +8,7 @@ import { mutate } from '../src/lib/server/library';
 import { setPolicy,contextPreview } from '../src/lib/server/vector/context';
 import { enqueue, previewJob, processVectorJob, resumeJob } from '../src/lib/server/vector/engine';
 import { priorUnderstanding } from '../src/lib/server/vector/initiatives';
-import { feed } from '../src/lib/server/vector/memory';
+import { feed, memoryIndex, jobReadout, memoryDetail } from '../src/lib/server/vector/memory';
 import type { AiProvider } from '../src/lib/server/vector/provider';
 
 test.use({launchOptions:{executablePath:process.env.INTRA_CHROMIUM,args:['--disable-dev-shm-usage','--no-first-run']}});
@@ -69,6 +69,17 @@ test('controlled trial: one job, deferred memory, daily budget and source quota'
     expect(database.prepare("SELECT id FROM vector_item WHERE title='Недостоверный вывод'").get()).toBeUndefined();
     expect(priorUnderstanding([a.root],Date.now()+1000)).toContainEqual(expect.objectContaining({hypothesisStatus:'unconfirmed'}));
     expect(feed('new',1).items).toHaveLength(0);
+    const report=jobReadout(selected.id)!;
+    expect(report.total).toBeGreaterThan(0);
+    expect(report.results.items).toContainEqual(expect.objectContaining({hypothesisStatus:'unconfirmed',publication:'memory'}));
+    expect(report.usage.map(row=>row.role).sort()).toEqual(['analyse','critique','extract']);
+    expect(jobReadout(b.job.id)?.total).toBe(0);
+    expect(memoryIndex(1,'','hypotheses').items).toContainEqual(expect.objectContaining({title:'Под риском дата согласования'}));
+    const hypothesis=report.results.items.find(item=>item.hypothesisStatus==='unconfirmed')!;
+    expect(memoryDetail(hypothesis.id,hypothesis.version).evidence.some(e=>e.quote===quote)).toBe(true);
+    expect(memoryIndex(1,'Под риском').items.some(item=>item.id===hypothesis.id)).toBe(true);
+    expect(memoryIndex(1,'несуществующий запрос').items).toHaveLength(0);
+    expect(jobReadout('unknown')).toBeNull();
     const count=calls.length;
     const c=add('Гамма');
     database.prepare("INSERT INTO vector_usage(at,job_id,role,model,status,charged_micro) VALUES(?,NULL,'extract','fake','reserved',20000001)").run(Date.now());
