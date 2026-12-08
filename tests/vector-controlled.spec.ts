@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db,resetDatabaseForTests } from '../src/lib/server/db';
 import { mutate } from '../src/lib/server/library';
-import { setPolicy } from '../src/lib/server/vector/context';
+import { setPolicy,contextPreview } from '../src/lib/server/vector/context';
 import { enqueue, previewJob, processVectorJob, resumeJob } from '../src/lib/server/vector/engine';
 import { priorUnderstanding } from '../src/lib/server/vector/initiatives';
 import { feed } from '../src/lib/server/vector/memory';
@@ -37,6 +37,11 @@ test('controlled trial: one job, deferred memory, daily budget and source quota'
       return {root,job:enqueue(spec,previewJob(spec).digest)};
     };
     const a=add('Поставка Альфа'), b=add('Поставка Бета');
+    const isolated=contextPreview({root:a.root,question:'Поставка',selected:[],scope:'targeted'},12000);
+    expect(isolated.fragments.map(f=>f.source)).toEqual([a.root]);
+    const expanded=contextPreview({root:a.root,question:'Поставка',selected:[],scope:'expanded'},12000);
+    expect(expanded.fragments.some(f=>f.source.id===b.root.id)).toBe(true);
+    expect(expanded.fragments.every(f=>Boolean(f.reason))).toBe(true);
     const evidence={key:'S1',quote,role:'basis'};
     const statement={title:'Изменился срок подтверждения',summary:'Дату подтверждения перенесли.',origin:'direct',evidence:[evidence]};
     const candidate={...statement,kind:'hypothesis',strength:'tentative',relation:'unknown',
