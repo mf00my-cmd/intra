@@ -229,13 +229,16 @@ export function memoryIndex(page:number,query='',kind='all',jobId?:string) {
   })};
 }
 export function jobReadout(id:string,page=1) {
-  const job=db().prepare('SELECT id,state,stage,created_at,updated_at FROM vector_job WHERE id=?').get(id);
+  const job=db().prepare('SELECT id,state,stage,created_at,updated_at,diagnostics FROM vector_job WHERE id=?').get(id);
   if(!job) return null;
   const usage=db().prepare(`SELECT role,count(*) calls,coalesce(sum(input_tokens),0) input,
     coalesce(sum(output_tokens),0) output,coalesce(sum(charged_micro),0) micro,
     sum(status!='accepted') uncertain FROM vector_usage WHERE job_id=? GROUP BY role ORDER BY role`).all(id);
   const results=memoryIndex(page,'','all',id);
+  const diagnostics=JSON.parse(String(job.diagnostics??'[]')) as {stage:string;code:string;covered?:number;total?:number;packets?:number;completed?:number;reused?:number;privacyExcluded?:boolean;candidates?:number;submitted?:number}[];
+  const extraction=diagnostics.find(row=>row.stage==='extract'&&row.code==='coverage');
+  const synthesis=diagnostics.find(row=>row.stage==='analyse'&&row.code==='coverage');
   return {id:String(job.id),state:String(job.state),stage:String(job.stage),created:Number(job.created_at),updated:Number(job.updated_at),
     total:Number(db().prepare('SELECT count(*) n FROM vector_version WHERE job_id=?').get(id)?.n??0),
-    usage:usage.map(r=>({role:String(r.role),calls:Number(r.calls),input:Number(r.input),output:Number(r.output),rub:Number(r.micro)/1e6,uncertain:Number(r.uncertain)})),results};
+    extraction,synthesis,usage:usage.map(r=>({role:String(r.role),calls:Number(r.calls),input:Number(r.input),output:Number(r.output),rub:Number(r.micro)/1e6,uncertain:Number(r.uncertain)})),results};
 }
