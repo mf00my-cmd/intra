@@ -83,6 +83,7 @@ const analysisSchema = z.object({results:z.array(z.unknown()).max(6)}).strict().
 });
 const critiqueSchema = z.object({reviews:z.array(z.object({
   index:z.number().int().min(0).max(5),accept:z.boolean(),limitations:bounded(340),
+  defer:z.boolean().optional(),
   against:z.array(evidenceSchema).max(4),
   value:valueSchema.optional(), importance:z.enum(['ordinary','elevated','critical']).optional(), cluster:z.string().trim().min(3).max(100).optional(),
   question:z.object({prompt:bounded(220).min(12),reason:bounded(240).min(12)}).optional(),
@@ -111,7 +112,7 @@ const prompts = {
 type Job = {id:string;question:string;specification:string;digest:string;state:string;automatic:number;baseline:number;attempts:number;lease_until:number;extraction_checkpoint:string|null};
 type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'support'|'against'};
 type Profile = NonNullable<z.infer<typeof resultSchema>['profile']>;
-type Draft<T> = {value:T;evidence:Evidence[];review?:{
+type Draft<T> = {value:T;evidence:Evidence[];pendingHypothesis?:boolean;review?:{
   value?:Value;importance?:'ordinary'|'elevated'|'critical';cluster?:string;question?:{prompt:string;reason:string};
   editorial?:{action:'new'|'memory'|'duplicate'|'update'|'retire';prior?:string;reason:string;urgent?:boolean};research?:number;researchIntent?:ReturnType<typeof publicIntent.parse>;revisitDays?:number;
   outcome?:{version:number;status:'supported'|'refuted'|'mixed'}
@@ -179,16 +180,19 @@ export function resumeJob(id:string) {
     .run(Date.now(),id,JSON.stringify(retryableJobErrors));
 }
 
-function claimJob(now:number,lease:number) {
+function claimJob(now:number,lease:number,only?:string) {
   return transaction(db(),() => {
     const database = db();
     const preferences=settings();
-    if (preferences.paused || !preferences.external) return undefined;
+    if (!preferences.external || (only ? !preferences.paused || !providerSettings().controlled : preferences.paused || providerSettings().controlled)) return undefined;
     database.prepare(`UPDATE vector_job SET state=CASE WHEN attempts>=? THEN 'failed' ELSE 'queued' END,
       error=CASE WHEN attempts>=? THEN 'expired' END,lease_until=NULL,updated_at=?
       WHERE state='running' AND lease_until<?`).run(maxAttempts,maxAttempts,now,now);
     if (database.prepare("SELECT 1 FROM vector_research WHERE state='running' AND lease>=? LIMIT 1").get(now) ||
         database.prepare("SELECT 1 FROM vector_job WHERE state='running' LIMIT 1").get()) return undefined;
+    if (only) return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
+      WHERE id=? AND root_kind='entry' AND automatic=0 AND baseline=0 AND state='queued' AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
+      .get(now+lease,now,only,now) as Job|undefined;
     return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
       WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?) AND (automatic=0 OR ?)
         AND (baseline=0 OR NOT EXISTS(SELECT 1 FROM vector_research WHERE state='queued' AND (lease IS NULL OR lease<=?)))
@@ -196,11 +200,11 @@ function claimJob(now:number,lease:number) {
       RETURNING *`).get(now+lease,now,now,preferences.automatic,now) as Job|undefined;
   });
 }
-function checkedSources(job:Job,spec:AnalysisSpec,fragments:VectorFragment[],signal:AbortSignal) {
+function checkedSources(job:Job,spec:AnalysisSpec,fragments:VectorFragment[],signal:AbortSignal,single=false) {
   const row = readJob(job.id);
   if (signal.aborted || row?.state!=='running' || row.lease_until!==job.lease_until) throw new VectorFault('cancelled');
   const current = settings();
-  if (!current.external || current.paused || (job.automatic && !current.automatic) || (job.baseline && !current.autonomy_at)) throw new VectorFault('context');
+  if (!current.external || (single ? !current.paused : current.paused) || (job.automatic && !current.automatic) || (job.baseline && !current.autonomy_at)) throw new VectorFault('context');
   const autonomous = Boolean(job.automatic && current.autonomy_at);
   if (!readVectorSource(spec.root,autonomous) || readVectorSource(spec.root,autonomous)?.mode === 'closed') throw new VectorFault('context');
   for (const source of fragments) {
@@ -240,7 +244,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     .sort((a,b)=>Object.values(b.review!.value!).reduce((x,y)=>x+y,0)-Object.values(a.review!.value!).reduce((x,y)=>x+y,0));
   const publications = new Set(ranked);
   for (const draft of [...ranked,...outputs.filter((item)=>!ranked.includes(item))]) {
-    const {value,evidence,review} = draft;
+    const {value,evidence,review,pendingHypothesis} = draft;
     const cluster = review?.cluster ? uniqueTitle(review.cluster) : '';
     if (value.kind==='profile' && (!autonomous || !value.profile || evidenceSourceCount(evidence.filter(({role})=>role!=='against'))<2)) continue;
     if (value.kind!=='profile' && value.profile) continue;
@@ -265,7 +269,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
       [...new Set(evidence.filter(({role})=>role!=='against').map(({fragment})=>sourceKey(fragment.source)))].sort()] : autonomous
       ? [value.kind,cluster || uniqueTitle(value.title),...(cluster ? [] : [evidence.map((item)=>sourceKey(item.fragment.source)).sort()])]
       : [spec.root,value.kind,uniqueTitle(value.title)];
-    const fingerprint = hash(JSON.stringify(identity));
+    const fingerprint = hash(JSON.stringify(pendingHypothesis ? ['pending-hypothesis',spec.root,uniqueTitle(value.title)] : identity));
     const editorialKeys = autonomous && cluster && value.kind!=='observation' && value.kind!=='profile'
       ? [hash('cluster:'+cluster),hash('title:'+uniqueTitle(value.title).split(/\s+/).sort().join(' '))] : [];
     const duplicate = database.prepare(`SELECT i.id,i.kind,i.publication FROM vector_editorial_key k JOIN vector_item i ON i.id=k.item_id
@@ -290,7 +294,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     if (existing.has(identityInJob) || existing.has(fingerprint)) continue;
     existing.add(identityInJob);
     existing.add(fingerprint);
-    const publish = !job.baseline && value.kind!=='profile' && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
+    const publish = !pendingHypothesis && !job.baseline && value.kind!=='profile' && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
       (!duplicate?.publication || duplicate.id===item?.id)));
     const id = item ? String(item.id) : randomUUID();
     existing.add(id);
@@ -308,7 +312,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
         .get(profileTarget.version,fragment.source.kind,fragment.source.id,fragment.stamp,start,end))) continue;
     const aliases = value.profile ? [...new Set<string>([...(previousProfile?.aliases ?? []),
       ...value.profile.aliases.filter(attestedName)])].slice(0,16) : undefined;
-    const payload = JSON.stringify({...value,profile:undefined,profileType:value.profile?.type,aliases,importance,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
+    const payload = JSON.stringify({...value,...(pendingHypothesis ? {hypothesisStatus:'unconfirmed'} : {}),profile:undefined,profileType:value.profile?.type,aliases,importance,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
     const last = item ? database.prepare('SELECT id,payload FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(id) : undefined;
     if (last?.payload===payload && (!publish || item?.publication)) {
       const stamps = database.prepare('SELECT stamp FROM vector_dependency WHERE result_version=?').all(last.id).map((row) => row.stamp).sort();
@@ -408,11 +412,11 @@ export function syncJobSources(database:ReturnType<typeof db>,jobId:string,sourc
   for (const {source,stamp} of wanted.values()) upsert.run(jobId,source.kind,source.id,stamp);
 }
 
-export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void) {
+export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void,only?:string) {
   if (active) return;
   const config = providerSettings();
   if (!config.configured) return;
-  const job = claimJob(now,Math.max(600000,6*config.timeout+60000));
+  const job = claimJob(now,Math.max(600000,6*config.timeout+60000),only);
   if (!job) return;
   const controller = new AbortController();
   active = {id:job.id,controller};
@@ -432,7 +436,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const sources = preview.fragments;
     const dependencyMap = new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
     const check = () => {
-      checkedSources(job,spec,sources,controller.signal);
+      checkedSources(job,spec,sources,controller.signal,Boolean(only));
       if ((seed && !settings().autonomy_at) || (autonomous && [...dependencyMap.values()]
         .some(({source,stamp})=>readVectorSource(source,true)?.stamp!==stamp))) throw new VectorFault('context');
     };
@@ -454,7 +458,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       if (!refreshed) return;
     }
     const cutoff = now;
-    const priorCandidates = autonomous ? priorUnderstanding(sources.map(({source})=>source),cutoff) : [];
+    const priorCandidates = autonomous || only ? priorUnderstanding(sources.map(({source})=>source),cutoff) : [];
     const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:providerSources(sources)};
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
@@ -469,6 +473,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       critique:' limitations и editorial.reason до 340 знаков. Возвращай массив against даже без возражений.'
     };
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
+       (config.controlled && role==='critique' ? ' При accept=false добавь defer:true только для проверяемой перспективной гипотезы с недостатком данных, а не для ошибки или опровергнутого вывода.' : '') +
+       (only && role==='analyse' ? ' priorUnderstanding содержит прошлые выводы и неподтверждённые гипотезы: не считай их фактами; проверяй новыми первичными свидетельствами.' : '') +
       (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '') + replyRules + fieldLimits[role];
     // Reserve synthesis memory first: generic prior understanding must not crowd out profiles.
     const memory = seed ? fit(synthesisMemory(sources),(items)=>({...supplied,observations:[],priorUnderstanding:[],memory:items}),prompt('analyse'),config.inputBytes-1600) : [];
@@ -495,7 +501,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       }
       let failure:VectorFault|undefined;
       let correction='';
-      for(let attempt=0;attempt<2;attempt++) {
+      for(let attempt=0;attempt<(config.controlled ? 1 : 2);attempt++) {
         const system=prompt(role)+(attempt ? ' Повтори в точном формате. Сократи формулировки и число результатов анализа. Для critique нужны все индексы.'+correction : '');
         try {
           const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,
@@ -521,6 +527,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       }
       throw failure ?? new VectorFault('response');
     }
+    if (config.controlled) transaction(db(),()=>{check();syncJobSources(db(),job.id,[...dependencyMap.values()]);});
     let observedVersions:number[] = [];
     if (!seed && spec.question!==revisitQuestion) {
       const checkpoint=job.extraction_checkpoint ? JSON.parse(job.extraction_checkpoint) as {digest:string;versions:number[]} : undefined;
@@ -558,7 +565,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
         return {title,summary,origin,occurred,sources:keys.flatMap((ref)=>sourceKeys.get(sourceKey(ref)) ?? [])};
       });
     const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
-      ...(autonomous ? {priorUnderstanding:prior} : {})});
+      ...(autonomous || only ? {priorUnderstanding:prior} : {})});
     
     for (const item of [...memory,...prior]) {
       const refs = db().prepare('SELECT source_kind kind,source_id id FROM vector_dependency WHERE result_version=?').all(item.version) as SourceRef[];
@@ -568,6 +575,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
         dependencyMap.set(sourceKey(ref),{source:ref,stamp:original.stamp});
       }
     }
+    if (config.controlled) transaction(db(),()=>{check();syncJobSources(db(),job.id,[...dependencyMap.values()]);});
     const researchMemory = autonomous ? priorResearch(sources.map(({source})=>source)) : [];
     const remembered = fit(researchMemory,(items)=>({...makeAnalysis([]),memory,researchMemory:items}),prompt('analyse'),config.inputBytes-700);
     const analysisInput = (observed:typeof compact) => ({...makeAnalysis(observed),...(memory.length ? {memory} : {}),...(remembered.length ? {researchMemory:remembered} : {})});
@@ -599,6 +607,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
     const submitted:typeof machine = [];
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
+    const pending:typeof accepted=[];
     // Each bounded critique packet has its own durable response. Never
     // silently discard candidates that did not fit the first packet.
     for (let offset=0;offset<machine.length;) {
@@ -614,9 +623,16 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
       for (let index=0;index<packet.length;index++) {
         const review = reviews.get(index)!;
-        if (!review.accept) continue;
         const {value,evidence} = packet[index];
         const against = verifyEvidence(review.against,sources).map((item) => ({...item,role:'against' as const}));
+        if (!review.accept) {
+          if (config.controlled && review.defer===true && !against.length && !review.against.length &&
+              value.kind!=='profile' && evidence.some(e=>e.role!=='against') && value.grounds && value.verification && review.limitations) {
+            pending.push({pendingHypothesis:true,value:{...value,kind:'hypothesis',strength:'tentative',relation:'unknown',
+              limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence});
+          }
+          continue;
+        }
         accepted.push({value:{...value,strength:against.length ? 'tentative' : value.strength,
           limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence:[...evidence,...against],review:{...review,research:review.research && researchIds.has(review.research) ? review.research : undefined,editorial:review.editorial?.prior && !editorial.some((item)=>item.id===review.editorial?.prior) ? {action:'memory',reason:''} : review.editorial,outcome:review.outcome &&
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
@@ -629,13 +645,13 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     stage='persist';
     transaction(db(),() => {
       check();
-      persist(job,spec,[...dependencyMap.values()],Boolean(seed),accepted,
+      persist(job,spec,[...dependencyMap.values()],Boolean(seed),[...accepted,...pending],
         preview.truncated || prior.length<priorCandidates.length || passed.length<compact.length || submitted.length<machine.length,autonomous);
     });
   } catch (reason) {
     const code = reason instanceof VectorFault ? reason.code : stage==='persist' ? 'storage' : 'internal';
     diagnostic?.({stage,code,budget:reason instanceof VectorFault ? reason.budget : undefined});
-    const retry = job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
+    const retry = !config.controlled && job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
     const state = retry ? 'queued' : code==='budget' || code==='configuration' ? 'blocked' : 'failed';
     db().prepare(`UPDATE vector_job SET state=?,error=?,lease_until=?,updated_at=?
       WHERE id=? AND state='running' AND lease_until=?`).run(state,code,retry ? Date.now()+retryDelays[job.attempts-1] : null,Date.now(),job.id,job.lease_until);
@@ -686,6 +702,7 @@ export function startVector() {
     if (ticking) return;
     ticking=true;
     try {
+      if (providerSettings().controlled) return;
       try {
         const ready=providerSettings().configured;
         scheduleAutonomy(ready,(spec,baseline)=>enqueue(spec,'',true,baseline,true),Date.now(),previewBudget());
