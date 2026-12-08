@@ -1,6 +1,6 @@
 import { test,expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync,rmSync } from 'node:fs';
+import { mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { db,resetDatabaseForTests } from '../src/lib/server/db';
@@ -18,12 +18,20 @@ test('точечная инвалидация A/B и корзина — мигр
       INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',INTRA_VECTOR_KEY:'test-only-not-a-real-key',
       INTRA_VECTOR_MODEL:'test-model',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
       INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'1000'});
+    // Start with an already populated database at migration 019, then upgrade in place.
+    const migrations=join(directory,'migrations');
+    mkdirSync(migrations);
+    for (const name of readdirSync('migrations').filter(name=>/^\d{3}-.+\.sql$/.test(name)&&name<'020')) {
+      copyFileSync(join('migrations',name),join(migrations,name));
+    }
+    process.env.INTRA_MIGRATIONS=migrations;
     resetDatabaseForTests();
-    const database=db();
+    let database=db();
     expect(database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file).toBe(process.env.INTRA_DB);
     database.exec('UPDATE vector_settings SET external=1 WHERE id=1');
     // enqueue validates configuration; no provider call is needed for seeded SQL checkpoints.
-    expect(database.prepare("SELECT name FROM migration WHERE name='020-vector-invalidation.sql'").get()).toBeTruthy();
+    expect(database.prepare("SELECT name FROM migration WHERE name='019-vector-stage-checkpoints.sql'").get()).toBeTruthy();
+    expect(database.prepare("SELECT name FROM migration WHERE name='020-vector-invalidation.sql'").get()).toBeUndefined();
     const note=(text:string)=>({type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]});
     const marker='MARKER_ERASE_TEST_'+randomUUID();
     const create=(title:string,body:string)=>{
@@ -55,6 +63,26 @@ test('точечная инвалидация A/B и корзина — мигр
       expect(count('A')).toBe(1);
       expect(count('B')).toBe(1);
     };
+    seed();
+    const beforeUpgrade={a:readCheckpoint(key('A')),b:readCheckpoint(key('B')),
+      entries:database.prepare('SELECT id,revision,title,document FROM entry ORDER BY id').all(),
+      jobs:database.prepare('SELECT * FROM vector_job ORDER BY id').all(),
+      dependencies:database.prepare('SELECT * FROM vector_checkpoint_dependency ORDER BY job_id,stage,packet_id,input_hash,format_version,source_kind,source_id').all()};
+    resetDatabaseForTests();
+    copyFileSync('migrations/020-vector-invalidation.sql',join(migrations,'020-vector-invalidation.sql'));
+    database=db();
+    expect(database.prepare("SELECT name FROM migration WHERE name='020-vector-invalidation.sql'").get()).toBeTruthy();
+    expect(database.prepare('SELECT id,revision,title,document FROM entry ORDER BY id').all()).toEqual(beforeUpgrade.entries);
+    expect(database.prepare('SELECT * FROM vector_job ORDER BY id').all()).toEqual(beforeUpgrade.jobs);
+    expect(database.prepare('SELECT * FROM vector_checkpoint_dependency ORDER BY job_id,stage,packet_id,input_hash,format_version,source_kind,source_id').all()).toEqual(beforeUpgrade.dependencies);
+    expect(readCheckpoint(key('A'))).toEqual(beforeUpgrade.a);
+    expect(readCheckpoint(key('B'))).toEqual(beforeUpgrade.b);
+    const integrity=database.prepare('PRAGMA integrity_check').all();
+    const foreignKeys=database.prepare('PRAGMA foreign_key_check').all();
+    console.log(JSON.stringify({test:'migration-019-to-020',entries:beforeUpgrade.entries.length,jobs:beforeUpgrade.jobs.length,
+      packet_A_after:count('A'),packet_B_after:count('B'),integrity,foreignKeyViolations:foreignKeys.length}));
+    expect(integrity).toEqual([{integrity_check:'ok'}]);
+    expect(foreignKeys).toEqual([]);
     const check=(scenario:string,action:()=>void)=>{
       seed();
       const before=readCheckpoint(key('A'));
