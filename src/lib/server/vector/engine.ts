@@ -437,8 +437,8 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const dependencyMap = new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
     const check = () => {
       checkedSources(job,spec,sources,controller.signal,Boolean(only));
-      if ((seed && !settings().autonomy_at) || (autonomous && [...dependencyMap.values()]
-        .some(({source,stamp})=>readVectorSource(source,true)?.stamp!==stamp))) throw new VectorFault('context');
+      if ((seed && !settings().autonomy_at) || ((autonomous || only) && [...dependencyMap.values()]
+        .some(({source,stamp})=>readVectorSource(source,autonomous)?.stamp!==stamp))) throw new VectorFault('context');
     };
     const autonomous = Boolean(job.automatic && settings().autonomy_at);
     const digest = job.baseline ? hash('baseline:'+preview.digest) : preview.digest;
@@ -570,7 +570,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     for (const item of [...memory,...prior]) {
       const refs = db().prepare('SELECT source_kind kind,source_id id FROM vector_dependency WHERE result_version=?').all(item.version) as SourceRef[];
       for (const ref of refs) {
-        const original = readVectorSource(ref,true);
+        const original = readVectorSource(ref,autonomous);
         if (original?.mode!=='full') throw new VectorFault('context');
         dependencyMap.set(sourceKey(ref),{source:ref,stamp:original.stamp});
       }
