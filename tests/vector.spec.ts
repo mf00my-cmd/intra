@@ -4,6 +4,7 @@ import {readFileSync,mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } fro
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { db } from '../src/lib/server/db';
+import { checkpointHash } from '../src/lib/server/vector/checkpoints';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
 import { contextPreview,setPolicy,type AnalysisSpec } from '../src/lib/server/vector/context';
 import { scheduleAutonomy } from '../src/lib/server/vector/autonomy';
@@ -244,13 +245,22 @@ test('очередь Вектора, происхождение, противо�
     const marker='MARKER_ERASE_TEST_'+randomUUID();
     const privacyEntry=create('notes','Контроль удаления','Маркер проекта изменился. Повторения пока нет. '+marker);
     setPolicy(privacyEntry,'full');
-    const privacySpec={root:privacyEntry,question:'Контроль удаления контрольных точек',selected:[]};
-    const privacyJob=enqueue(privacySpec,previewJob(privacySpec).digest);
+    const privacyOther=create('notes','Независимый источник B','Независимый текст без контрольного маркера.');
+    setPolicy(privacyOther,'full');
+    const privacySpec={root:privacyEntry,question:'Контроль удаления контрольных точек',selected:[{source:privacyOther,start:0,length:100}]};
+    const privacyPreview=previewJob(privacySpec);
+    const expectedSources=new Map(privacyPreview.fragments.map(fragment=>[fragment.key,fragment.source]));
+    expect([...expectedSources.values()]).toContainEqual(privacyEntry);
+    expect([...expectedSources.values()]).toContainEqual(privacyOther);
+    const privacyJob=enqueue(privacySpec,privacyPreview.digest);
+    const outboundPackets:{keys:string[];hasMarker:boolean}[]=[];
     await processVectorJob({async complete(request) {
       const response=structuredClone(replies[request.role as keyof typeof replies]);
       if(request.role==='extract') {
-        expect(JSON.stringify(request.data)).toContain(marker);
-        (response as typeof extraction).observations[0].summary=marker;
+        const data=request.data as {sources:{key:string}[]};
+        const hasMarker=JSON.stringify(request.data).includes(marker);
+        outboundPackets.push({keys:data.sources.map(source=>source.key),hasMarker});
+        if(hasMarker) (response as typeof extraction).observations[0].summary=marker;
       }
       return {content:response,usage:{input:120,output:120}};
     }});
@@ -259,6 +269,28 @@ test('очередь Вектора, происхождение, противо�
       checkpoints:database.prepare('SELECT stage,packet_id FROM vector_stage_checkpoint WHERE job_id=?').all(privacyJob.id),
       dependencies:database.prepare('SELECT stage,packet_id,source_kind,source_id FROM vector_checkpoint_dependency WHERE job_id=?').all(privacyJob.id)}));
     expect(privacyState?.state).toBe('done');
+    expect(outboundPackets).toHaveLength(expectedSources.size);
+    for(const [key,source] of expectedSources) {
+      expect(outboundPackets.filter(packet=>packet.keys.includes(key))).toEqual([
+        {keys:[key],hasMarker:source.id===privacyEntry.id}
+      ]);
+    }
+    const extractCheckpoints=database.prepare("SELECT packet_id FROM vector_stage_checkpoint WHERE job_id=? AND stage='extract' ORDER BY packet_id").all(privacyJob.id);
+    const extractDependencies=database.prepare("SELECT packet_id,source_kind,source_id FROM vector_checkpoint_dependency WHERE job_id=? AND stage='extract' ORDER BY packet_id,source_kind,source_id").all(privacyJob.id);
+    console.log(JSON.stringify({test:'checkpoint-packet-dependencies',a:privacyEntry.id,b:privacyOther.id,outboundPackets,checkpoints:extractCheckpoints,dependencies:extractDependencies}));
+    for(const fragment of privacyPreview.fragments) {
+      const packetId='source-'+checkpointHash({source:fragment.source,offset:fragment.offset});
+      expect(extractDependencies.filter(dependency=>dependency.packet_id===packetId)).toEqual([
+        {packet_id:packetId,source_kind:fragment.source.kind,source_id:fragment.source.id}
+      ]);
+    }
+    expect(extractCheckpoints).toHaveLength(expectedSources.size);
+    expect(extractDependencies).toHaveLength(expectedSources.size);
+    for(const checkpoint of extractCheckpoints) {
+      expect(extractDependencies.filter(dependency=>dependency.packet_id===checkpoint.packet_id)).toHaveLength(1);
+    }
+    expect(extractDependencies.map(dependency=>({kind:dependency.source_kind,id:dependency.source_id})).sort((a,b)=>String(a.id).localeCompare(String(b.id)))).toEqual(
+      [...expectedSources.values()].sort((a,b)=>a.id.localeCompare(b.id)));
     const markerBefore=Number(database.prepare("SELECT count(*) n FROM vector_stage_checkpoint WHERE job_id=? AND instr(raw_payload,?)>0").get(privacyJob.id,marker)?.n);
     expect(markerBefore,'Маркер не попал в контрольную точку, тест невалиден').toBeGreaterThan(0);
     const beforeTrash=sourceCheckpointCount(privacyEntry.id);
