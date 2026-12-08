@@ -105,7 +105,7 @@ export const POST:RequestHandler = async ({request,url}) => {
       }
       case 'single': {
         if (!providerSettings().controlled || !settings().paused || !settings().external || !db().prepare('SELECT 1 FROM vector_control_trial WHERE id=1').get()) throw new KnowledgeError(409,'Требуется начатый испытательный период и пауза.');
-        const row=db().prepare("SELECT id FROM vector_job WHERE id=? AND root_kind='entry' AND automatic=0 AND baseline=0 AND state='queued'").get(data.id);
+        const row=db().prepare("SELECT id FROM vector_job WHERE id=? AND root_kind IN ('entry','section') AND automatic=0 AND baseline=0 AND state='queued'").get(data.id);
         if (!row) throw new KnowledgeError(409,'Выберите одно ручное задание в очереди.');
         await processVectorJob(undefined,Date.now(),undefined,data.id);
         return json(db().prepare('SELECT id,state,stage,error FROM vector_job WHERE id=?').get(data.id));
