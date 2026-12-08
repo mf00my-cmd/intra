@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {readFileSync,mkdtempSync,mkdirSync,copyFileSync,readdirSync,rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { db } from '../src/lib/server/db';
+import { db,resetDatabaseForTests } from '../src/lib/server/db';
 import { editorialHistory } from '../src/lib/server/vector/editorial';
 import { checkpointHash } from '../src/lib/server/vector/checkpoints';
 import { enqueue,previewJob,processVectorJob,resumeJob } from '../src/lib/server/vector/engine';
@@ -111,7 +111,9 @@ test('очередь Вектора, происхождение, противо�
     Object.assign(process.env,{INTRA_DB:join(folder,'data.sqlite'),INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
       INTRA_VECTOR_KEY:'test-only-not-a-real-key',INTRA_VECTOR_MODEL:'test-model',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
       INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'1000'});
+    resetDatabaseForTests();
     const database = db();
+    expect(database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file).toBe(process.env.INTRA_DB);
     const create = (section:string,title:string,text:string) => {
       const result = mutate({action:'create',section});
       if (!('id' in result) || !result.id) throw new Error('test note was not created');
@@ -705,6 +707,7 @@ test('очередь Вектора, происхождение, противо�
     for (const key of keys) {
       if (previous[key]===undefined) delete process.env[key]; else process.env[key]=previous[key];
     }
+    resetDatabaseForTests();
     rmSync(folder,{recursive:true,force:true});
   }
 });
