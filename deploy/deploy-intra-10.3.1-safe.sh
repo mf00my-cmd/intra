@@ -41,7 +41,7 @@ DATA=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Destination "/data") (e
 MEDIA=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Destination "/media") (eq .Type "volume")}}{{.Name}}{{end}}{{end}}' "$CID")
 [[ -n $DATA && -n $MEDIA && $DATA != "$MEDIA" ]]
 # Refuse an unexpected live schema before taking the site offline.
-docker exec "$CID" node --input-type=module -e "import {DatabaseSync} from 'node:sqlite';const d=new DatabaseSync('/data/intra.sqlite',{readOnly:true});if(!d.prepare(\"SELECT 1 FROM migration WHERE name='019-vector-stage-checkpoints.sql'\").get()||d.prepare(\"SELECT 1 FROM migration WHERE name='020-vector-invalidation.sql'\").get())throw Error('Live schema is not 019; review separately');d.close();"
+docker exec "$CID" node --input-type=module -e "import {DatabaseSync} from 'node:sqlite';const d=new DatabaseSync('/data/intra.sqlite',{readOnly:true});const names=d.prepare('SELECT name FROM migration ORDER BY name').all().map(r=>r.name);if(names.length!==18||!names.every((n,i)=>n.startsWith(String(i+1).padStart(3,'0')+'-'))||names.at(-1)!=='018-vector-job-recovery.sql')throw Error('Live schema is not exactly 018; review separately');console.log('LIVE_SCHEMA_018 PASS');d.close();"
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CID" | grep -Fx "ORIGIN=$SITE" >/dev/null
 for v in "$DATA" "$MEDIA"; do [[ $(docker ps --filter "volume=$v" --format '{{.ID}}' | wc -l) -eq 1 ]]; done
 ID=$(basename "$BACKUP" | tr '[:upper:]' '[:lower:]'); OLD_TAG="intra-local:rollback-$ID"; NEW_TAG="intra-local:020-$ID"
@@ -103,16 +103,29 @@ for(const name of tables){
  for(const row of db.prepare('SELECT * FROM '+name+' ORDER BY '+columns.join(',')).iterate()){h.update(JSON.stringify(row,(_,v)=>typeof v==='bigint'?v.toString():v));n++;}
  hashes[name]={count:n,hash:h.digest('hex')};
 }
-const base=!!db.prepare("SELECT 1 FROM migration WHERE name='019-vector-stage-checkpoints.sql'").get();
-const migrated=!!db.prepare("SELECT 1 FROM migration WHERE name='020-vector-invalidation.sql'").get();
-if(!base) throw Error('Expected migration 019 on the starting database');
-const result={integrity:'ok',foreignKeyViolations:0,migrated,hashes};
+const migrations=db.prepare('SELECT name FROM migration ORDER BY name').all().map(r=>r.name);
 const mode=process.argv[2];
-if(mode==='before') {if(migrated)throw Error('Already migrated');writeFileSync(join(backup,'before.json'),JSON.stringify(result));}
-else if(mode==='verify-old'){if(migrated)throw Error('Unexpected migration 020');}
-else {const before=JSON.parse(readFileSync(join(backup,'before.json'),'utf8'));if(JSON.stringify(hashes)!==JSON.stringify(before.hashes))throw Error('Data count or hash mismatch');if(migrated!==(mode==='after'))throw Error('Unexpected migration state');}
+const after=mode==='after';
+const expectedCount=after?20:18;
+if(migrations.length!==expectedCount||!migrations.every((n,i)=>n.startsWith(String(i+1).padStart(3,'0')+'-'))||migrations[17]!=='018-vector-job-recovery.sql'||(after&&(migrations[18]!=='019-vector-stage-checkpoints.sql'||migrations[19]!=='020-vector-invalidation.sql')))throw Error('Unexpected migration sequence: '+migrations.join(','));
+const migrated=after;
+const newTables=['vector_stage_checkpoint','vector_checkpoint_dependency'];
+for(const name of tables){
+ if(!newTables.includes(name)&&!Object.hasOwn(hashes,name))throw Error('Missing original table: '+name);
+}
+for(const name of newTables){
+ if(after?(!Object.hasOwn(hashes,name)||hashes[name].count!==0):Object.hasOwn(hashes,name))throw Error('Unexpected checkpoint table state: '+name);
+}
+const result={integrity:'ok',foreignKeyViolations:0,migrated,migrations,hashes};
+if(mode==='before'){writeFileSync(join(backup,'before.json'),JSON.stringify(result));}
+else if(mode!=='verify-old'){
+ const before=JSON.parse(readFileSync(join(backup,'before.json'),'utf8'));
+ for(const [name,value] of Object.entries(before.hashes))if(JSON.stringify(value)!==JSON.stringify(hashes[name]))throw Error('Data count or hash mismatch: '+name);
+ if(JSON.stringify(migrations.slice(0,18))!==JSON.stringify(before.migrations))throw Error('Original migration history changed');
+ if(!after&&JSON.stringify(hashes)!==JSON.stringify(before.hashes))throw Error('Restored copy differs from original');
+}
 if(migrated){const n=db.prepare("SELECT count(*) n FROM sqlite_schema WHERE type='trigger' AND name IN ('vector_checkpoint_source_removed','vector_checkpoint_source_changed','vector_checkpoint_version_scrubbed','vector_checkpoint_entry_revision','vector_checkpoint_object_purge')").get().n;if(n!==5)throw Error('Missing checkpoint trigger');}
-console.log(JSON.stringify({mode,integrity:'ok',foreignKeyViolations:0,migrated,counts:Object.fromEntries(Object.entries(hashes).map(([k,v])=>[k,v.count]))}));db.close();
+console.log(JSON.stringify({mode,integrity:'ok',foreignKeyViolations:0,migrations,counts:Object.fromEntries(Object.entries(hashes).map(([k,v])=>[k,v.count])),entriesHash:hashes.entry.hash}));db.close();
 JS
 # Copy main + WAL into disposable container storage for SQLite inspection; never open original for writes.
 check_db(){ docker run --rm --network none --user 0 --mount "type=volume,source=$1,target=/source,readonly" --mount "type=bind,source=$BACKUP,target=/backup" -e INTRA_AUDIT_DB=/tmp/audit/intra.sqlite --entrypoint sh "$2" -ec 'mkdir /tmp/audit; cp /source/intra.sqlite /tmp/audit/; if test -f /source/intra.sqlite-wal; then cp /source/intra.sqlite-wal /tmp/audit/; fi; exec node /backup/check.mjs "$1"' sh "$3"; }
