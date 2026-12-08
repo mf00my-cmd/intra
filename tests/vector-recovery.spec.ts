@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { db } from '../src/lib/server/db';
+import { db,resetDatabaseForTests } from '../src/lib/server/db';
 import { mutate } from '../src/lib/server/library';
 import { setPolicy } from '../src/lib/server/vector/context';
 import { enqueue, previewJob, processVectorJob, resumeJob } from '../src/lib/server/vector/engine';
@@ -19,7 +19,9 @@ test('подтверждённое извлечение переживает о�
     Object.assign(process.env,{INTRA_DB:join(directory,'db.sqlite'),INTRA_VECTOR_ENDPOINT:'https://mock.invalid/v1/chat/completions',
       INTRA_VECTOR_KEY:'synthetic-secret-marker',INTRA_VECTOR_MODEL:'fake',INTRA_VECTOR_INPUT_RUB_PER_MILLION:'0',
       INTRA_VECTOR_OUTPUT_RUB_PER_MILLION:'0',INTRA_VECTOR_MONTHLY_RUB:'0',INTRA_VECTOR_MONTHLY_REQUESTS:'50'});
+    resetDatabaseForTests();
     const database=db();
+    expect(database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file).toBe(process.env.INTRA_DB);
     database.exec('UPDATE vector_settings SET external=1');
     const entry=mutate({action:'create',section:'notes'});
     if (!('id' in entry) || !entry.id) throw new Error('Создание записи');
@@ -82,6 +84,7 @@ test('подтверждённое извлечение переживает о�
   } finally {
     for (const key of Object.keys(process.env)) if (saved[key]===undefined) delete process.env[key];
     Object.assign(process.env,saved);
+    resetDatabaseForTests();
     rmSync(directory,{recursive:true,force:true});
   }
 });
