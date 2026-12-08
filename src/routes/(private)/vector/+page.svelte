@@ -40,7 +40,7 @@
   let question = $state('');
   let scope = $state<'targeted'|'expanded'>('targeted');
   let selection = $state<{start:number;length:number}>();
-  let preview = $state<{digest:string;truncated:boolean;fragments:{key:string;title:string;content:string;reason?:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
+  let preview = $state<{digest:string;truncated:boolean;privacyExcluded?:boolean;packetized?:boolean;fragments:{key:string;title:string;content:string;reason?:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
   let staged = $state<{root:SourceRef;question:string;scope:'targeted'|'expanded';selected:{source:SourceRef;start:number;length:number}[]}>();
   const choices = $derived(found ?? data.sources);
   let title = $state('');
@@ -196,7 +196,15 @@
           <p class="task-meta">{row.calls} выз. · {row.input} вход / {row.output} выход{row.uncertain?' · есть неподтверждённые начисления':''}</p>
         {/each}
       </details>
-      <p class="task-meta">Показаны сохранённые версии именно этого задания. Статус публикации отражает текущее состояние объекта; историческая причина отбора ранее не сохранялась.</p>
+      {#if data.jobView.extraction}
+        {@const coverage=data.jobView.extraction}
+        <p>Охват извлечения · {coverage.covered ?? 0} / {coverage.total ?? 0} знаков</p>
+        <progress max={Math.max(1,coverage.total??0)} value={coverage.covered??0}></progress>
+        <p class="task-meta">Фрагменты: {coverage.completed} / {coverage.packets} · из кеша: {coverage.reused}</p>
+        {#if data.jobView.synthesis}<p class="task-meta">Передано на анализ: {data.jobView.synthesis.submitted} / {data.jobView.synthesis.candidates} наблюдений</p>{/if}
+        {#if data.jobView.state==='blocked'}<p class="task-meta">Для продолжения верни задание в очередь и запусти вручную. Сохранённые фрагменты используются повторно.</p>{/if}
+      {/if}
+      <p class="task-meta">Статус публикации — текущий, не исторический.</p>
     {:else}<p>Задание не найдено.</p>{/if}
   {:else}
     <h2>Интеллектуальная память</h2>
@@ -216,7 +224,7 @@
         {#if item.hypothesisStatus==='unconfirmed'}<p class="task-meta">Гипотеза не подтверждена</p>{/if}
         {#if item.truncated}<p class="task-meta">Контекст неполный</p>{/if}
         {#if item.changed}<p class="task-meta">Источники изменились</p>{/if}
-        <small>{item.evidence} свидетельств · {item.against} против · {item.publication==='edition'?'Редакционный материал':item.publication==='history'?'История':'Внутренняя память'}</small>
+        <small>Свидетельства: {item.evidence} · против: {item.against} · {item.publication==='edition'?'Редакционный материал':item.publication==='history'?'История':'Внутренняя память'}</small>
       {/if}
     </article>
   {:else}<p class="library-empty">Сохранённых результатов по этому запросу нет.</p>{/each}
@@ -348,7 +356,9 @@
   {/if}
   {#if preview}<section class="library-block">
     <h2>Контекст для передачи</h2>
-    {#if preview.truncated}<p class="task-meta">Контекст неполон. Часть источников или текста исключена по правилам доступа и объёму.</p>{/if}
+    {#if preview.packetized}<p class="task-meta">Извлечение по {preview.fragments.length} фрагментам. При достижении бюджета потребуется ручное продолжение.</p>{/if}
+    {#if preview.privacyExcluded}<p class="task-meta">Некоторые сведения исключены правилами приватности.</p>{/if}
+    {#if preview.truncated}<p class="task-meta">Контекст неполон: часть сведений не включена.</p>{/if}
     {#if staged?.question}<p><strong>Вопрос</strong> · {staged.question}</p>{/if}
     {#each preview.fragments as fragment (fragment.key)}
       <article class="vector-card"><strong>{fragment.key} · {fragment.title || 'Без заголовка'}</strong>
