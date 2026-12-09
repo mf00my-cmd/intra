@@ -38,7 +38,7 @@ for (const width of [360, 393, 412]) {
     await page.setViewportSize({ width, height: 820 });
     await login(page);
     await page.getByRole('navigation', { name: 'Разделы', exact: true })
-      .getByRole('link', { name: /^Темы/ }).click();
+      .getByRole('link', { name: /^Заметки/ }).click();
     for (const label of ['Полка ' + width, 'Папка ' + width]) {
       await page.getByRole('button', { name: 'Новая тема', exact: true }).click();
       const sheet = page.getByRole('dialog', { name: 'Новая тема' });
@@ -265,6 +265,7 @@ test('главная скрывает личный текст, показыва�
   await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   const tiles = page.getByRole('navigation', { name: 'Разделы', exact: true });
   await expect(tiles.getByRole('link')).toHaveCount(4);
+  for (const label of ['Заметки','Календарь','Материалы','Вектор']) await expect(tiles.getByRole('link',{name:label,exact:true})).toBeVisible();
   await expect(page.getByText('Последние записи', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Архив', exact: true })).toHaveCount(0);
   const title = await page.getByRole('heading', { name: 'INTRA', exact: true }).boundingBox();
@@ -347,7 +348,7 @@ test('глобальный поиск находит тему, дуга масш
   }
   await ratio();
   await shot(page, 'stage032-home');
-  await page.getByRole('link', { name: 'Темы', exact: true }).tap();
+  await page.getByRole('navigation', { name: 'Разделы', exact: true }).getByRole('link', { name: 'Заметки', exact: true }).tap();
   await expect(page).toHaveURL('/notes');
   await ratio();
   const catalog = page.getByRole('navigation', { name: 'Каталог тем' });
