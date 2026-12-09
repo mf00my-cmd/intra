@@ -69,6 +69,9 @@
           <a class="menu-link" href="/vector?tab=history"><Icon name="notes" size={17} /> История работы</a>
           <a class="menu-link" href="/vector?tab=settings"><Icon name="vector" size={17} /> Настройки Вектора</a>
           <a class="menu-link" href="/vector?tab=diagnostics"><Icon name="other" size={17} /> Диагностика</a>
+          <a class="menu-link" href="/vector?tab=profiles"><Icon name="other" size={17} /> Профили</a>
+          <a class="menu-link" href="/vector?tab=directions"><Icon name="pin" size={17} /> Ориентиры</a>
+          <a class="menu-link" href="/vector/research?view=library"><Icon name="notes" size={17} /> Научная база</a>
         {:else}
         {#if !topicNavigation && page.url.pathname !== '/notes'}<a class="menu-link" href="/search"><Icon name="search" size={17} /> Поиск записей</a>{/if}
         <a class="menu-link" href="/pinned"><Icon name="pin" size={17} /> Закреплённое</a>
