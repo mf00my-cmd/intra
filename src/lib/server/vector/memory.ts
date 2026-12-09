@@ -48,6 +48,17 @@ function contentOf(version:Version) {
   return {...status, scrubbed:Boolean(version.scrubbed),
     payload:(status.unavailable || version.scrubbed ? {} : JSON.parse(version.payload)) as MemoryPayload};
 }
+// Home attention is derived from accessible current findings, never queue activity.
+export function hasImportantFinding(now=Date.now()) {
+  const candidates=db().prepare(`SELECT v.id,v.at,v.payload,v.scrubbed FROM vector_item i
+    JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version WHERE item_id=i.id)
+    WHERE i.merged_into IS NULL AND i.origin='ai' AND i.publication=1 AND i.edition=1
+      AND i.kind NOT IN ('profile','direction','observation') AND v.scrubbed=0
+      AND (i.state='new' OR (i.state='later' AND i.due_at<=?))
+      AND json_extract(v.payload,'$.importance') IN ('critical','elevated')`).all(now) as Version[];
+  return candidates.some(version=>!sourceState(version.id).unavailable);
+}
+
 export function feed(tab:string,page:number) {
   const condition = tab==='profiles' ? "kind='profile'" : tab==='directions' ? "kind='direction'" :
     "kind NOT IN ('profile','direction') AND publication=1 AND " + (
