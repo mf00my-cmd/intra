@@ -245,12 +245,13 @@
 
 {#if editing}
   <div class="editor-tools editor-dock" bind:this={toolsBar} style:--keyboard-gap={keyboardGap + 'px'}>
-    <button class="icon-button" type="button" aria-label="Форматирование" aria-expanded={toolbar}
-      onclick={() => { toolbar = !toolbar; if (!toolbar) linkPanel = false; }}><Icon name="more" size={19} /></button>
     <Attachments onPending={onUploading} {onVoice} {voiceActive} insert={(asset) => {
       editor?.chain().focus().insertContent([asset, { type: 'paragraph' }]).run();
     }} />
-    {#if onVector}<button type="button" class="editor-vector" onclick={onVector}><Icon name="vector" size={22}/>Вектор</button>{/if}
+    {#if onVoice}<button type="button" class="icon-button editor-mic" aria-label="Голосовой дневник" aria-pressed={voiceActive} onclick={onVoice}><Icon name="microphone" size={23}/></button>{/if}
+    {#if onVector}<button type="button" class="editor-vector" aria-label="Вектор" onclick={onVector}><Icon name="vector" size={44}/></button>{/if}
+    <button class="icon-button editor-format" type="button" aria-label="Форматирование" aria-expanded={toolbar}
+      onclick={() => { toolbar = !toolbar; if (!toolbar) linkPanel = false; }}><span aria-hidden="true">Aa</span></button>
     {#if toolbar}
       <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
         {#each actions as [id, label, caption]}
@@ -310,5 +311,8 @@
 .editor-tools {gap:12px;align-items:center;}
 .editor-tools.editor-dock {position:fixed;top:auto;z-index:12;max-height:min(32dvh,240px);overflow:auto;left:50%;transform:translateX(-50%);bottom:var(--keyboard-gap,0px);width:min(100%,860px);box-sizing:border-box;display:flex;flex-wrap:wrap;padding:6px 20px max(6px,env(safe-area-inset-bottom));background:#000;border-top:1px solid #252525;margin:0;}
 .editor-dock :global(.editor-buttons), .editor-dock :global(.editor-link-panel) {width:100%;max-height:28dvh;overflow:auto;}
-.editor-vector {margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;border:0;background:transparent;color:#BAA578;font:inherit;}
+.editor-vector {margin-left:auto;display:grid;place-items:center;width:48px;height:48px;padding:0;border:0;background:transparent;color:#BAA578;--vector-sigil-background:#000;}
+.editor-dock :global(.attachment-trigger),.editor-mic,.editor-format {width:48px;height:48px;border:0;background:transparent;}
+.editor-mic[aria-pressed=true]{color:#BAA578;}
+.editor-format {font-size:15px;color:#888;order:-1;}
 </style>
