@@ -435,7 +435,7 @@ test('корневая запись доступна через меню и пе
 test('глобальный поиск находит тему, внутренняя шапка без декоративной дуги', async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 820 });
   await login(page);
-  await expect(page.locator('.home-identity .brand-horizon')).toHaveCount(1);
+  await expect(page.locator('.home-identity .planet')).toHaveCount(1);
   await shot(page, 'stage032-home');
   await page.getByRole('navigation', { name: 'Разделы', exact: true }).getByRole('link', { name: 'Заметки', exact: true }).tap();
   await expect(page).toHaveURL('/notes');
@@ -495,7 +495,7 @@ test('подтема в нескольких пространствах, дву�
 
   await call({ action: 'section', id: child.id, name: 'Новое имя подтемы', parent: left.id, icon: 'other' });
   await page.goto('/' + extra.id);
-  await expect(page.getByRole('list', { name: 'Включённые темы' }).getByRole('link')).toHaveCount(1);
+  await expect(page.getByRole('navigation', { name: 'Подтемы', exact: true }).getByRole('link', { name: /Новое имя подтемы/ })).toHaveCount(1);
   await expect(page.getByRole('link', { name: 'Новое имя подтемы' })).toHaveAttribute('href', '/' + child.id);
   const { id: entry } = await call({ action: 'create', section: child.id });
   await call({ action: 'save', id: entry, revision: 0, title: 'Оригинальная запись', finish: true, document: { type: 'doc', content: [{ type: 'paragraph' }] } });
@@ -517,7 +517,7 @@ test('подтема в нескольких пространствах, дву�
   await call({ action: 'section', id: child.id, name: 'Новое имя подтемы', parent: right.id, icon: 'other' });
   await connect(extra, child, 'inclusion', false);
   await page.goto('/' + extra.id);
-  await expect(page.getByRole('list', { name: 'Включённые темы' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Подтемы', exact: true }).getByRole('link', { name: /Новое имя подтемы/ })).toHaveCount(0);
   await page.goto('/' + child.id);
   await page.getByRole('link', { name: /^Оригинальная запись после правки/ }).click();
   await expect(page).toHaveURL(new RegExp('/entry/' + entry));

@@ -57,7 +57,7 @@
     {/if}
   </header>{/if}
   {#if !entryRoute}
-    <div class="global-menu-actions">
+    <div class="global-menu-actions" class:home-menu={home}>
       <button class="icon-button menu-button" type="button" aria-label="Меню" aria-haspopup="dialog"
         onclick={() => menu?.showModal()}><Icon name="more" size={20} /></button>
     </div>
@@ -111,6 +111,9 @@
 
 <style>
   .entry-shell .workspace {padding-top:0;}
+  .shell.home-shell .workspace {padding:0;}
+  .global-menu-actions.home-menu {top:8px;bottom:auto;}
+  .home-shell .top {height:64px;}
   .shell:not(.entry-shell) .workspace {padding-bottom:calc(88px + env(safe-area-inset-bottom));}
   .global-menu-actions {position:fixed;right:max(16px,calc((100vw - 860px) / 2));bottom:max(12px,env(safe-area-inset-bottom));z-index:5;}
   .global-menu-actions .menu-button {width:48px;height:48px;border:1px solid #252525;border-radius:50%;background:#0b0b0b;color:#ddd;}

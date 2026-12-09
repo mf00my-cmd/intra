@@ -221,7 +221,7 @@
 {/if}
 
 {#if data.includedTasks.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.includedTasks} /></section>{/if}
-{#if data.included.length}
+{#if data.included.length && !data.topic}
   <ul class="entry-list included-sections" aria-label="Включённые темы">
     {#each data.included as item (item.id)}
       <li><a class="entry-link" href={item.href}><Icon name="link" size={16} /><strong>{item.title}</strong></a></li>
