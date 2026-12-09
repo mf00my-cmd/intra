@@ -64,7 +64,10 @@
   .intra-home {width:min(100%,520px); margin:auto; min-height:calc(100svh - 64px - 16px - env(safe-area-inset-bottom)); display:flex; flex-direction:column; justify-content:space-between; gap:24px; padding-bottom:16px; box-sizing:border-box;}
   .home-identity {display:flex; flex-direction:column; align-items:center; justify-content:center; flex:1; min-height:250px; margin:0; padding-top:clamp(24px,8svh,78px); gap:clamp(36px,6svh,60px);}
   .brand-title {font-size:clamp(3.1rem,18vw,5.7rem);font-weight:900;letter-spacing:-.035em;line-height:1;color:white;margin:0;}
-  .planet-window {position:relative;width:min(100vw,560px);height:clamp(100px,17svh,150px);overflow:hidden;flex:none;}
+  .planet-window {position:relative;width:min(100vw,560px);height:clamp(100px,17svh,150px);overflow:hidden;flex:none;
+    mask-image:linear-gradient(to bottom,transparent 0%,#000 14%,#000 67%,transparent 100%),linear-gradient(to right,transparent 0%,#000 9%,#000 91%,transparent 100%);
+    mask-composite:intersect;
+  }
   .planet {position:absolute;width:135%;aspect-ratio:1;left:50%;top:20px;transform:translateX(-50%);border-radius:50%;background:#000;box-shadow:0 -6px 12px -4px #dce5ff,0 -17px 30px -8px #8493f2,0 -22px 48px -12px #454bb8,inset 0 8px 13px -4px #f4f6ff,inset 0 20px 24px -6px #6678c3,inset 0 35px 36px -12px #272e63;}
   .modules-stack {display:flex;flex-direction:column;gap:16px;}
   .top-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}

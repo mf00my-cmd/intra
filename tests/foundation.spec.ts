@@ -49,14 +49,21 @@ test('неверный пароль, заставка после входа и �
   await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
 
-  const cards = page.locator('.section-card');
-  await expect(cards).toHaveCount(4);
-  const a = await cards.nth(0).boundingBox();
-  const b = await cards.nth(1).boundingBox();
-  const c = await cards.nth(2).boundingBox();
-  expect(a?.y).toBe(b?.y);
-  expect(a?.x).toBe(c?.x);
-  expect(a!.y).toBeLessThan(c!.y);
+  const modules = page.getByRole('navigation', { name: 'Разделы', exact: true });
+  const cards = modules.locator('.module-card');
+  const vector = modules.getByRole('link', { name: 'Вектор', exact: true });
+  await expect(modules.getByRole('link')).toHaveCount(4);
+  await expect(cards).toHaveCount(3);
+  await expect(vector).toBeVisible();
+  const [a,b,c] = await Promise.all([0,1,2].map(i => cards.nth(i).boundingBox()));
+  const d = await vector.boundingBox();
+  expect(Math.abs(a!.y-b!.y)).toBeLessThan(1);
+  expect(Math.abs(a!.y-c!.y)).toBeLessThan(1);
+  expect(a!.x+a!.width).toBeLessThan(b!.x);
+  expect(b!.x+b!.width).toBeLessThan(c!.x);
+  expect(d!.y).toBeGreaterThan(a!.y+a!.height);
+  expect(Math.abs(d!.x-a!.x)).toBeLessThan(1);
+  expect(Math.abs(d!.x+d!.width-c!.x-c!.width)).toBeLessThan(1);
   for (const label of ['Заметки', 'Календарь', 'Материалы', 'Вектор', 'Архив']) {
     if (label === 'Архив') await page.getByRole('button', { name: 'Меню' }).click();
     await page.getByRole('link', { name: new RegExp('^' + label) }).click();
