@@ -4,6 +4,7 @@ import { availableQuestions } from '../../../lib/server/vector/initiatives';
 import { db } from '../../../lib/server/db';
 import { settings } from '../../../lib/server/vector/context';
 import { providerSettings } from '../../../lib/server/vector/provider';
+import { recent } from '../../../lib/server/library';
 
 const relative = (at: number | null): string | null => {
   if (!at) return null;
@@ -24,12 +25,23 @@ export const load: PageServerLoad = ({ cookies }) => {
     "SELECT max(CASE WHEN state='done' THEN updated_at END) AS at FROM vector_job"
   ).get() as { at: number | null } | undefined;
   const active = state.paused || !state.autonomy_at || !config.configured;
+
+  // «Продолжить»: реально недавно открытые записи, иначе — недавно изменённые.
+  const viewed = recent(true);
+  const source = viewed.length ? viewed : recent(false);
+  const recentItems = source.slice(0, 3).map((entry) => ({
+    id: entry.id,
+    title: entry.title.trim() || 'Без заголовка',
+    section: entry.section_id
+  }));
+
   return {
     ...previewData(cookies),
     vector: {
       questions: questions.length,
       status: active ? 'paused' : 'live',
       last: relative(Number(last?.at ?? 0)) ?? null
-    }
+    },
+    recent: recentItems
   };
 };
