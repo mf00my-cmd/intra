@@ -24,7 +24,17 @@ test('сигил Затмение сохраняет геометрию и ра�
   const tile = page.getByRole('link',{name:'Вектор',exact:true});
   const svg = tile.locator('svg');
   await expect(svg).toHaveAttribute('viewBox','0 0 120 120');
-  await expect(svg).toHaveAttribute('width','29');
+  await expect(svg).toHaveAttribute('width','44');
+  await expect(svg).toHaveAttribute('height','44');
+  const tiles = await page.getByRole('navigation',{name:'Разделы',exact:true}).getByRole('link').evaluateAll(elements=>elements.map(element=>{const r=element.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}));
+  expect(tiles).toHaveLength(4);
+  for(const box of tiles){expect(Math.abs(box.w-tiles[0].w)).toBeLessThan(1);expect(Math.abs(box.h-tiles[0].h)).toBeLessThan(1);}
+  expect(Math.abs(tiles[0].y-tiles[1].y)).toBeLessThan(1);
+  expect(Math.abs(tiles[2].y-tiles[3].y)).toBeLessThan(1);
+  expect(Math.abs(tiles[0].x-tiles[2].x)).toBeLessThan(1);
+  expect(Math.abs(tiles[1].x-tiles[3].x)).toBeLessThan(1);
+  expect(Math.abs(tiles[1].x-tiles[0].x-tiles[0].w-16)).toBeLessThan(1);
+  expect(Math.abs(tiles[2].y-tiles[0].y-tiles[0].h-16)).toBeLessThan(1);
   await expect(svg.locator('path[d="M60 41 V45"]')).toHaveCount(16);
   await expect(svg.locator('circle[cx="60"][cy="15"][r="1.6"]')).toHaveCount(5);
   await expect(svg.locator('path[d="M60 102 L35.3 26 L99.9 47 L20.1 47 L84.7 26Z"]')).toHaveCount(1);
