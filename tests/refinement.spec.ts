@@ -123,6 +123,12 @@ for (const width of [360, 393, 412]) {
     await page.getByRole('button', { name: 'Новая запись' }).click();
     const editor = page.getByRole('textbox', { name: 'Текст записи' });
     await expect(editor).toBeVisible();
+    await expect(page.getByRole('link',{name:'INTRA — главная',exact:true})).toHaveCount(1);
+    await expect(page.getByLabel('На шаг назад',{exact:true})).toHaveCount(1);
+    await expect(page.getByRole('button',{name:'Готово',exact:true})).toHaveCount(1);
+    await expect(page.locator('.shell > .top')).toHaveCount(0);
+    await expect(page.getByRole('navigation',{name:'Инструменты заметок'})).toHaveCount(0);
+    await expect(page.getByRole('banner')).toHaveCount(1);
     await page.getByRole('button', { name: 'Добавить вложение' }).click();
     const sources = page.getByRole('dialog', { name: 'Источник вложения' });
     await insideViewport(page, sources);
@@ -356,7 +362,7 @@ test('глобальный поиск находит тему, внутренн�
   await expect(page).toHaveURL('/notes');
   await expect(page.locator('.top .brand-horizon')).toHaveCount(0);
   const wordmark=page.getByRole('link',{name:'INTRA — главная'});
-  await expect(wordmark.locator('.brand')).toHaveCSS('letter-spacing','normal').catch(async()=>{await expect(wordmark.locator('.brand')).toHaveCSS('letter-spacing','0px');});
+  await expect(wordmark.locator('.brand')).toHaveCSS('letter-spacing',/^(normal|0px)$/);
   const catalog = page.getByRole('navigation', { name: 'Каталог тем' });
   await catalog.getByRole('button', { name: 'Новая тема' }).tap();
   const creation = page.getByRole('dialog', { name: 'Новая тема' });

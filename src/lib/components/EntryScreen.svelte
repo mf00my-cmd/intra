@@ -300,15 +300,17 @@
 
 <svelte:head><title>INTRA · {entryTitle(data.entry)}</title></svelte:head>
 <div class="entry-screen" class:writing-entry={editing}>
-  <div class="library-utilities entry-top">
+  <header class="library-utilities entry-top" aria-label="Навигация записи">
     {#if editing}
       <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
       {#if !conflict}<button class="quiet entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{:else}<span></span>{/if}
     {:else}
-      <a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'}</a>
+      <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
+      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
+      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />
     {/if}
-  </div>
+  </header>
 
   {#if editing}
     <label class="sr-only" for="entry-title">Заголовок записи</label>
@@ -346,7 +348,6 @@
       {#if data.entry.state !== 'trash'}<Connections object={{ kind: 'entry', id: data.entry.id }} />{/if}
       {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="pin" />{/if}
       {#if data.entry.state !== 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="restore" {afterState} />{/if}
-      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />
       {#if data.history}<a class="quiet" href={canonical}>Закрыть историю</a>{/if}
     </div>
     {#if status}<p role="status">{status}</p>{/if}
@@ -435,6 +436,12 @@
 {/if}
 
 <style>
+.entry-top {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;min-height:var(--intra-nav-height);border-bottom:1px solid var(--line);margin-bottom:20px;}
+.entry-top .internal-brand {display:flex;align-items:center;justify-content:center;min-height:48px;justify-self:center;}
+.entry-top .internal-brand .brand {font-size:24px;font-weight:750;letter-spacing:0;padding:0;line-height:1.1;}
+.entry-top .entry-back {width:48px;height:48px;justify-self:start;}
+.entry-top :global(.context-trigger) {justify-self:end;width:48px;height:48px;}
+
 .vector-command-sheet {margin:auto auto 0;padding:0;width:min(100%,520px);max-width:100%;max-height:min(78dvh,470px);border:1px solid #292929;border-bottom:0;border-radius:24px 24px 0 0;background:#101010;box-sizing:border-box;}
 .vector-command-sheet::backdrop {background:rgb(0 0 0 / .78);}
 .vector-command-content {padding:12px 20px max(20px,env(safe-area-inset-bottom));}

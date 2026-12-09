@@ -9,6 +9,8 @@
   import type { LayoutProps } from './$types';
   let { children, data }: LayoutProps = $props();
   let home = $derived(page.url.pathname === '/');
+  // EntryScreen owns its header and navigation in both reading and writing modes.
+  let entryRoute = $derived(page.route.id === '/(private)/entry/[id]');
   let visited = $state(false);
   let topicNavigation = $derived(page.data.topicNavigation);
   let menu = $state<HTMLDialogElement>();
@@ -46,8 +48,8 @@
 </script>
 
 {#if !locking}
-<div class="shell" class:home-shell={home}>
-  <header class="top">
+<div class="shell" class:home-shell={home} class:entry-shell={entryRoute}>
+  {#if !entryRoute}<header class="top">
     {#if home}
       <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
     {:else}
@@ -91,10 +93,10 @@
         {/if}
       </div>
     </dialog>
-  </header>
+  </header>{/if}
 
   <main class="workspace">
-    {#if topicNavigation || page.url.pathname === '/notes'}
+    {#if !entryRoute && (topicNavigation || page.url.pathname === '/notes')}
       <nav class="topic-tools" aria-label="Инструменты заметок">
         <a class="icon-button topic-search" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'} aria-label={page.data.topic ? 'Поиск в теме' : 'Поиск'}><Icon name="search" /></a>
         {#if topicNavigation}
@@ -110,6 +112,7 @@
 {/if}
 
 <style>
+  .entry-shell .workspace {padding-top:0;}
   .topic-tools {display:flex;align-items:center;gap:16px;margin-bottom:16px;}
   .topic-search {width:48px;height:48px;flex-shrink:0;}
   .top .icon-button {width:48px;height:48px;}
