@@ -1,7 +1,7 @@
 <script lang="ts">
   // ВАРИАНТ A — «Индекс».
   // Вектор — ядро и подсвечивается только при реальном сигнале.
-  // Внизу — «Продолжить»: реальные недавние записи.
+  // Значок убран: состояние показывает точка рядом со статусом.
   import '../../../lib/design/tokens.css';
   import '../../../lib/design/base.css';
   import Icon from '../../../lib/components/Icon.svelte';
@@ -48,10 +48,12 @@
 
     {#if vector}
       <a class="lead" class:claim={attention} href={vector.href} aria-label="Вектор">
-        <span class="lead-sigil" aria-hidden="true"><Icon name="vector" size={30} /></span>
         <span class="lead-main">
           <span class="lead-name">Вектор</span>
-          <span class="lead-state">{vectorState}</span>
+          <span class="lead-state">
+            <span class="dot" class:on={attention} aria-hidden="true"></span>
+            {vectorState}
+          </span>
         </span>
         <span class="lead-go" aria-hidden="true">→</span>
       </a>
@@ -67,22 +69,6 @@
         </a>
       {/each}
     </nav>
-
-    {#if data.recent.length}
-      <section class="resume" aria-label="Продолжить">
-        <h2 class="ds-label">Продолжить</h2>
-        <ul>
-          {#each data.recent as entry (entry.id)}
-            <li>
-              <a href={'/entry/' + entry.id}>
-                <span class="resume-title">{entry.title}</span>
-                <span class="resume-go" aria-hidden="true">→</span>
-              </a>
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
   </div>
 </div>
 
@@ -116,7 +102,7 @@
     color: var(--ink-1);
   }
 
-  /* Вектор — ядро. В покое строгий, при сигнале — золотая рамка. */
+  /* Вектор — ядро. В покое строгий, при сигнале — светлая рамка. */
   .lead {
     display: flex;
     align-items: center;
@@ -127,14 +113,13 @@
     border-radius: var(--radius-m);
     background: var(--surface-1);
     text-decoration: none;
-    transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+    transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
   }
   .lead.claim {
-    border-color: color-mix(in srgb, var(--signal) 55%, transparent);
-    background: color-mix(in srgb, var(--signal) 7%, var(--surface-1));
+    border-color: #6a6a6a;
+    background: #131313;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 0 0 1px rgb(255 255 255 / 0.04);
   }
-  .lead-sigil { color: var(--ink-2); flex: none; display: grid; place-items: center; }
-  .lead.claim .lead-sigil { color: var(--signal); }
   .lead-main { display: grid; gap: var(--space-2); min-width: 0; flex: 1; }
   .lead-name {
     font-size: clamp(1.9rem, 9vw, 2.7rem);
@@ -143,16 +128,26 @@
     line-height: 1;
     color: var(--ink-1);
   }
-  .lead-state { font-size: var(--text-small); color: var(--ink-3); }
-  .lead.claim .lead-state { color: var(--signal); font-weight: 550; }
+  .lead-state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-small);
+    color: var(--ink-3);
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-4); flex: none; }
+  .dot.on { background: #e6e6e6; box-shadow: 0 0 0 3px rgb(255 255 255 / 0.1); }
+  .lead.claim .lead-state { color: var(--ink-1); }
   .lead-go { font-size: 1.35rem; color: var(--ink-2); flex: none; }
+  .lead.claim .lead-go { color: var(--ink-1); }
 
-  .index { display: grid; }
+  .index { display: grid; flex: 1; grid-auto-rows: 1fr; }
   .item {
     display: grid;
     grid-template-columns: 30px minmax(0, 1fr) auto 20px;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-3);
+    min-height: 64px;
     padding-block: var(--space-4);
     border-top: 1px solid var(--line-hair);
     text-decoration: none;
@@ -172,19 +167,4 @@
   .meta { font-size: var(--text-micro); color: var(--ink-4); text-align: right; white-space: nowrap; }
   .go { color: var(--ink-4); justify-self: end; transition: transform var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
   .item:hover .go { color: var(--ink-1); transform: translateX(2px); }
-
-  /* Продолжить — в нижнем поле, как возврат к работе. */
-  .resume { margin-top: auto; padding-top: clamp(var(--space-6), 10svh, var(--space-8)); }
-  .resume h2 { margin-bottom: var(--space-2); }
-  .resume ul { list-style: none; margin: 0; padding: 0; }
-  .resume li { border-top: 1px solid var(--line-hair); }
-  .resume li:last-child { border-bottom: 1px solid var(--line-hair); }
-  .resume a {
-    display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
-    min-height: 52px; text-decoration: none; color: var(--ink-2);
-  }
-  .resume-title { font-size: var(--text-small); overflow-wrap: anywhere; }
-  .resume-go { color: var(--ink-4); flex: none; }
-  .resume a:hover { color: var(--ink-1); }
-  .resume a:hover .resume-go { color: var(--ink-1); }
 </style>
