@@ -160,6 +160,18 @@ for (const width of [360, 393, 412]) {
     await page.getByLabel('Заголовок записи').fill('Наблюдение ' + width);
     await expect(page.getByRole('status')).toHaveText('Сохранено');
     if (width === 393) await shot(page, 'editor');
+    await page.getByRole('button', {name:'Вектор',exact:true}).click();
+    const commands = page.getByRole('dialog',{name:'Что сделать?'});
+    await insideViewport(page,commands);
+    await expect(commands.getByRole('textbox',{name:'Поручение Вектору'})).toBeDisabled();
+    await expect(commands.getByRole('button',{name:'Улучшить текст',exact:true})).toBeEnabled();
+    for (const label of ['Выделить главное','Структурировать','Сформировать задачи','Проанализировать']) {
+      await expect(commands.getByRole('button',{name:label,exact:true})).toBeDisabled();
+    }
+    if (width === 393) await shot(page,'editor-vector-sheet');
+    await commands.getByRole('button',{name:'Закрыть',exact:true}).click();
+    await expect(commands).not.toBeVisible();
+    await expect(editor).toHaveText('Новый текст');
     await page.getByRole('button', { name: 'Готово' }).click();
     await expect(page.getByRole('heading', { name: 'Наблюдение ' + width })).toBeVisible();
     await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
