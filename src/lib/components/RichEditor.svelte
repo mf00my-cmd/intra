@@ -8,8 +8,8 @@
   import { entryPath, entryTitle } from '../library/model';
   import type { EntrySummary } from '../library/model';
 
-  let { document, editing = false, onChange, entryId = '', readSearch = '', onUploading }: {
-    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string; onUploading?: (pending: boolean) => void;
+  let { document, editing = false, onChange, entryId = '', readSearch = '', onUploading, onVoice, voiceActive = false, onVector }: {
+    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string; onUploading?: (pending: boolean) => void; onVoice?:()=>void; voiceActive?:boolean; onVector?:()=>void;
   } = $props();
 
   let host: HTMLDivElement;
@@ -233,9 +233,10 @@
   <div class="editor-tools">
     <button class="icon-button" type="button" aria-label="Форматирование" aria-expanded={toolbar}
       onclick={() => { toolbar = !toolbar; if (!toolbar) linkPanel = false; }}><Icon name="more" size={19} /></button>
-    <Attachments onPending={onUploading} insert={(asset) => {
+    <Attachments onPending={onUploading} {onVoice} {voiceActive} insert={(asset) => {
       editor?.chain().focus().insertContent([asset, { type: 'paragraph' }]).run();
     }} />
+    {#if onVector}<button type="button" class="editor-vector" onclick={onVector}><Icon name="vector" size={22}/>Вектор</button>{/if}
     {#if toolbar}
       <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
         {#each actions as [id, label, caption]}
@@ -290,3 +291,8 @@
   {#if editing && blank && !composing}<span class="editor-hint" aria-hidden="true">Начните писать…</span>{/if}
   <div class="rich-content" class:editing bind:this={host}></div>
 </div>
+
+<style>
+.editor-tools {gap:12px;align-items:center;}
+.editor-vector {margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;border:0;background:transparent;color:#BAA578;font:inherit;}
+</style>
