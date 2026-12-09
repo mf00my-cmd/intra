@@ -156,6 +156,8 @@ for (const width of [360, 393, 412]) {
     const sortDialog = page.getByRole('dialog', { name: 'Сортировка тем' });
     await insideViewport(page, sortDialog);
     await expect(sortDialog.getByRole('searchbox')).toHaveCount(0);
+    await expect(sortDialog.getByRole('button',{name:'По количеству подтем'})).toHaveCount(0);
+    await expect(sortDialog.locator('.intra-choice-list > button')).toHaveCount(5);
     await sortDialog.getByRole('button', { name: 'По названию' }).click();
     await sortDialog.getByRole('button', { name: /Сменить направление/ }).click();
     await sortDialog.getByRole('button', { name: 'Готово' }).click();
@@ -558,8 +560,6 @@ test('сортировка ветки сохраняет ручной поряд
   await page.reload();
   await page.getByRole('button', { name: 'Дерево подтем' }).tap();
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
-  await choose('По количеству подтем');
-  await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
   await choose('По дате создания');
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
   await choose('По последней активности');
@@ -579,5 +579,6 @@ test('сортировка ветки сохраняет ручной поряд
   await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
   expect(recent).not.toBe(shared);
   await tree.getByRole('button', { name: 'Сортировка тем', exact: true }).tap();
+  await sort.getByRole('button',{name:'По названию',exact:true}).tap();
   await shot(page, 'topic-sort-panel');
 });

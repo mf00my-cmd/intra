@@ -18,7 +18,6 @@
     ['created', 'По дате создания'],
     ['activity', 'По последней активности'],
     ['notes', 'По количеству записей'],
-    ['topics', 'По количеству подтем'],
     ['name', 'По названию']
   ] as const;
   type SortMode = typeof modes[number][0];
@@ -69,7 +68,7 @@
       }
       if (sortMode === 'name') return sign * collator.compare(a.item.name, b.item.name);
       const field = sortMode === 'created' ? 'created_at' : sortMode === 'activity' ? 'activity_at' :
-        sortMode === 'notes' ? 'note_count' : 'topic_count';
+        'note_count';
       const first = a.item[field];
       const second = b.item[field];
       if (first == null || second == null) return Number(first == null) - Number(second == null);
@@ -80,7 +79,7 @@
   function readSort() {
     try {
       const saved = JSON.parse(localStorage.getItem(sortKey) ?? '{}');
-      if (modes.some(([mode]) => mode === saved.mode)) sortMode = saved.mode;
+      sortMode = modes.some(([mode]) => mode === saved.mode) ? saved.mode : 'manual';
       descending = saved.descending === true;
     } catch { /* Optional local preference. */ }
   }
@@ -191,23 +190,28 @@
   <nav class="topic-index" aria-label="Каталог тем">{@render tree()}</nav>
 {/if}
 
-<dialog class="context-popup topic-sort" bind:this={sortDialog} aria-label="Сортировка тем">
-  <div class="tree-controls">
-    <h2>Сортировка тем</h2>
-    <button type="button" class="icon-button tree-control sort-direction" class:descending
-      aria-label={descending ? 'По убыванию. Сменить направление' : 'По возрастанию. Сменить направление'}
-      title={descending ? 'По убыванию' : 'По возрастанию'}
-      onclick={() => rememberSort(sortMode, !descending)}><Icon name="sort-direction" size={18} /></button>
-  </div>
-  <div class="context-options" aria-label="Режим сортировки">
-    {#each modes as [mode, label] (mode)}
-      <button type="button" aria-pressed={sortMode === mode} onclick={() => rememberSort(mode, descending)}>
-        {label}{#if sortMode === mode}<Icon name="check" size={16} />{/if}
+<dialog class="intra-choice-sheet" bind:this={sortDialog} aria-label="Сортировка тем"
+  onclick={(event) => { if (event.target === sortDialog) sortDialog?.close(); }}>
+  <div class="intra-choice-content">
+    <div class="intra-choice-handle" aria-hidden="true"></div>
+    <header class="intra-choice-heading"><h2>Сортировка тем</h2>
+      <button type="button" class="intra-choice-close" aria-label="Закрыть сортировку" onclick={() => sortDialog?.close()}><Icon name="close" size={20} /></button>
+    </header>
+    <div class="intra-choice-list" aria-label="Режим сортировки">
+      {#each modes as [mode, label] (mode)}
+        <button type="button" aria-pressed={sortMode === mode} onclick={() => rememberSort(mode, descending)}>
+          <span>{label}</span><span class="intra-choice-indicator" aria-hidden="true">{#if sortMode === mode}<Icon name="check" size={18} />{/if}</span>
+        </button>
+      {/each}
+    </div>
+    <div class="intra-choice-direction">
+      <button type="button" class="intra-choice-order" aria-pressed={descending}
+        aria-label={descending ? 'По убыванию. Сменить направление' : 'По возрастанию. Сменить направление'}
+        onclick={() => rememberSort(sortMode, !descending)}>
+        <span>Порядок</span><span class="intra-choice-order-value">{descending ? 'По убыванию' : 'По возрастанию'}<Icon name="sort-direction" size={18} /></span>
       </button>
-    {/each}
-  </div>
-  <div class="library-utilities popup-buttons">
-    <button type="button" class="quiet" onclick={() => sortDialog?.close()}>Готово</button>
+    </div>
+    <button type="button" class="intra-choice-done" onclick={() => sortDialog?.close()}>Готово</button>
   </div>
 </dialog>
 
