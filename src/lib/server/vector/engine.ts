@@ -9,7 +9,7 @@ import { analyticKinds, origins, type SourceRef } from '../../library/vector';
 import { analysisSpec, contextPreview, hash, pinVersion, providerSources, readVectorSource, revisitQuestion, settings, sourceKey, type AnalysisSpec, type VectorFragment } from './context';
 import { buildPublicQuery,publicIntent,publicVocabulary } from './public-query';
 import { indexNextEmbedding } from './embeddings';
-import { qualitySignals } from './quality';
+import { qualitySignals, scopedErrorSignals } from './quality';
 import { editorialHistory } from './editorial';
 import { queueResearch, researchTopics, processResearch, priorResearch } from './research';
 import { scheduleAutonomy } from './autonomy';
@@ -461,6 +461,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const cutoff = now;
     const scopedKeys=new Set(sources.map(({source})=>sourceKey(source)));
     const priorCandidates = autonomous || only ? priorUnderstanding(sources.map(({source})=>source),cutoff).filter(item=>!only || db().prepare('SELECT source_kind,source_id FROM vector_dependency WHERE result_version=?').all(item.version).every(ref=>scopedKeys.has(String(ref.source_kind)+':'+String(ref.source_id)))) : [];
+    const errorSignals = autonomous || only ? scopedErrorSignals(sources.filter(fragment=>fragment.mode==='full').map(({source})=>source),cutoff) : [];
     const packetized=preview.packetized;
     // Long entries are extracted packet by packet; never repeat their entire raw text in analysis.
     const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:packetized?[]:providerSources(sources)};
@@ -477,6 +478,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       critique:' limitations и editorial.reason до 340 знаков. Возвращай массив against даже без возражений.'
     };
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
+       (errorSignals.length && role!=='extract' ? ' Владелец отметил ошибку в прежнем анализе этих источников. Это сигнал для повторной проверки, не доказательство ложности. Проверь основания, противоречия и альтернативы; явно укажи неопределённость. Не выдумывай причину ошибки.' : '') +
        (config.controlled && role==='critique' ? ' При accept=false добавь defer:true только для проверяемой перспективной гипотезы с недостатком данных, а не для ошибки или опровергнутого вывода.' : '') +
        (only && role==='analyse' ? ' priorUnderstanding содержит прошлые выводы и неподтверждённые гипотезы: не считай их фактами; проверяй новыми первичными свидетельствами.' : '') +
       (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '') + replyRules + fieldLimits[role];
