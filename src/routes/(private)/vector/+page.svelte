@@ -415,11 +415,9 @@
     <article class="edition-story" data-importance={level}>
       <a href={'/vector/item/'+item.id}>
         <p class="task-meta">{kindLabels[item.kind]} · <time datetime={new Date(item.updated_at).toISOString()}>{date(item.updated_at)}</time>
-           · {importance[level]} важность</p>
+           {#if level!=='ordinary'} · {importance[level]} важность{/if}</p>
         <h3>{item.title}</h3>
-        {#if item.payload.subject}<p class="edition-subject">{item.payload.subject}</p>{/if}
         {#if item.payload.summary}<p>{item.payload.summary}</p>{/if}
-        {#if item.payload.significance}<p class="edition-significance">{item.payload.significance}</p>{/if}
         {#if data.tab==='history' && !item.edition}<small>Предыдущая редакция</small>{/if}
         {#if item.sourceCount && !item.unavailable && !item.scrubbed}<small>Источники · {item.sourceCount}</small>{/if}
       </a>
@@ -434,12 +432,11 @@
 <style>
 .edition-status{margin-block:.8rem 1.4rem}.edition-status>div{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .edition-status progress{display:block;width:100%;height:.2rem;accent-color:#aaa}
-.edition-story{margin-block:1rem;border-top:1px solid #292929;border-inline-start:1px solid transparent}
-.edition-story[data-importance=elevated]{border-inline-start-color:#b28e56}
-.edition-story[data-importance=critical]{border-inline-start-color:#af6666}
-.edition-story>a{display:block;padding:1rem .75rem;text-decoration:none;color:inherit;overflow-wrap:anywhere}
+.edition-story{margin-block:16px 24px;border:0;border-radius:16px;background:#0b0b0b;overflow:hidden}
+.edition-story[data-importance=elevated],.edition-story[data-importance=critical]{box-shadow:inset 2px 0 #BAA578}
+.edition-story>a{display:block;padding:20px 16px;text-decoration:none;color:inherit;overflow-wrap:anywhere}
 .edition-story h3{text-transform:none;font-size:clamp(1.25rem,5.3vw,1.85rem);line-height:1.13;margin:.55rem 0}
-.edition-story p{margin-block:.55rem}.edition-story small{color:#aaa}.edition-subject{font-weight:650}.edition-significance{color:#bbb}
+.edition-story p{margin-block:.55rem;line-height:1.5}.edition-story a>p:not(.task-meta){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.edition-story small{color:#aaa}.edition-subject{font-weight:650}.edition-significance{color:#bbb}
 @media(prefers-reduced-motion:reduce){progress:indeterminate{visibility:hidden}}
 
 .vector-primary-nav{display:flex;align-items:baseline;gap:24px;margin:0 0 24px;min-height:48px}
