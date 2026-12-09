@@ -173,7 +173,16 @@ test('мобильный редактор, локальный черновик �
   await expect(field.getByRole('heading', { name: 'Прилив' })).toBeVisible();
   await expect(page.getByRole('status')).toHaveText('Сохранено');
   await screenshot(page, 'editor');
-  await page.getByRole('button', { name: 'Готово' }).click();
+  const dock = page.locator('.editor-dock');
+  const done = page.getByRole('button', { name: 'Готово' });
+  await expect(dock).toBeVisible();
+  await expect.poll(async () => {
+    const panel = await dock.boundingBox();
+    const button = await done.boundingBox();
+    return !!panel && !!button && panel.y >= button.y + button.height;
+  }).toBe(true);
+  await done.click({ trial: true });
+  await done.click();
   await expect(page.getByRole('heading', { name: 'Дневник на побережье' })).toBeVisible();
   await page.getByRole('button', { name: /^Действия «Дневник/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Поиск в записи' }).click();
