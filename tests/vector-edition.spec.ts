@@ -36,7 +36,9 @@ for(const width of [360,393,412])test('единая лента и архив п�
   await expect(page.getByText('Интерпретация сохранена.')).toBeVisible();
   await page.getByRole('button',{name:'Учтено'}).click();
   await expect(page.getByRole('link',{name:new RegExp('Синтетический риск · '+width)})).toHaveCount(0);
-  await page.getByRole('link',{name:'История',exact:true}).click();
+  await page.getByRole('button',{name:'Меню',exact:true}).click();
+  await page.getByRole('dialog',{name:'Меню INTRA'}).getByRole('link',{name:'История работы',exact:true}).click();
+  await expect(page).toHaveURL(/tab=history$/);
   await expect(page.getByText('Синтетический риск · '+width)).toBeVisible();
   await expect(page.getByText('Синтетическая старая карточка · '+width)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
