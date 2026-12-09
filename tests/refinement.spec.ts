@@ -128,8 +128,9 @@ for (const width of [360, 393, 412]) {
     await expect(page.getByRole('button',{name:'Готово',exact:true})).toHaveCount(1);
     await expect(page.locator('.shell > .top')).toHaveCount(0);
     await expect(page.getByRole('navigation',{name:'Инструменты заметок'})).toHaveCount(0);
-    await expect(page.getByRole('banner')).toHaveCount(1);
-    await expect(page.getByRole('banner').getByRole('button',{name:'Меню',exact:true})).toHaveCount(0);
+    await expect(page.locator('header.entry-top')).toHaveCount(1);
+    await expect(page.locator('header.entry-top')).toBeVisible();
+    await expect(page.locator('header.entry-top').getByRole('button',{name:'Меню',exact:true})).toHaveCount(0);
     await expect(page.locator('.entry-top .context-trigger')).toHaveCount(0);
     const editorBrand=await page.getByRole('link',{name:'INTRA — главная',exact:true}).boundingBox();
     expect(Math.abs(editorBrand!.x+editorBrand!.width/2-width/2)).toBeLessThan(2);
@@ -187,7 +188,11 @@ for (const width of [360, 393, 412]) {
     await expect(page.getByRole('link',{name:'INTRA — главная',exact:true})).toHaveCount(1);
     await expect(page.locator('.entry-top .context-trigger')).toHaveCount(0);
     await expect(page.locator('.entry-context-actions .context-trigger')).toBeVisible();
+    await expect(page.locator('header.entry-top')).toHaveCount(1);
+    const readingBrand=await page.getByRole('link',{name:'INTRA — главная',exact:true}).boundingBox();
+    expect(Math.abs(readingBrand!.x+readingBrand!.width/2-width/2)).toBeLessThan(2);
     await expect(page.getByRole('button',{name:'Готово',exact:true})).toHaveCount(0);
+    if (width===393) await shot(page,'editor-reading-single-header');
     await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
     await expect(editor).toHaveText('Новый текст');
     await expect(hint).toHaveCount(0);

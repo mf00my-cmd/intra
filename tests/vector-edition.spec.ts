@@ -40,6 +40,8 @@ for(const width of [360,393,412])test('единая лента и архив п�
   await page.getByRole('button',{name:'Сохранить',exact:true}).click();
   await expect(page.getByText('Интерпретация сохранена.')).toBeVisible();
   await page.getByRole('button',{name:'Учтено'}).click();
+  await expect(page).toHaveURL(/\/vector$/);
+  await expect(page.getByRole('link',{name:'Открытия',exact:true})).toBeVisible();
   await expect(page.getByRole('link',{name:new RegExp('Синтетический риск · '+width)})).toHaveCount(0);
   await page.getByRole('button',{name:'Меню',exact:true}).click();
   if(width===393 && process.env.INTRA_EDITION_SCREENS) await page.screenshot({path:join(process.env.INTRA_EDITION_SCREENS,'vector-menu.png'),scale:'css'});
