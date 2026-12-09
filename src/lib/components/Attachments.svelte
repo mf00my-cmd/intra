@@ -86,8 +86,8 @@
 </script>
 
 <div class="attachment-picker">
-  <button class="quiet" type="button" aria-label="Добавить вложение" aria-haspopup="dialog" onclick={() => source?.showModal()}>
-    <Icon name="plus" size={18} /> Добавить
+  <button class="icon-button attachment-trigger" type="button" aria-label="Добавить вложение" aria-haspopup="dialog" onclick={() => source?.showModal()}>
+    <Icon name="clip" size={23} />
   </button>
   <input hidden type="file" accept="image/*,video/*" multiple bind:this={gallery} onchange={pick} />
   <input hidden type="file" accept="image/*" capture="environment" bind:this={photo} onchange={pick} />
