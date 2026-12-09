@@ -42,7 +42,16 @@
   let selection = $state<{start:number;length:number}>();
   let preview = $state<{digest:string;truncated:boolean;privacyExcluded?:boolean;packetized?:boolean;fragments:{key:string;title:string;content:string;reason?:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
   let staged = $state<{root:SourceRef;question:string;scope:'targeted'|'expanded';selected:{source:SourceRef;start:number;length:number}[]}>();
-  const choices = $derived(found ?? data.sources);
+  let sourceKind = $state<'entry'|'section'|'all'>('all');
+  const choices = $derived((found ?? data.sources).filter(item=>data.tab!=='run' || sourceKind==='all' || item.kind===sourceKind));
+  function chooseKind(kind:'entry'|'section'|'all') {
+    sourceKind=kind;
+    activeChoice=undefined;source=undefined;selection=undefined;preview=undefined;staged=undefined;confirmed=false;found=undefined;search='';
+  }
+  $effect(()=>{
+    data.tab;
+    untrack(()=>{preview=undefined;staged=undefined;confirmed=false;});
+  });
   let title = $state('');
   let summary = $state('');
   let profileType = $state('person');
@@ -58,6 +67,7 @@
   }
   async function select(ref:SourceRef) {
     activeChoice = ref;
+    if(data.tab==='run')sourceKind=ref.kind==='entry'||ref.kind==='section'?ref.kind:'all';
     source = undefined;
     selection = undefined;
     preview = undefined;
@@ -107,7 +117,7 @@
   }
   function launch() {
     void perform(async () => {
-      if (!preview || !staged) return;
+      if (!preview || !staged || !confirmed || data.tab!=='run') return;
       await vectorAction({action:'enqueue',spec:staged,digest:preview.digest});
       preview = undefined;
       message = 'Задание добавлено в очередь.';
@@ -298,8 +308,15 @@
       <button class="quiet" onclick={() => invalidateAll()}>Обновить состояние</button>
     </section>{/if}
   {/if}
-  {#if data.tab!=='settings'}<section class="library-block vector-context">
-    <h2>{data.tab==='run'?'Новый анализ':'Разрешения источников'}</h2>
+  {#if data.tab!=='settings' && (data.tab!=='run' || !preview)}<section class="library-block vector-context">
+    <h2>{data.tab==='run'?'Что изучим?':'Разрешения источников'}</h2>
+    {#if data.tab==='run'}
+      <div class="analysis-types" aria-label="Тип источника">
+        <button type="button" aria-pressed={sourceKind==='entry'} disabled={busy} onclick={()=>chooseKind('entry')}><Icon name="notes" size={24}/>Запись</button>
+        <button type="button" aria-pressed={sourceKind==='section'} disabled={busy} onclick={()=>chooseKind('section')}><Icon name="other" size={24}/>Тема</button>
+        <button type="button" aria-pressed={sourceKind==='all'} disabled={busy} onclick={()=>chooseKind('all')}>Все источники</button>
+      </div>
+    {/if}
     {#if data.tab==='run' && (!data.available || !data.settings.external)}
       <p class="library-empty">Для запуска настройте провайдера и разрешите передачу данных.</p>
       <a class="quiet" href="?tab=settings">Открыть настройки</a>
@@ -344,28 +361,31 @@
             </label>
             {#if selection}<p>Выбрано знаков: {selection.length}</p>{/if}
           {/if}
-          <button class="quiet" disabled={busy}>Проверить контекст</button>
+          <button class="quiet strong analysis-continue" disabled={busy}>Проверить контекст</button>
         </form>
       {/if}
     {/if}
   </section>
   {/if}
-  {#if preview}<section class="library-block">
+  {#if data.tab==='run' && preview}<section class="library-block analysis-review">
     <h2>Контекст для передачи</h2>
+    <button class="back" type="button" disabled={busy} onclick={()=>{preview=undefined;staged=undefined;confirmed=false;}}><Icon name="back" size={17}/>Изменить выбор</button>
+    {#if data.controlled}<p class="task-meta">Доступно сегодня: {data.controlled.dailyRemaining.toFixed(2)} ₽ · остаток испытания: {data.controlled.trialRemaining.toFixed(2)} ₽. Это ограничения бюджета, не оценка стоимости анализа.</p>{/if}
+    <p>{preview.fragments.length} фрагментов для передачи</p>
     {#if preview.packetized}<p class="task-meta">Извлечение по {preview.fragments.length} фрагментам. При достижении бюджета потребуется ручное продолжение.</p>{/if}
     {#if preview.privacyExcluded}<p class="task-meta">Некоторые сведения исключены правилами приватности.</p>{/if}
     {#if preview.truncated}<p class="task-meta">Контекст неполон: часть сведений не включена.</p>{/if}
     {#if staged?.question}<p><strong>Вопрос</strong> · {staged.question}</p>{/if}
     {#each preview.fragments as fragment (fragment.key)}
-      <article class="vector-card"><strong>{fragment.key} · {fragment.title || 'Без заголовка'}</strong>
+      <details class="vector-card vector-disclosure analysis-fragment"><summary><strong>{fragment.title || 'Без заголовка'}</strong> · {fragment.key}</summary>
         <small>{privacyLabels[fragment.mode]}{fragment.when ? ' · '+date(fragment.when):''}</small>
         {#if fragment.reason}<small>{fragment.reason}</small>{/if}
         {#if fragment.content}<p class="vector-summary">{fragment.content}</p>{/if}
         {#each fragment.events as event}<small>{event}</small>{/each}
-      </article>
+      </details>
     {/each}
     <label class="vector-consent"><input type="checkbox" bind:checked={confirmed} /> Передать показанные сведения провайдеру для этого анализа</label>
-    <button class="quiet" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={() => { launch(); confirmed=false; }}>{data.controlled?'Добавить в очередь':'Запустить анализ'}</button>
+    <button class="quiet strong analysis-continue" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={launch}>{data.controlled?'Добавить в очередь':'Запустить анализ'}</button>
   </section>{/if}
 {:else}
   {#if data.tab==='new'}
@@ -432,4 +452,12 @@
 .vector-live small,.vector-question-label{color:#BAA578}
 .vector-answer{background:#E7DCC6;color:#17140f;border-radius:999px;min-height:48px;padding:12px 20px;list-style:none;text-align:center;font-weight:650;cursor:pointer}
 .vector-answer::-webkit-details-marker{display:none}
+
+.analysis-types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.analysis-types button{display:flex;align-items:center;gap:12px;min-height:62px;padding:12px;border:1px solid #252525;border-radius:16px;background:#090909;color:#eee;font:inherit;text-align:left}
+.analysis-types button:last-child{grid-column:1/-1;min-height:48px}
+.analysis-types button[aria-pressed=true]{border-color:#BAA578;color:#E7DCC6}
+.analysis-continue{min-height:48px;width:100%;margin-top:12px}
+.analysis-review .back{border:0;background:transparent;font:inherit;color:#aaa}
+.analysis-fragment summary{cursor:pointer;min-height:44px;align-content:center;overflow-wrap:anywhere}
 </style>
