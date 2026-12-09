@@ -63,7 +63,8 @@ test('неверный пароль, заставка после входа и �
     if (label === 'Задачи') await expect(page.getByRole('navigation', { name: 'Вид календаря' })).toBeVisible();
     else await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
     if (label === 'Архив') await expect(page.getByRole('navigation', { name: 'Хранилище' })).toBeVisible();
-    await page.getByRole('link', { name: 'Главная', exact: true }).click();
+    await page.getByRole('link', { name: 'INTRA — главная', exact: true }).click();
+    await expect(page).toHaveURL('/');
   }
   await page.getByRole('button', { name: 'Меню' }).click();
   await page.getByRole('button', { name: 'Заблокировать' }).click();
