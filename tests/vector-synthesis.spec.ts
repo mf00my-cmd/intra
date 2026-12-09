@@ -260,7 +260,12 @@ test('архивный синтез хранит профиль и прогно�
       await page.goto('/vector/item/'+profile.id);
       await expect(page.getByRole('heading',{name:'Текущее понимание'})).toBeVisible();
       await expect(page.getByRole('heading',{name:'Стратегии взаимодействия'})).toBeVisible();
-      await expect(page.getByRole('heading',{name:'Первичные источники'})).toBeVisible();
+      const evidence=page.locator('details#primary');
+      await expect(evidence.locator('summary')).toContainText('Свидетельства');
+      await expect(evidence).not.toHaveAttribute('open','');
+      await evidence.locator('summary').click();
+      await expect(evidence.locator('blockquote').first()).toBeVisible();
+      await expect(evidence.locator('a').first()).toHaveAttribute('href',/\/entry\//);
       await expect(page.getByRole('heading',{name:'Научные основания'})).toHaveCount(0);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (process.env.INTRA_PROFILE_SCREENS) {
