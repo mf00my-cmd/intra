@@ -56,9 +56,12 @@
       <div class="top-leading"><button type="button" class="icon-button" aria-label="На шаг назад" onclick={goBack}><Icon name="back" size={17} /></button></div>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
     {/if}
-    <div class="top-actions">
+    <div aria-hidden="true"></div>
+  </header>{/if}
+  {#if !entryRoute}
+    <div class="global-menu-actions">
       <button class="icon-button menu-button" type="button" aria-label="Меню" aria-haspopup="dialog"
-        onclick={() => menu?.showModal()}><Icon name="more" /></button>
+        onclick={() => menu?.showModal()}><Icon name="more" size={20} /></button>
     </div>
     <dialog class="main-drawer" bind:this={menu} aria-label="Меню INTRA" onclick={(event) => {
       if (event.target === menu) menu?.close();
@@ -93,7 +96,7 @@
         {/if}
       </div>
     </dialog>
-  </header>{/if}
+  {/if}
 
   <main class="workspace">
     {#if !entryRoute && (topicNavigation || page.url.pathname === '/notes')}
@@ -113,6 +116,9 @@
 
 <style>
   .entry-shell .workspace {padding-top:0;}
+  .shell:not(.entry-shell) .workspace {padding-bottom:calc(88px + env(safe-area-inset-bottom));}
+  .global-menu-actions {position:fixed;right:max(16px,calc((100vw - 860px) / 2));bottom:max(12px,env(safe-area-inset-bottom));z-index:5;}
+  .global-menu-actions .menu-button {width:48px;height:48px;border:1px solid #252525;border-radius:50%;background:#0b0b0b;color:#ddd;}
   .topic-tools {display:flex;align-items:center;gap:16px;margin-bottom:16px;}
   .topic-search {width:48px;height:48px;flex-shrink:0;}
   .top .icon-button {width:48px;height:48px;}

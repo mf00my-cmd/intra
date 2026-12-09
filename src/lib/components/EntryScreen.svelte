@@ -299,16 +299,16 @@
 </script>
 
 <svelte:head><title>INTRA · {entryTitle(data.entry)}</title></svelte:head>
-<div class="entry-screen" class:writing-entry={editing}>
+<div class="entry-screen" class:writing-entry={editing} class:reading-entry={!editing}>
   <header class="library-utilities entry-top" aria-label="Навигация записи">
     {#if editing}
       <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
       {#if !conflict}<button class="quiet entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{:else}<span></span>{/if}
     {:else}
-      <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
+      <a class="icon-button entry-back" href={back} aria-label={data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'} title="На шаг назад"><Icon name="back" size={17} /></a>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
-      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />
+      <span aria-hidden="true"></span>
     {/if}
   </header>
 
@@ -412,6 +412,11 @@
       <section class="library-block"><h2>Связанные записи</h2><EntryList items={data.related} sections={data.sections} /></section>
     {/if}
   {/if}
+  {#if !editing}
+    <div class="entry-context-actions">
+      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />
+    </div>
+  {/if}
 </div>
 
 {#if editing && !conflict}
@@ -440,7 +445,9 @@
 .entry-top .internal-brand {display:flex;align-items:center;justify-content:center;min-height:48px;justify-self:center;}
 .entry-top .internal-brand .brand {font-size:24px;font-weight:750;letter-spacing:0;padding:0;line-height:1.1;}
 .entry-top .entry-back {width:48px;height:48px;justify-self:start;}
-.entry-top :global(.context-trigger) {justify-self:end;width:48px;height:48px;}
+.reading-entry {padding-bottom:64px;}
+.entry-context-actions {position:fixed;right:max(16px,calc((100vw - 860px) / 2));bottom:max(12px,env(safe-area-inset-bottom));z-index:5;}
+.entry-context-actions :global(.context-trigger) {width:48px;height:48px;border:1px solid #252525;border-radius:50%;background:#0b0b0b;color:#ddd;}
 
 .vector-command-sheet {margin:auto auto 0;padding:0;width:min(100%,520px);max-width:100%;max-height:min(78dvh,470px);border:1px solid #292929;border-bottom:0;border-radius:24px 24px 0 0;background:#101010;box-sizing:border-box;}
 .vector-command-sheet::backdrop {background:rgb(0 0 0 / .78);}

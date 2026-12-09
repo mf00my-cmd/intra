@@ -129,6 +129,10 @@ for (const width of [360, 393, 412]) {
     await expect(page.locator('.shell > .top')).toHaveCount(0);
     await expect(page.getByRole('navigation',{name:'Инструменты заметок'})).toHaveCount(0);
     await expect(page.getByRole('banner')).toHaveCount(1);
+    await expect(page.getByRole('banner').getByRole('button',{name:'Меню',exact:true})).toHaveCount(0);
+    await expect(page.locator('.entry-top .context-trigger')).toHaveCount(0);
+    const editorBrand=await page.getByRole('link',{name:'INTRA — главная',exact:true}).boundingBox();
+    expect(Math.abs(editorBrand!.x+editorBrand!.width/2-width/2)).toBeLessThan(2);
     await page.getByRole('button', { name: 'Добавить вложение' }).click();
     const sources = page.getByRole('dialog', { name: 'Источник вложения' });
     await insideViewport(page, sources);
@@ -165,7 +169,7 @@ for (const width of [360, 393, 412]) {
     await cdp.send('Input.insertText', { text: 'Новый текст' });
     await page.getByLabel('Заголовок записи').fill('Наблюдение ' + width);
     await expect(page.getByRole('status')).toHaveText('Сохранено');
-    if (width === 393) await shot(page, 'editor');
+    if (width === 393) await shot(page, 'editor-single-header');
     await page.getByRole('button', {name:'Вектор',exact:true}).click();
     const commands = page.getByRole('dialog',{name:'Что сделать?'});
     await insideViewport(page,commands);
@@ -180,6 +184,10 @@ for (const width of [360, 393, 412]) {
     await expect(editor).toHaveText('Новый текст');
     await page.getByRole('button', { name: 'Готово' }).click();
     await expect(page.getByRole('heading', { name: 'Наблюдение ' + width })).toBeVisible();
+    await expect(page.getByRole('link',{name:'INTRA — главная',exact:true})).toHaveCount(1);
+    await expect(page.locator('.entry-top .context-trigger')).toHaveCount(0);
+    await expect(page.locator('.entry-context-actions .context-trigger')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Готово',exact:true})).toHaveCount(0);
     await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
     await expect(editor).toHaveText('Новый текст');
     await expect(hint).toHaveCount(0);
@@ -293,6 +301,8 @@ test('главная скрывает личный текст, показыва�
   await expect(tiles.getByRole('link', { name: 'Прочее' })).toHaveCount(0);
   await tiles.getByRole('link', { name: 'Вектор' }).click();
   await expect(page).toHaveURL('/vector');
+  await expect(page.getByRole('banner').getByRole('button',{name:'Меню',exact:true})).toHaveCount(0);
+  await expect(page.locator('.global-menu-actions').getByRole('button',{name:'Меню',exact:true})).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Вектор' })).toBeVisible();
   const vectorNav = page.getByRole('navigation', { name: 'Пространства Вектора' });
   await expect(vectorNav.getByRole('link')).toHaveCount(2);
