@@ -14,7 +14,7 @@
   let dialog = $state<HTMLDialogElement>();
   let expanded = $state<Record<string, boolean>>({});
   const modes = [
-    ['created', 'По дате создания'],
+    ['created', 'По дате'],
     ['activity', 'По последней активности'],
     ['notes', 'По количеству записей'],
     ['name', 'По названию']
@@ -26,6 +26,35 @@
   const labelCount = (value: number, labels: [string,string,string]) =>
     value + ' ' + labels[plural.select(value) === 'one' ? 0 : plural.select(value) === 'few' ? 1 : 2];
   let sortDialog = $state<HTMLDialogElement>();
+  let sortTrigger = $state<HTMLButtonElement>();
+  let sortOpen = $state(false);
+  function positionSort() {
+    if (!sortDialog?.open || !sortTrigger) return;
+    const rect = sortTrigger.getBoundingClientRect();
+    const width = Math.min(248, window.innerWidth - 24);
+    const right = Math.min(window.innerWidth - 12, Math.max(width + 12, rect.right + 2));
+    sortDialog.style.width = width + 'px';
+    sortDialog.style.left = (right - width) + 'px';
+    sortDialog.style.setProperty('--choice-pointer', Math.max(12, Math.min(width - 12, rect.left + rect.width / 2 - (right - width))) + 'px');
+    const h = sortDialog.getBoundingClientRect().height;
+    const below = rect.bottom + 10;
+    const above = rect.top - h - 10;
+    const flip = below + h > window.innerHeight - 12 && above >= 12;
+    sortDialog.classList.toggle('above', flip);
+    sortDialog.style.top = Math.max(12, Math.min(flip ? above : below, window.innerHeight - h - 12)) + 'px';
+  }
+  function openSort() {
+    if (!sortDialog) return;
+    if (sortDialog.open) { sortDialog.close(); return; }
+    sortDialog.showModal();
+    sortOpen = true;
+    positionSort();
+    sortDialog.focus({ preventScroll: true });
+  }
+  function closeSort() {
+    sortOpen = false;
+    sortTrigger?.focus({ preventScroll: true });
+  }
   let sortMode = $state<SortMode>('created');
   let pinnedOnly = $state(false);
   // Only one insertion target per expanded root branch. Expanding a descendant
@@ -90,7 +119,13 @@
     readExpanded();
     readSort();
     window.addEventListener('intra-topic-sort-changed', readSort);
-    return () => window.removeEventListener('intra-topic-sort-changed', readSort);
+    window.addEventListener('resize', positionSort);
+    window.addEventListener('scroll', positionSort, true);
+    return () => {
+      window.removeEventListener('intra-topic-sort-changed', readSort);
+      window.removeEventListener('resize', positionSort);
+      window.removeEventListener('scroll', positionSort, true);
+    };
   });
 
   function remember(values: Record<string, boolean>) {
@@ -182,21 +217,15 @@
   <nav class="topic-index" aria-label="Каталог тем">{@render tree()}</nav>
 {/if}
 
-<dialog class="intra-choice-sheet" bind:this={sortDialog} aria-label="Сортировка тем"
+<dialog class="intra-choice-popover" bind:this={sortDialog} aria-label="Сортировка тем"
+  tabindex="-1" onclose={closeSort}
   onclick={(event) => { if (event.target === sortDialog) sortDialog?.close(); }}>
-  <div class="intra-choice-content">
-    <div class="intra-choice-handle" aria-hidden="true"></div>
-    <header class="intra-choice-heading"><h2>Сортировка тем</h2>
-      <button type="button" class="intra-choice-close" aria-label="Закрыть сортировку" onclick={() => sortDialog?.close()}><Icon name="close" size={20} /></button>
-    </header>
-    <div class="intra-choice-list" aria-label="Режим сортировки">
-      {#each modes as [mode, label] (mode)}
-        <button type="button" aria-pressed={sortMode === mode} onclick={() => rememberSort(mode)}>
-          <span>{label}</span><span class="intra-choice-indicator" aria-hidden="true">{#if sortMode === mode}<Icon name="check" size={18} />{/if}</span>
-        </button>
-      {/each}
-    </div>
-    <button type="button" class="intra-choice-done" onclick={() => sortDialog?.close()}>Готово</button>
+  <div class="intra-choice-list" aria-label="Режим сортировки">
+    {#each modes as [mode, label] (mode)}
+      <button type="button" aria-pressed={sortMode === mode} onclick={() => { rememberSort(mode); sortDialog?.close(); }}>
+        <span>{label}</span>{#if sortMode === mode}<span class="intra-choice-indicator" aria-hidden="true"><Icon name="check" size={16} /></span>{/if}
+      </button>
+    {/each}
   </div>
 </dialog>
 
@@ -209,8 +238,8 @@
       <button class="icon-button tree-control" class:reversed={allExpanded} aria-label={allExpanded ? 'Свернуть всё' : 'Развернуть всё'}
         title={allExpanded ? 'Свернуть всё' : 'Развернуть всё'} disabled={pinnedOnly || !hasTopics}
         onclick={toggleAll}><Icon name="double" size={18} /></button>
-      <button type="button" class="icon-button tree-control" aria-haspopup="dialog" aria-label="Сортировка тем" title="Сортировка тем"
-        class:filter-active={sortMode !== 'created'} onclick={() => sortDialog?.showModal()}><Icon name="sort" size={18} /></button>
+      <button type="button" class="icon-button tree-control intra-choice-trigger" aria-haspopup="dialog" aria-label="Сортировка тем" title="Сортировка тем"
+        bind:this={sortTrigger} aria-expanded={sortOpen} onclick={openSort}><Icon name="sort" size={18} /></button>
     </div>
   </div>
   {@render branch('notes', 0)}

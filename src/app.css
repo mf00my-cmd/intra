@@ -536,24 +536,29 @@ dialog:has(.delete-actions) > header h2 {font-size:clamp(1.25rem,5vw,1.65rem);fo
 .identity-row .brand {font-size:inherit;font-weight:inherit;letter-spacing:0;padding:0;line-height:1;}
 .shell:not(.home-shell) .top.inner-top {display:block;height:auto;min-height:0;padding:0;border:0;}
 
-/* INTRA choice sheet — candidate shared visual standard, pending owner acceptance. */
-dialog.intra-choice-sheet {
-  box-sizing:border-box; position:fixed; inset:auto 0 0; margin:0 auto;
-  width:min(100%,480px); max-width:100%; max-height:calc(100dvh - 24px);
-  overflow:auto; overscroll-behavior:contain; padding:0;
-  border:1px solid #242424; border-bottom:0; border-radius:32px 32px 0 0;
-  background:#090909; color:#f4f4f4; box-shadow:0 -24px 80px #000a;
+/* INTRA compact anchored choice popover — owner-approved reference. */
+dialog.intra-choice-popover {
+  box-sizing:border-box; position:fixed; inset:auto; margin:0;
+  width:248px; max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px);
+  padding:6px; overflow:visible; border:1px solid #353535; border-radius:15px;
+  background:#0d0d0d; color:#f4f4f4; box-shadow:0 12px 32px #0009;
 }
-.intra-choice-sheet::backdrop {background:rgb(0 0 0 / .76);}
-.intra-choice-content {padding:14px 24px max(28px,env(safe-area-inset-bottom));}
-.intra-choice-handle {width:28px;height:3px;border-radius:3px;background:#3a3a3a;margin:0 auto 24px;}
-.intra-choice-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:26px;}
-.intra-choice-heading h2 {font-size:1.65rem;font-weight:680;letter-spacing:-.035em;margin:0;line-height:1.2;}
-.intra-choice-close {display:grid;place-items:center;width:44px;height:44px;flex:none;border:0;border-radius:50%;background:transparent;color:#8d8d8d;}
-.intra-choice-list {display:grid;gap:8px;}
-.intra-choice-list > button {box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px;padding:12px 15px;border:1px solid transparent;border-radius:16px;background:transparent;color:#dedede;text-align:left;font:inherit;font-size:1rem;line-height:1.4;letter-spacing:-.012em;}
-.intra-choice-list > button[aria-pressed=true] {background:#171612;border-color:#363025;color:#e7dcc6;}
-.intra-choice-indicator {width:22px;height:22px;flex:none;display:grid;place-items:center;color:#baa578;}
-.intra-choice-done {width:100%;min-height:54px;margin-top:28px;border:0;border-radius:17px;background:#ededed;color:#101010;font:inherit;font-weight:650;}
-.intra-choice-sheet button:focus-visible {outline:2px solid #baa578;outline-offset:2px;}
-@media (hover:hover) {.intra-choice-list > button:not([aria-pressed=true]):hover {background:#171717;}.intra-choice-close:hover {background:#202020;}}
+.intra-choice-popover::backdrop {background:transparent;}
+.intra-choice-popover::before {
+  content:""; position:absolute; width:10px; height:10px;
+  left:calc(var(--choice-pointer, 85%) - 5px); top:-6px;
+  transform:rotate(45deg); background:#0d0d0d; border-top:1px solid #353535; border-left:1px solid #353535; pointer-events:none;
+}
+.intra-choice-popover.above::before {top:auto;bottom:-6px;transform:rotate(225deg);}
+.intra-choice-list {display:grid;gap:2px;position:relative;max-height:calc(100dvh - 38px);overflow:auto;}
+.intra-choice-list > button {
+  display:flex;align-items:center;justify-content:space-between;gap:7px;
+  width:100%;min-height:44px;padding:8px 11px;border:1px solid transparent;border-radius:11px;
+  background:transparent;color:#f1f1f1;text-align:left;font:inherit;font-size:14px;line-height:1.35;font-weight:400;
+}
+.intra-choice-list > button[aria-pressed=true] {background:#1c1a17;border-color:#302b23;}
+.intra-choice-indicator {display:grid;place-items:center;width:18px;flex:none;color:#baa578;}
+.intra-choice-trigger[aria-expanded=true] {background:#252525;color:#f4f4f4;border-radius:12px;}
+.intra-choice-popover:focus {outline:none;}
+.intra-choice-popover button:focus-visible {outline:1px solid #baa578;outline-offset:-2px;}
+@media (hover:hover) {.intra-choice-list > button:not([aria-pressed=true]):hover {background:#191919;}}
