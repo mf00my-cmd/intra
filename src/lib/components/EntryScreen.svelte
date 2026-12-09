@@ -415,10 +415,41 @@
 </div>
 
 {#if editing && !conflict}
-  <dialog class="context-sheet" aria-label="Вектор · действия" bind:this={vectorMenu}>
-    <header><h2>Вектор</h2><button class="quiet" onclick={()=>vectorMenu?.close()}>Закрыть</button></header>
-    <div class="context-options">
-      <button disabled={polishing || uploading || voiceActive} onclick={()=>{vectorMenu?.close();void previewPolish();}}><Icon name="sparkle" size={18}/>Улучшить текст</button>
+  <dialog class="context-sheet vector-command-sheet" aria-label="Что сделать?" bind:this={vectorMenu}
+    onclick={(event)=>{if(event.target===vectorMenu)vectorMenu?.close();}}>
+    <div class="vector-command-content">
+      <div class="vector-command-handle" aria-hidden="true"></div>
+      <header><h2>Что сделать?</h2><button type="button" class="icon-button" aria-label="Закрыть" onclick={()=>vectorMenu?.close()}><Icon name="close" size={19}/></button></header>
+      <div class="vector-command-input">
+        <input type="text" aria-label="Поручение Вектору" placeholder="Поручение Вектору..." disabled />
+        <button type="button" aria-label="Отправить поручение" disabled><Icon name="arrow" size={20}/></button>
+      </div>
+      <div class="vector-command-actions">
+        <button type="button" disabled={polishing || uploading || voiceActive} onclick={()=>{vectorMenu?.close();void previewPolish();}}>Улучшить текст</button>
+        {#each ['Выделить главное','Структурировать','Сформировать задачи','Проанализировать'] as label}
+          <button type="button" disabled>{label}</button>
+        {/each}
+      </div>
+      <p class="vector-command-note">Остальные действия пока недоступны.</p>
     </div>
   </dialog>
 {/if}
+
+<style>
+.vector-command-sheet {margin:auto auto 0;padding:0;width:min(100%,520px);max-width:100%;max-height:min(78dvh,470px);border:1px solid #292929;border-bottom:0;border-radius:24px 24px 0 0;background:#101010;box-sizing:border-box;}
+.vector-command-sheet::backdrop {background:rgb(0 0 0 / .78);}
+.vector-command-content {padding:12px 20px max(20px,env(safe-area-inset-bottom));}
+.vector-command-handle {width:32px;height:3px;background:#666;border-radius:999px;margin:0 auto 8px;}
+.vector-command-content header {display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;}
+.vector-command-content h2 {font-size:1.35rem;color:#fff;font-weight:650;}
+.vector-command-content header button {width:48px;height:48px;border:0;background:none;}
+.vector-command-input {display:flex;align-items:center;gap:8px;border:1px solid #303030;border-radius:24px;min-height:48px;padding:0 6px 0 14px;}
+.vector-command-input input {width:100%;min-width:0;border:0;background:none;padding:0;color:#888;}
+.vector-command-input input::placeholder {color:#888;opacity:1;}
+.vector-command-input button {flex:0 0 48px;height:48px;background:none;border:0;color:#777;}
+.vector-command-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px;}
+.vector-command-actions button {min-height:48px;padding:8px 12px;border:1px solid #383838;border-radius:999px;background:transparent;color:#E7DCC6;font:inherit;font-size:.85rem;line-height:1.2;white-space:normal;}
+.vector-command-actions button:not(:disabled) {background:#E7DCC6;color:#17140f;border-color:#E7DCC6;}
+.vector-command-actions button:disabled {color:#888;opacity:1;border-color:#303030;}
+.vector-command-note {color:#999;font-size:.75rem;margin:12px 0 0;}
+</style>
