@@ -13,7 +13,7 @@ export class VectorFault extends Error {
     public budget?:{limitMicro:number;chargedMicro:number;requiredMicro:number;requestLimit:number;requests:number}) { super(code); }
 }
 export const faultText:Record<string,string> = {
-  budget:'Месячный лимит достигнут. Задание осталось в очереди.',
+  budget:'Достигнут финансовый лимит или квота обработки. Контрольные точки сохранены.',
   configuration:'Проверьте параметры провайдера и тарифы.',
   network:'Провайдер недоступен.',
   timeout:'Провайдер не ответил вовремя.',
@@ -64,11 +64,12 @@ export function providerSettings() {
   const outputPrice = numberEnv('INTRA_VECTOR_OUTPUT_RUB_PER_MILLION',-1,0,1000000,false);
   const budget = numberEnv('INTRA_VECTOR_MONTHLY_RUB',0,0,2000,false);
   const requests = numberEnv('INTRA_VECTOR_MONTHLY_REQUESTS',100000,1,100000);
+  const controlled = process.env.INTRA_VECTOR_CONTROLLED === '1';
   const priced = inputPrice>=0 && outputPrice>=0;
   const configured = Boolean(target && key && Object.values(models).every(permittedModel) && priced && (!reasoning || reasoningEffort) &&
     (!yandex || Object.values(models).every(yandexFolder)) &&
     (budget>0 || inputPrice===0 && outputPrice===0));
-  return {configured,target,key,models,yandex,reasoningEffort,priced,budget,requests,inputPrice,outputPrice,
+  return {configured,target,key,models,yandex,reasoningEffort,priced,budget,requests,inputPrice,outputPrice,controlled,
     inputBytes:numberEnv('INTRA_VECTOR_INPUT_BYTES',12000,4096,24000),
     output:numberEnv('INTRA_VECTOR_OUTPUT_TOKENS',1600,256,3000),
     timeout:numberEnv('INTRA_VECTOR_TIMEOUT_MS',yandex ? 120000 : 20000,1000,180000)};
@@ -170,6 +171,25 @@ function reserve(config:Configuration,request:ProviderRequest,job:string|null) {
   const maximum = charge(config,bytes+1024,request.maxOutput);
   return transaction(db(),() => {
     const usage = usageTotals();
+    if (config.controlled) {
+      const now=Date.now(), date=new Date(now);
+      const day=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate());
+      const database=db();
+      const trial=database.prepare('SELECT started_at FROM vector_control_trial WHERE id=1').get();
+      if (!trial || now<Number(trial.started_at) || now>=Number(trial.started_at)+30*86400000) throw new VectorFault('budget');
+      const total=(from:number)=>Number(database.prepare('SELECT coalesce(sum(charged_micro),0) n FROM vector_usage WHERE at>=?').get(from)?.n);
+      if (total(day)+maximum>20000000 || total(Number(trial.started_at))+maximum>500000000) throw new VectorFault('budget');
+      // Controlled phase admits only analysis jobs; no unrelated paid probe/research/embedding.
+      if (!job || !['extract','analyse','critique'].includes(request.role)) throw new VectorFault('budget');
+      const root=database.prepare('SELECT root_kind,root_id FROM vector_job WHERE id=?').get(job);
+      if (!root || !['entry','section'].includes(String(root.root_kind))) throw new VectorFault('budget');
+      const ids=database.prepare("SELECT DISTINCT source_id FROM vector_job_source WHERE job_id=? AND kind='entry'").all(job).map(r=>String(r.source_id));
+      if(root.root_kind==='entry') ids.push(String(root.root_id));
+      if(!ids.length) throw new VectorFault('context');
+      const admitted=database.prepare('SELECT source_id FROM vector_control_daily_source WHERE day=?').all(day).map(r=>String(r.source_id));
+      if (new Set([...admitted,...ids]).size>3) throw new VectorFault('budget');
+      for (const id of new Set(ids)) database.prepare('INSERT OR IGNORE INTO vector_control_daily_source(day,source_id) VALUES(?,?)').run(day,id);
+    }
     const limitMicro = Math.floor(config.budget*1000000);
     if (usage.requests>=config.requests || usage.charged_micro+maximum>limitMicro) {
       throw new VectorFault('budget',false,0,{limitMicro,chargedMicro:usage.charged_micro,
@@ -191,7 +211,7 @@ export async function meteredCall(config:Configuration,provider:AiProvider,reque
       const error = reason instanceof VectorFault ? reason : new VectorFault('network');
       db().prepare('UPDATE vector_usage SET status=? WHERE id=?').run(error.code,id);
       // A transport failure may still be billed. Keep the reservation.
-      if (attempt || !error.retryable || error.delay>5000) throw error;
+      if (config.controlled || attempt || !error.retryable || error.delay>5000) throw error;
       await new Promise((resolve) => setTimeout(resolve,Math.max(200,error.delay)));
       continue;
     }

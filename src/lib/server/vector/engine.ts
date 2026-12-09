@@ -1,3 +1,4 @@
+import { coveredLength } from './chunks';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction } from '../../../../scripts/database.mjs';
@@ -8,13 +9,13 @@ import { analyticKinds, origins, type SourceRef } from '../../library/vector';
 import { analysisSpec, contextPreview, hash, pinVersion, providerSources, readVectorSource, revisitQuestion, settings, sourceKey, type AnalysisSpec, type VectorFragment } from './context';
 import { buildPublicQuery,publicIntent,publicVocabulary } from './public-query';
 import { indexNextEmbedding } from './embeddings';
-import { qualitySignals } from './quality';
+import { qualitySignals, scopedErrorSignals } from './quality';
 import { editorialHistory } from './editorial';
 import { queueResearch, researchTopics, processResearch, priorResearch } from './research';
 import { scheduleAutonomy } from './autonomy';
 import { nextSynthesis, synthesisMemory } from './synthesis';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
-import { checkpointHash, packetInputHash, readCheckpoint, writeCheckpoint } from './checkpoints';
+import { checkpointHash, packetInputHash, readCheckpoint, readReusableExtraction, writeCheckpoint } from './checkpoints';
 import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
@@ -83,6 +84,7 @@ const analysisSchema = z.object({results:z.array(z.unknown()).max(6)}).strict().
 });
 const critiqueSchema = z.object({reviews:z.array(z.object({
   index:z.number().int().min(0).max(5),accept:z.boolean(),limitations:bounded(340),
+  defer:z.boolean().optional(),
   against:z.array(evidenceSchema).max(4),
   value:valueSchema.optional(), importance:z.enum(['ordinary','elevated','critical']).optional(), cluster:z.string().trim().min(3).max(100).optional(),
   question:z.object({prompt:bounded(220).min(12),reason:bounded(240).min(12)}).optional(),
@@ -111,7 +113,7 @@ const prompts = {
 type Job = {id:string;question:string;specification:string;digest:string;state:string;automatic:number;baseline:number;attempts:number;lease_until:number;extraction_checkpoint:string|null};
 type Evidence = {fragment:VectorFragment;start:number;end:number;role:'basis'|'support'|'against'};
 type Profile = NonNullable<z.infer<typeof resultSchema>['profile']>;
-type Draft<T> = {value:T;evidence:Evidence[];review?:{
+type Draft<T> = {value:T;evidence:Evidence[];pendingHypothesis?:boolean;review?:{
   value?:Value;importance?:'ordinary'|'elevated'|'critical';cluster?:string;question?:{prompt:string;reason:string};
   editorial?:{action:'new'|'memory'|'duplicate'|'update'|'retire';prior?:string;reason:string;urgent?:boolean};research?:number;researchIntent?:ReturnType<typeof publicIntent.parse>;revisitDays?:number;
   outcome?:{version:number;status:'supported'|'refuted'|'mixed'}
@@ -179,16 +181,19 @@ export function resumeJob(id:string) {
     .run(Date.now(),id,JSON.stringify(retryableJobErrors));
 }
 
-function claimJob(now:number,lease:number) {
+function claimJob(now:number,lease:number,only?:string) {
   return transaction(db(),() => {
     const database = db();
     const preferences=settings();
-    if (preferences.paused || !preferences.external) return undefined;
+    if (!preferences.external || (only ? !preferences.paused || !providerSettings().controlled : preferences.paused || providerSettings().controlled)) return undefined;
     database.prepare(`UPDATE vector_job SET state=CASE WHEN attempts>=? THEN 'failed' ELSE 'queued' END,
       error=CASE WHEN attempts>=? THEN 'expired' END,lease_until=NULL,updated_at=?
       WHERE state='running' AND lease_until<?`).run(maxAttempts,maxAttempts,now,now);
     if (database.prepare("SELECT 1 FROM vector_research WHERE state='running' AND lease>=? LIMIT 1").get(now) ||
         database.prepare("SELECT 1 FROM vector_job WHERE state='running' LIMIT 1").get()) return undefined;
+    if (only) return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
+      WHERE id=? AND root_kind IN ('entry','section') AND automatic=0 AND baseline=0 AND state='queued' AND (lease_until IS NULL OR lease_until<=?) RETURNING *`)
+      .get(now+lease,now,only,now) as Job|undefined;
     return database.prepare(`UPDATE vector_job SET state='running',stage='extract',attempts=attempts+1,lease_until=?,updated_at=?
       WHERE id=(SELECT id FROM vector_job WHERE state='queued' AND (lease_until IS NULL OR lease_until<=?) AND (automatic=0 OR ?)
         AND (baseline=0 OR NOT EXISTS(SELECT 1 FROM vector_research WHERE state='queued' AND (lease IS NULL OR lease<=?)))
@@ -196,11 +201,11 @@ function claimJob(now:number,lease:number) {
       RETURNING *`).get(now+lease,now,now,preferences.automatic,now) as Job|undefined;
   });
 }
-function checkedSources(job:Job,spec:AnalysisSpec,fragments:VectorFragment[],signal:AbortSignal) {
+function checkedSources(job:Job,spec:AnalysisSpec,fragments:VectorFragment[],signal:AbortSignal,single=false) {
   const row = readJob(job.id);
   if (signal.aborted || row?.state!=='running' || row.lease_until!==job.lease_until) throw new VectorFault('cancelled');
   const current = settings();
-  if (!current.external || current.paused || (job.automatic && !current.automatic) || (job.baseline && !current.autonomy_at)) throw new VectorFault('context');
+  if (!current.external || (single ? !current.paused : current.paused) || (job.automatic && !current.automatic) || (job.baseline && !current.autonomy_at)) throw new VectorFault('context');
   const autonomous = Boolean(job.automatic && current.autonomy_at);
   if (!readVectorSource(spec.root,autonomous) || readVectorSource(spec.root,autonomous)?.mode === 'closed') throw new VectorFault('context');
   for (const source of fragments) {
@@ -216,7 +221,7 @@ function verifyEvidence(inputs:z.infer<typeof evidenceSchema>[],fragments:Vector
     const index = fragment.content.indexOf(quote);
     if (index<0 && (fragment.mode!=='full' || !fragment.title.includes(quote))) continue;
     const start = index<0 ? -1 : fragment.offset+index;
-    const dedupe = [key,start,quote.length,role].join(':');
+    const dedupe = [sourceKey(fragment.source),start,quote.length,role].join(':');
     if (!seen.has(dedupe)) result.push({fragment,start,end:start<0?-1:start+quote.length,role});
     seen.add(dedupe);
   }
@@ -240,7 +245,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     .sort((a,b)=>Object.values(b.review!.value!).reduce((x,y)=>x+y,0)-Object.values(a.review!.value!).reduce((x,y)=>x+y,0));
   const publications = new Set(ranked);
   for (const draft of [...ranked,...outputs.filter((item)=>!ranked.includes(item))]) {
-    const {value,evidence,review} = draft;
+    const {value,evidence,review,pendingHypothesis} = draft;
     const cluster = review?.cluster ? uniqueTitle(review.cluster) : '';
     if (value.kind==='profile' && (!autonomous || !value.profile || evidenceSourceCount(evidence.filter(({role})=>role!=='against'))<2)) continue;
     if (value.kind!=='profile' && value.profile) continue;
@@ -265,7 +270,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
       [...new Set(evidence.filter(({role})=>role!=='against').map(({fragment})=>sourceKey(fragment.source)))].sort()] : autonomous
       ? [value.kind,cluster || uniqueTitle(value.title),...(cluster ? [] : [evidence.map((item)=>sourceKey(item.fragment.source)).sort()])]
       : [spec.root,value.kind,uniqueTitle(value.title)];
-    const fingerprint = hash(JSON.stringify(identity));
+    const fingerprint = hash(JSON.stringify(pendingHypothesis ? ['pending-hypothesis',spec.root,uniqueTitle(value.title)] : identity));
     const editorialKeys = autonomous && cluster && value.kind!=='observation' && value.kind!=='profile'
       ? [hash('cluster:'+cluster),hash('title:'+uniqueTitle(value.title).split(/\s+/).sort().join(' '))] : [];
     const duplicate = database.prepare(`SELECT i.id,i.kind,i.publication FROM vector_editorial_key k JOIN vector_item i ON i.id=k.item_id
@@ -290,7 +295,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
     if (existing.has(identityInJob) || existing.has(fingerprint)) continue;
     existing.add(identityInJob);
     existing.add(fingerprint);
-    const publish = !job.baseline && value.kind!=='profile' && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
+    const publish = !pendingHypothesis && !job.baseline && value.kind!=='profile' && (!autonomous || (publications.has(draft) && review?.editorial?.action!=='memory' &&
       (!duplicate?.publication || duplicate.id===item?.id)));
     const id = item ? String(item.id) : randomUUID();
     existing.add(id);
@@ -308,7 +313,7 @@ function persist(job:Job,spec:AnalysisSpec,dependencies:{source:SourceRef;stamp:
         .get(profileTarget.version,fragment.source.kind,fragment.source.id,fragment.stamp,start,end))) continue;
     const aliases = value.profile ? [...new Set<string>([...(previousProfile?.aliases ?? []),
       ...value.profile.aliases.filter(attestedName)])].slice(0,16) : undefined;
-    const payload = JSON.stringify({...value,profile:undefined,profileType:value.profile?.type,aliases,importance,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
+    const payload = JSON.stringify({...value,...(pendingHypothesis ? {hypothesisStatus:'unconfirmed'} : {}),profile:undefined,profileType:value.profile?.type,aliases,importance,evidence:undefined,truncated,...(reason ? {revisionReason:reason} : {})});
     const last = item ? database.prepare('SELECT id,payload FROM vector_version WHERE item_id=? ORDER BY id DESC LIMIT 1').get(id) : undefined;
     if (last?.payload===payload && (!publish || item?.publication)) {
       const stamps = database.prepare('SELECT stamp FROM vector_dependency WHERE result_version=?').all(last.id).map((row) => row.stamp).sort();
@@ -394,7 +399,7 @@ const evidenceSourceCount = (evidence:Evidence[]) => new Set(evidence.map(({frag
 let active:{id:string;controller:AbortController}|undefined;
 const diagnosticFields = new Set(('observations results reviews title summary origin occurred evidence key quote role profile type identity aliases prior narrative subject significance sections heading text basis horizon conditions scenarios path signal window kind strength relation grounds alternatives limitations verification index accept against value novelty timeliness actionability importance cluster question prompt reason editorial action urgent research researchIntent field lens revisitDays outcome version status').split(' '));
 type Diagnostic = {stage:string;code:string;attempt?:number;schema?:string[];budget?:VectorFault['budget'];
-  candidates?:number;verified?:number;submitted?:number;accepted?:number};
+  candidates?:number;verified?:number;submitted?:number;accepted?:number;covered?:number;total?:number;packets?:number;completed?:number;reused?:number;privacyExcluded?:boolean};
 // Caller holds the transaction. Preserve unchanged rows (and their checkpoints).
 export function syncJobSources(database:ReturnType<typeof db>,jobId:string,sources:readonly {source:SourceRef;stamp:string}[]) {
   const wanted=new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
@@ -408,11 +413,11 @@ export function syncJobSources(database:ReturnType<typeof db>,jobId:string,sourc
   for (const {source,stamp} of wanted.values()) upsert.run(jobId,source.kind,source.id,stamp);
 }
 
-export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void) {
+export async function processVectorJob(injected?:AiProvider,now=Date.now(),observe?:(value:Diagnostic)=>void,only?:string) {
   if (active) return;
   const config = providerSettings();
   if (!config.configured) return;
-  const job = claimJob(now,Math.max(600000,6*config.timeout+60000));
+  const job = claimJob(now,Math.max(600000,6*config.timeout+60000),only);
   if (!job) return;
   const controller = new AbortController();
   active = {id:job.id,controller};
@@ -432,9 +437,9 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const sources = preview.fragments;
     const dependencyMap = new Map(sources.map(({source,stamp})=>[sourceKey(source),{source,stamp}]));
     const check = () => {
-      checkedSources(job,spec,sources,controller.signal);
-      if ((seed && !settings().autonomy_at) || (autonomous && [...dependencyMap.values()]
-        .some(({source,stamp})=>readVectorSource(source,true)?.stamp!==stamp))) throw new VectorFault('context');
+      checkedSources(job,spec,sources,controller.signal,Boolean(only));
+      if ((seed && !settings().autonomy_at) || ((autonomous || only) && [...dependencyMap.values()]
+        .some(({source,stamp})=>readVectorSource(source,autonomous)?.stamp!==stamp))) throw new VectorFault('context');
     };
     const autonomous = Boolean(job.automatic && settings().autonomy_at);
     const digest = job.baseline ? hash('baseline:'+preview.digest) : preview.digest;
@@ -454,8 +459,12 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       if (!refreshed) return;
     }
     const cutoff = now;
-    const priorCandidates = autonomous ? priorUnderstanding(sources.map(({source})=>source),cutoff) : [];
-    const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:providerSources(sources)};
+    const scopedKeys=new Set(sources.map(({source})=>sourceKey(source)));
+    const priorCandidates = autonomous || only ? priorUnderstanding(sources.map(({source})=>source),cutoff).filter(item=>!only || db().prepare('SELECT source_kind,source_id FROM vector_dependency WHERE result_version=?').all(item.version).every(ref=>scopedKeys.has(String(ref.source_kind)+':'+String(ref.source_id)))) : [];
+    const errorSignals = autonomous || only ? scopedErrorSignals(sources.filter(fragment=>fragment.mode==='full').map(({source})=>source),cutoff) : [];
+    const packetized=preview.packetized;
+    // Long entries are extracted packet by packet; never repeat their entire raw text in analysis.
+    const supplied = {question:spec.question,contextIncomplete:preview.truncated,sources:packetized?[]:providerSources(sources)};
     const autonomousPrompt = {
       extract:' Сохраняй наблюдения для внутренней памяти; они не предназначены для публикации.',
       analyse:' Ищи ранние признаки, последствия решений, повторения и расхождения с ориентирами. Своди связанные выводы по одному риску или возможности в один материал и проверяй priorUnderstanding по новым сведениям. researchMemory — контекст научного сопоставления, не замена первичным свидетельствам. Для полноценной публикации добавь subject (конкретная область или ситуация), significance (что меняется в решении), narrative (связный материал до 4200 знаков).       Не повторяй заголовок в тексте. При сложной теме используй sections [{heading,text,basis}], где basis=observation|interpretation|inference|forecast|science.       Подбирай структуру по характеру задачи. Различай наблюдение, мнение владельца, проверяемую гипотезу и прогноз. Не диагностируй личности. Для прогноза добавь horizon и conditions, укажи последнюю точку, в которой можно повлиять на событие. Сравни реально конкурирующие сценарии в scenarios [{path,signal,window}], отметь наблюдаемый ранний сигнал и момент обновления. Отметь исходную дату прогноза через дату версии. Если всё известно только задним числом, не выдавай объяснение за предсказание.',
@@ -469,6 +478,9 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       critique:' limitations и editorial.reason до 340 знаков. Возвращай массив against даже без возражений.'
     };
     const prompt = (role:Exclude<Role,'probe'|'embedding'|'research'>) => prompts[role] +
+       (errorSignals.length && role!=='extract' ? ' Владелец отметил ошибку в прежнем анализе этих источников. Это сигнал для повторной проверки, не доказательство ложности. Проверь основания, противоречия и альтернативы; явно укажи неопределённость. Не выдумывай причину ошибки.' : '') +
+       (config.controlled && role==='critique' ? ' При accept=false добавь defer:true только для проверяемой перспективной гипотезы с недостатком данных, а не для ошибки или опровергнутого вывода.' : '') +
+       (only && role==='analyse' ? ' priorUnderstanding содержит прошлые выводы и неподтверждённые гипотезы: не считай их фактами; проверяй новыми первичными свидетельствами.' : '') +
       (seed && role==='analyse' ? synthesisPrompt : autonomous ? autonomousPrompt[role] : '') + replyRules + fieldLimits[role];
     // Reserve synthesis memory first: generic prior understanding must not crowd out profiles.
     const memory = seed ? fit(synthesisMemory(sources),(items)=>({...supplied,observations:[],priorUnderstanding:[],memory:items}),prompt('analyse'),config.inputBytes-1600) : [];
@@ -476,6 +488,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       prompt('analyse'),config.inputBytes-(seed ? 1600 : 500));
     const reviewForecasts = prior.filter((item)=>item.kind==='forecast');
     const outputLimits = {extract:850,analyse:2400,critique:1150};
+    let reused=0;
     async function structured<S extends z.ZodType>(
       schema:S,role:keyof typeof outputLimits,data:unknown,
       valid:(result:z.output<S>)=>boolean = ()=>true, packetId='input', packetDependencies: typeof dependencyMap extends Map<string,infer D> ? D[] : never = [...dependencyMap.values()]
@@ -488,14 +501,18 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
           reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
       check();
-      const saved = readCheckpoint(checkpointKey);
+      const local = readCheckpoint(checkpointKey);
+      const saved = local ?? (packetized && role==='extract'?readReusableExtraction(checkpointKey,checkpointDependencies):undefined);
       if (saved) {
         const parsed = schema.safeParse(saved.raw);
-        if (parsed.success && valid(parsed.data)) return parsed;
+        if (parsed.success && valid(parsed.data)) {
+          if(!local)transaction(db(),()=>{check();writeCheckpoint(checkpointKey,saved.raw,parsed.data,checkpointDependencies);});
+          reused++;return parsed;
+        }
       }
       let failure:VectorFault|undefined;
       let correction='';
-      for(let attempt=0;attempt<2;attempt++) {
+      for(let attempt=0;attempt<(config.controlled ? 1 : 2);attempt++) {
         const system=prompt(role)+(attempt ? ' Повтори в точном формате. Сократи формулировки и число результатов анализа. Для critique нужны все индексы.'+correction : '');
         try {
           const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,
@@ -521,11 +538,17 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       }
       throw failure ?? new VectorFault('response');
     }
+    if (config.controlled) transaction(db(),()=>{check();syncJobSources(db(),job.id,[...dependencyMap.values()]);});
     let observedVersions:number[] = [];
+    const completedWindows:{start:number;end:number}[]=[];
+    const coverage=()=>({stage:'extract',code:'coverage',covered:coveredLength(completedWindows),total:sources[0]?.totalLength??0,packets:sources.length,completed:completedWindows.length,reused,privacyExcluded:preview.privacyExcluded});
+    const saveCoverage=()=>{if(packetized){const next=coverage();const index=trace.findIndex(row=>row.stage==='extract'&&row.code==='coverage');if(index<0)trace.unshift(next);else trace[index]=next;db().prepare('UPDATE vector_job SET diagnostics=? WHERE id=? AND state=\'running\'').run(JSON.stringify(trace),job.id);}};
+    saveCoverage();
     if (!seed && spec.question!==revisitQuestion) {
       const checkpoint=job.extraction_checkpoint ? JSON.parse(job.extraction_checkpoint) as {digest:string;versions:number[]} : undefined;
       if (checkpoint?.digest===digest) {
         observedVersions=checkpoint.versions;
+        if(packetized){completedWindows.push(...sources.map(f=>({start:f.offset,end:f.offset+f.content.length})));saveCoverage();}
       } else {
         const extracted: z.output<typeof extractionSchema>['observations'] = [];
         for (const fragment of sources) {
@@ -533,11 +556,22 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
           const packetDependencies=[{source:fragment.source,stamp:fragment.stamp}];
           const packetId='source-'+checkpointHash({source:fragment.source,offset:fragment.offset});
           const packetInput={question:supplied.question,contextIncomplete:supplied.contextIncomplete,sources:providerSources(packetSources)};
-          const response=await structured(extractionSchema,'extract',packetInput,()=>true,packetId,packetDependencies);
-          extracted.push(...response.data.observations);
+          const response=await structured(extractionSchema,'extract',packetInput,result=>!packetized || result.observations.every(value=>verifyEvidence(value.evidence,packetSources).length===value.evidence.length),packetId,packetDependencies);
+          extracted.push(...response.data.observations.filter(value=>!packetized || verifyEvidence(value.evidence,packetSources).length>0));
+          if(packetized){completedWindows.push({start:fragment.offset,end:fragment.offset+fragment.content.length});saveCoverage();}
         }
-        const observations=extracted.map((value)=>({value:{...value,kind:'observation' as const},
+        let observations=extracted.map((value)=>({value:{...value,kind:'observation' as const},
           evidence:verifyEvidence(value.evidence,sources)})).filter(({evidence})=>evidence.length>0);
+        if(packetized){
+          // Deduplicate only matching statements with intersecting evidence, not distinct interpretations of the same quote.
+          const unique:typeof observations=[];
+          for(const row of observations){
+            const previous=unique.find(old=>uniqueTitle(old.value.title)===uniqueTitle(row.value.title) && uniqueTitle(old.value.summary)===uniqueTitle(row.value.summary) && old.evidence.some(a=>row.evidence.some(b=>sourceKey(a.fragment.source)===sourceKey(b.fragment.source) && a.start>=0 && b.start>=0 && a.start<b.end && b.start<a.end)));
+            if(!previous)unique.push(row);
+            else for(const e of row.evidence)if(!previous.evidence.some(a=>sourceKey(a.fragment.source)===sourceKey(e.fragment.source)&&a.start===e.start&&a.end===e.end&&a.role===e.role))previous.evidence.push(e);
+          }
+          observations=unique;
+        }
         diagnostic({stage,code:'counts',candidates:extracted.length,verified:observations.length});
         if (extracted.length && !observations.length) throw new VectorFault('evidence');
         stage='persist';
@@ -555,28 +589,35 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       .all(JSON.stringify(observedVersions)).map(({id,payload})=>{
         const {title,summary,origin,occurred}=JSON.parse(String(payload));
         const keys=db().prepare('SELECT DISTINCT source_kind kind,source_id id FROM vector_evidence WHERE result_version=?').all(id) as SourceRef[];
-        return {title,summary,origin,occurred,sources:keys.flatMap((ref)=>sourceKeys.get(sourceKey(ref)) ?? [])};
+        const evidence=packetized?db().prepare('SELECT source_kind,source_id,fragment_start,fragment_end,role FROM vector_evidence WHERE result_version=?').all(id).flatMap(e=>{
+          const start=Number(e.fragment_start),end=Number(e.fragment_end);
+          const fragment=sources.find(f=>f.source.kind===e.source_kind&&f.source.id===e.source_id&&start>=f.offset&&end<=f.offset+f.content.length);
+          return fragment?[{key:fragment.key,quote:fragment.content.slice(start-fragment.offset,end-fragment.offset),role:e.role}]:[];
+        }):undefined;
+        return {title,summary,origin,occurred,sources:packetized?[...new Set(evidence?.map(e=>e.key))]:keys.flatMap((ref)=>sourceKeys.get(sourceKey(ref)) ?? []),evidence};
       });
     const makeAnalysis = (observed:typeof compact) => ({...supplied,observations:observed,
-      ...(autonomous ? {priorUnderstanding:prior} : {})});
+      ...(autonomous || only ? {priorUnderstanding:prior} : {})});
     
     for (const item of [...memory,...prior]) {
       const refs = db().prepare('SELECT source_kind kind,source_id id FROM vector_dependency WHERE result_version=?').all(item.version) as SourceRef[];
       for (const ref of refs) {
-        const original = readVectorSource(ref,true);
+        const original = readVectorSource(ref,autonomous);
         if (original?.mode!=='full') throw new VectorFault('context');
         dependencyMap.set(sourceKey(ref),{source:ref,stamp:original.stamp});
       }
     }
+    if (config.controlled) transaction(db(),()=>{check();syncJobSources(db(),job.id,[...dependencyMap.values()]);});
     const researchMemory = autonomous ? priorResearch(sources.map(({source})=>source)) : [];
     const remembered = fit(researchMemory,(items)=>({...makeAnalysis([]),memory,researchMemory:items}),prompt('analyse'),config.inputBytes-700);
     const analysisInput = (observed:typeof compact) => ({...makeAnalysis(observed),...(memory.length ? {memory} : {}),...(remembered.length ? {researchMemory:remembered} : {})});
     const passed = fit(compact,analysisInput,prompt('analyse'),config.inputBytes-360);
-    const analysis = await structured(analysisSchema,'analyse',analysisInput(passed));
+    if(packetized)diagnostic({stage:'analyse',code:'coverage',candidates:compact.length,submitted:passed.length});
+    const analysis = await structured(analysisSchema,'analyse',{...analysisInput(passed),contextIncomplete:preview.truncated||passed.length<compact.length});
     if (analysis.data.rejected) diagnostic?.({stage:'validation',code:'partial_schema',candidates:analysis.data.results.length+analysis.data.rejected,verified:analysis.data.results.length});
     const machine = analysis.data.results.map((value) => ({value:{...value,origin:'inference' as const,sections:value.kind==='profile' ? profileHeadings.flatMap((heading)=>value.sections?.filter((section)=>section.heading===heading).slice(0,1).map((section)=>({...section,
         basis:['Мотивация и ценности','Когнитивные и психологические механизмы'].includes(heading) ? 'inference' as const : section.basis})) ?? []) : value.sections},
-      evidence:verifyEvidence(value.evidence,sources)})).filter(({value,evidence}) =>
+      evidence:verifyEvidence(value.evidence,packetized?sources.filter(f=>passed.some(row=>row.sources.includes(f.key))):sources)})).filter(({value,evidence}) =>
         evidence.length>0 && (value.kind!=='profile' || Boolean(seed && value.profile && (!value.profile.prior || memory.some((prior)=>prior.kind==='profile' && prior.id===value.profile?.prior)))) && (value.kind!=='contradiction' || evidence.some(({role}) => role==='against') && evidence.some(({role}) => role!=='against')));
     if (analysis.data.results.length && !machine.length && analysis.data.results.every((value)=>!verifyEvidence(value.evidence,sources).length)) {
       diagnostic({stage,code:'counts',candidates:analysis.data.results.length,verified:0});
@@ -591,7 +632,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const criticalInput = (rows:typeof machine,editorial=history,publicResearchTopics=topics) => ({...supplied,feedback,ownerInterpretations:interpretations,priorForecasts:reviewForecasts,editorialHistory:editorial,publicResearchTopics,vocabulary:autonomous && !job.baseline ? publicVocabulary : undefined,proposed:rows.map(({value,evidence},index) => ({
       index,kind:value.kind,title:value.title,summary:value.summary,grounds:value.grounds,alternatives:value.alternatives,profile:value.profile,
       profileClaims:value.kind==='profile' ? value.sections?.map(({heading,text})=>[heading,text.slice(0,95)]) : undefined,
-      evidence:evidence.map(({fragment,role}) => ({key:fragment.key,role}))
+      evidence:evidence.map(({fragment,role,start,end}) => ({key:fragment.key,role,...(packetized?{quote:start<0?fragment.title:fragment.content.slice(start-fragment.offset,end-fragment.offset)}:{})}))
     }))});
     const offeredTopics = fit(seed ? [] : topics,(items)=>criticalInput(machine.slice(0,1),[],items),prompt('critique'),config.inputBytes-360);
     const editorial = fit(history,(items)=>criticalInput(machine.slice(0,1),items,offeredTopics),prompt('critique'),config.inputBytes-360);
@@ -599,6 +640,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const makeCriticalInput = (rows:typeof machine)=>criticalInput(rows,editorial,offeredTopics);
     const submitted:typeof machine = [];
     const accepted:Draft<(typeof machine)[number]['value']>[] = [];
+    const pending:typeof accepted=[];
     // Each bounded critique packet has its own durable response. Never
     // silently discard candidates that did not fit the first packet.
     for (let offset=0;offset<machine.length;) {
@@ -614,9 +656,16 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       const reviews = new Map(checkResponse.data.reviews.map((review) => [review.index,review]));
       for (let index=0;index<packet.length;index++) {
         const review = reviews.get(index)!;
-        if (!review.accept) continue;
         const {value,evidence} = packet[index];
         const against = verifyEvidence(review.against,sources).map((item) => ({...item,role:'against' as const}));
+        if (!review.accept) {
+          if (config.controlled && review.defer===true && !against.length && !review.against.length &&
+              value.kind!=='profile' && evidence.some(e=>e.role!=='against') && value.grounds && value.verification && review.limitations) {
+            pending.push({pendingHypothesis:true,value:{...value,kind:'hypothesis',strength:'tentative',relation:'unknown',
+              limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence});
+          }
+          continue;
+        }
         accepted.push({value:{...value,strength:against.length ? 'tentative' : value.strength,
           limitations:[value.limitations,review.limitations].filter(Boolean).join(' ').slice(0,680)},evidence:[...evidence,...against],review:{...review,research:review.research && researchIds.has(review.research) ? review.research : undefined,editorial:review.editorial?.prior && !editorial.some((item)=>item.id===review.editorial?.prior) ? {action:'memory',reason:''} : review.editorial,outcome:review.outcome &&
             reviewForecasts.some((old)=>old.version===review.outcome?.version) ? review.outcome : undefined}});
@@ -629,13 +678,13 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     stage='persist';
     transaction(db(),() => {
       check();
-      persist(job,spec,[...dependencyMap.values()],Boolean(seed),accepted,
+      persist(job,spec,[...dependencyMap.values()],Boolean(seed),[...accepted,...pending],
         preview.truncated || prior.length<priorCandidates.length || passed.length<compact.length || submitted.length<machine.length,autonomous);
     });
   } catch (reason) {
     const code = reason instanceof VectorFault ? reason.code : stage==='persist' ? 'storage' : 'internal';
     diagnostic?.({stage,code,budget:reason instanceof VectorFault ? reason.budget : undefined});
-    const retry = job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
+    const retry = !config.controlled && job.automatic && job.attempts<maxAttempts && ['network','rate','timeout','provider'].includes(code);
     const state = retry ? 'queued' : code==='budget' || code==='configuration' ? 'blocked' : 'failed';
     db().prepare(`UPDATE vector_job SET state=?,error=?,lease_until=?,updated_at=?
       WHERE id=? AND state='running' AND lease_until=?`).run(state,code,retry ? Date.now()+retryDelays[job.attempts-1] : null,Date.now(),job.id,job.lease_until);
@@ -686,6 +735,7 @@ export function startVector() {
     if (ticking) return;
     ticking=true;
     try {
+      if (providerSettings().controlled) return;
       try {
         const ready=providerSettings().configured;
         scheduleAutonomy(ready,(spec,baseline)=>enqueue(spec,'',true,baseline,true),Date.now(),previewBudget());

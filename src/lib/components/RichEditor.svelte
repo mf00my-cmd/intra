@@ -8,8 +8,8 @@
   import { entryPath, entryTitle } from '../library/model';
   import type { EntrySummary } from '../library/model';
 
-  let { document, editing = false, onChange, entryId = '', readSearch = '', onUploading }: {
-    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string; onUploading?: (pending: boolean) => void;
+  let { document, editing = false, onChange, entryId = '', readSearch = '', onUploading, onVoice, voiceActive = false, onVector }: {
+    document: JSONContent; editing?: boolean; onChange?: (document: JSONContent) => void; entryId?: string; readSearch?: string; onUploading?: (pending: boolean) => void; onVoice?:()=>void; voiceActive?:boolean; onVector?:()=>void;
   } = $props();
 
   let host: HTMLDivElement;
@@ -19,6 +19,9 @@
   let composing = $state(false);
   let frame = 0;
   let viewportFrame = 0;
+  let keyboardGap = $state(0);
+  let toolsHeight = $state(60);
+  let toolsBar = $state<HTMLDivElement>();
   let linkPanel = $state(false);
   let href = $state('');
   let query = $state('');
@@ -70,11 +73,12 @@
     const keepCaretVisible = () => {
       cancelAnimationFrame(viewportFrame);
       viewportFrame = requestAnimationFrame(() => {
+        keyboardGap = viewport && viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
         if (!editing || !viewport || !instance.isFocused || viewport.height >= window.innerHeight - 80) return;
         const selection = window.getSelection();
         if (!selection?.rangeCount || !host.contains(selection.anchorNode)) return;
         const caret = selection.getRangeAt(0).getBoundingClientRect();
-        const bottom = viewport.offsetTop + viewport.height - 18;
+        const bottom = viewport.offsetTop + viewport.height - toolsHeight - 18;
         if (caret.bottom > bottom) window.scrollBy(0, caret.bottom - bottom);
       });
     };
@@ -82,11 +86,14 @@
     host.addEventListener('compositionstart', start);
     host.addEventListener('compositionend', end);
     viewport?.addEventListener('resize', keepCaretVisible);
+    viewport?.addEventListener('scroll', keepCaretVisible);
+    keepCaretVisible();
     return () => {
       host.removeEventListener('input', resync);
       host.removeEventListener('compositionstart', start);
       host.removeEventListener('compositionend', end);
       viewport?.removeEventListener('resize', keepCaretVisible);
+      viewport?.removeEventListener('scroll', keepCaretVisible);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(viewportFrame);
       instance.destroy();
@@ -94,6 +101,13 @@
   });
 
   $effect(() => { editor?.setEditable(editing, false); });
+  $effect(() => {
+    if (!toolsBar) return;
+    const node=toolsBar;
+    const observer=new ResizeObserver(()=>{toolsHeight=node.getBoundingClientRect().height;});
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  });
 
   $effect(() => {
     const instance = editor;
@@ -230,12 +244,14 @@
 </script>
 
 {#if editing}
-  <div class="editor-tools">
-    <button class="icon-button" type="button" aria-label="Форматирование" aria-expanded={toolbar}
-      onclick={() => { toolbar = !toolbar; if (!toolbar) linkPanel = false; }}><Icon name="more" size={19} /></button>
-    <Attachments onPending={onUploading} insert={(asset) => {
+  <div class="editor-tools editor-dock" bind:this={toolsBar} style:--keyboard-gap={keyboardGap + 'px'}>
+    <Attachments onPending={onUploading} {onVoice} {voiceActive} insert={(asset) => {
       editor?.chain().focus().insertContent([asset, { type: 'paragraph' }]).run();
     }} />
+    {#if onVoice}<button type="button" class="icon-button editor-mic" aria-label="Голосовой дневник" aria-pressed={voiceActive} onclick={onVoice}><Icon name="microphone" size={23}/></button>{/if}
+    {#if onVector}<button type="button" class="editor-vector" aria-label="Вектор" onclick={onVector}><Icon name="vector" size={44}/></button>{/if}
+    <button class="icon-button editor-format" type="button" aria-label="Форматирование" aria-expanded={toolbar}
+      onclick={() => { toolbar = !toolbar; if (!toolbar) linkPanel = false; }}><span aria-hidden="true">Aa</span></button>
     {#if toolbar}
       <div class="editor-buttons" role="group" aria-label="Инструменты редактора">
         {#each actions as [id, label, caption]}
@@ -286,7 +302,17 @@
     {#if matches}<button class="quiet" type="button" onclick={nextMatch}>Следующее</button>{/if}
   </div>
 {/if}
-<div class="editor-surface">
+<div class="editor-surface" style:padding-bottom={editing ? toolsHeight + 20 + 'px' : undefined}>
   {#if editing && blank && !composing}<span class="editor-hint" aria-hidden="true">Начните писать…</span>{/if}
   <div class="rich-content" class:editing bind:this={host}></div>
 </div>
+
+<style>
+.editor-tools {gap:12px;align-items:center;}
+.editor-tools.editor-dock {position:fixed;top:auto;z-index:12;max-height:min(32dvh,240px);overflow:auto;left:50%;transform:translateX(-50%);bottom:var(--keyboard-gap,0px);width:min(100%,860px);box-sizing:border-box;display:flex;flex-wrap:wrap;padding:6px 20px max(6px,env(safe-area-inset-bottom));background:#000;border-top:1px solid #252525;margin:0;}
+.editor-dock :global(.editor-buttons), .editor-dock :global(.editor-link-panel) {width:100%;max-height:28dvh;overflow:auto;}
+.editor-vector {margin-left:auto;display:grid;place-items:center;width:48px;height:48px;padding:0;border:0;background:transparent;color:#BAA578;--vector-sigil-background:#000;}
+.editor-dock :global(.attachment-trigger),.editor-mic,.editor-format {width:48px;height:48px;border:0;background:transparent;}
+.editor-mic[aria-pressed=true]{color:#BAA578;}
+.editor-format {font-size:15px;color:#888;order:-1;}
+</style>

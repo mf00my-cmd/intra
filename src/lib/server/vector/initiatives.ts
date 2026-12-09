@@ -14,7 +14,9 @@ export const worthPublishing = (value:Value|undefined) => Boolean(value && value
 
 export function priorUnderstanding(sources:SourceRef[],asOf:number) {
   return db().prepare(`SELECT v.id version,v.at formed,i.kind,json_extract(v.payload,'$.title') title,
-    json_extract(v.payload,'$.summary') prediction,json_extract(v.payload,'$.verification') verification
+    json_extract(v.payload,'$.summary') prediction,json_extract(v.payload,'$.verification') verification,
+    json_extract(v.payload,'$.hypothesisStatus') hypothesisStatus,
+    json_extract(v.payload,'$.limitations') limitations
     FROM vector_item i JOIN vector_version v ON v.id=(SELECT max(id) FROM vector_version
       WHERE item_id=i.id AND scrubbed=0 AND at<?
         AND (i.kind!='forecast' OR id=coalesce((SELECT version_id FROM vector_revisit WHERE item_id=i.id),id)))

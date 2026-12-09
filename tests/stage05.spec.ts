@@ -17,20 +17,36 @@ async function enter(request:APIRequestContext) {
   };
 }
 
-test('сигил Затмение сохраняет геометрию и размеры плитки', async ({page}) => {
-  await page.setViewportSize({width:393,height:820});
+test('главная: три карточки и широкий Вектор со спиралью ДНК', async ({page}) => {
   await enter(page.request);
-  await page.goto('/');
-  const tile = page.getByRole('link',{name:'Вектор',exact:true});
-  const svg = tile.locator('svg');
-  await expect(svg).toHaveAttribute('viewBox','0 0 120 120');
-  await expect(svg).toHaveAttribute('width','29');
-  await expect(svg.locator('path[d="M60 41 V45"]')).toHaveCount(16);
-  await expect(svg.locator('circle[cx="60"][cy="15"][r="1.6"]')).toHaveCount(5);
-  await expect(svg.locator('path[d="M60 102 L35.3 26 L99.9 47 L20.1 47 L84.7 26Z"]')).toHaveCount(1);
-  const fill = await svg.locator('circle[cy="25"]').evaluate((shape) => getComputedStyle(shape).fill);
-  expect(fill).toBe(await tile.evaluate((element) => getComputedStyle(element).backgroundColor));
-  if (process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-eclipse.png'),scale:'css'});
+  for (const width of [360,393,412]) {
+    await page.setViewportSize({width,height:820});
+    await page.goto('/');
+    const nav = page.getByRole('navigation',{name:'Разделы',exact:true});
+    const tile = nav.getByRole('link',{name:'Вектор',exact:true});
+    const svg = tile.locator('.dna svg');
+    await expect(svg).toHaveAttribute('viewBox','0 0 48 48');
+    await expect(svg).toHaveAttribute('width','42');
+    await expect(svg).toHaveAttribute('height','42');
+    await expect(svg.locator('path')).toHaveCount(2);
+    await expect(nav.getByRole('link')).toHaveCount(4);
+    await expect(nav.locator('.module-card')).toHaveCount(3);
+    const tiles = await nav.getByRole('link').evaluateAll(elements=>elements.map(element=>{const r=element.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}));
+    const [a,b,c,d] = tiles;
+    for(const box of [a,b,c]){
+      expect(Math.abs(box.w-a.w)).toBeLessThan(1);
+      expect(Math.abs(box.h-a.h)).toBeLessThan(1);
+      expect(Math.abs(box.y-a.y)).toBeLessThan(1);
+    }
+    expect(a.x+a.w).toBeLessThan(b.x);
+    expect(b.x+b.w).toBeLessThan(c.x);
+    expect(Math.abs(d.x-a.x)).toBeLessThan(1);
+    expect(Math.abs(d.x+d.w-c.x-c.w)).toBeLessThan(1);
+    expect(d.y).toBeGreaterThan(a.y+a.h);
+    expect(d.y+d.h).toBeLessThanOrEqual(820);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    if(width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-eclipse.png'),scale:'css'});
+  }
 });
 
 test('приватные материалы и Web Push закрыты без сессии', async ({request}) => {
@@ -49,7 +65,26 @@ for (const width of [360,393,412]) {
     const call = await enter(page.request);
     const folderName = 'Коллекция ' + width;
     await page.goto('/materials');
+    const collections = page.locator('.material-collections');
+    const management = page.locator('.material-manage');
+    await expect(page.getByRole('button',{name:'Добавить материал'})).toBeVisible();
+    await expect(management).not.toHaveAttribute('open','');
+    if (await collections.getByRole('link',{name:/Книги/}).count() === 0) {
+      await expect(page.getByRole('link',{name:/Книги/})).toHaveCount(0);
+    }
+    await management.getByText('Управление папками',{exact:true}).tap();
     await expect(page.getByRole('link',{name:/Книги/})).toBeVisible();
+    const books = page.getByRole('link',{name:/Книги/});
+    const booksPath = await books.getAttribute('href');
+    await books.tap();
+    await expect(page).toHaveURL(new RegExp('folder=book'));
+    await expect(page.getByRole('heading',{name:'Книги',exact:true})).toBeVisible();
+    expect(booksPath).toBeTruthy();
+    await page.getByRole('link',{name:'INTRA — главная',exact:true}).tap();
+    await expect(page).toHaveURL('/');
+    await page.getByRole('link',{name:'Материалы',exact:true}).tap();
+    await expect(page).toHaveURL('/materials');
+    if (!(await management.evaluate(element => (element as HTMLDetailsElement).open))) await management.getByText('Управление папками',{exact:true}).tap();
     if (width === 393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-materials.png')});
     await page.getByRole('button',{name:'Новая папка',exact:true}).tap();
     const dialog = page.getByRole('dialog',{name:'Новая папка'});

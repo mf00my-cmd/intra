@@ -1,3 +1,4 @@
+import { textWindows } from './chunks';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db';
@@ -12,7 +13,7 @@ export const revisitQuestion = 'Проверь, появились ли новы
 export const synthesisQuestion = 'Синтезируй накопленные знания по связанным ситуациям и сущностям.';
 export const sourceRef = z.object({kind:z.enum(sourceKinds),id:z.string().min(1).max(64)});
 export const analysisSpec = z.object({
-  root:sourceRef, question:z.string().trim().max(400),
+  root:sourceRef, question:z.string().trim().max(400), scope:z.enum(['targeted','expanded']).optional(),
   selected:z.array(z.object({source:sourceRef,start:z.number().int().min(0).max(64000),length:z.number().int().min(1).max(1600)})).max(10).default([])
 });
 export type AnalysisSpec = z.infer<typeof analysisSpec>;
@@ -122,11 +123,15 @@ function priorEvidence(root:SourceRef):SourceRef[] {
 
 export type VectorFragment = {
   key:string; source:SourceRef; stamp:string; title:string; displayTitle:string; content:string;
-  mode:PrivacyMode; offset:number; when:number|null; events:string[]; revision:number|null; clipped:boolean;
+  mode:PrivacyMode; offset:number; when:number|null; events:string[]; revision:number|null; clipped:boolean; reason?:string; totalLength?:number;
 };
 export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=false,asOf=Number.MAX_SAFE_INTEGER,rootOnly=false) {
   const spec = analysisSpec.parse(input);
   const autonomous = automatic && Boolean(settings().autonomy_at);
+  const targeted = !automatic && (spec.scope==='targeted' || (spec.scope===undefined && process.env.INTRA_VECTOR_CONTROLLED==='1'));
+  rootOnly ||= targeted;
+  // New packet mode only for manually approved, full-text targeted entry jobs.
+  const chunked=targeted && spec.root.kind==='entry' && process.env.INTRA_VECTOR_CONTROLLED==='1' && !spec.selected.length && spec.question!==revisitQuestion;
   const futureChange = asOf===Number.MAX_SAFE_INTEGER ? null : db().prepare(`SELECT 1 FROM knowledge_event
     WHERE object_kind=? AND object_id=? AND at>? AND action IN ('created','edited','moved','restored','version_restored') LIMIT 1`);
   const readAtCutoff = (ref:SourceRef) => {
@@ -149,16 +154,23 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
   const related = synthesis
     ? [...linked,...previous,...semantic,...directions,...localMatches]
     : [...localMatches.slice(0,2),...linked.slice(0,2),...semantic,...directions,...previous,...localMatches.slice(2),...linked.slice(2)];
-  const references = [spec.root,...spec.selected.map((s) => s.source),...related]
+  const topicEntries = targeted && spec.root.kind==='section' ? db().prepare(`WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT s.id FROM section s JOIN tree t ON s.parent_id=t.id WHERE s.visibility!='trash') SELECT 'entry' kind,e.id FROM entry e JOIN tree t ON t.id=e.section_id WHERE e.draft=0 AND e.state='active' AND e.id IN (SELECT id FROM visible_entry) ORDER BY e.updated_at DESC,e.id LIMIT 11`).all(spec.root.id) as SourceRef[] : [];
+  const allowed = new Set([sourceKey(spec.root),...topicEntries.map(sourceKey)]);
+  const selected = spec.selected.map(s=>s.source).filter(ref=>!targeted || allowed.has(sourceKey(ref)));
+  const references = [spec.root,...selected,...topicEntries,...related]
     .filter((ref):ref is SourceRef => sourceKinds.includes(ref.kind as SourceRef['kind']));
   const unique = new Map(references.map((ref) => [sourceKey(ref),ref]));
+  const has=(refs:SourceRef[],ref:SourceRef)=>refs.some(other=>sourceKey(other)===sourceKey(ref));
+  const reason=(ref:SourceRef)=>sourceKey(ref)===sourceKey(spec.root)?'Выбранный источник':has(selected,ref)?'Явно выбранный фрагмент':has(topicEntries,ref)?'Запись внутри выбранной темы':has(linked,ref)?'Связь в базе знаний':has(previous,ref)?'Предыдущие свидетельства':has(semantic,ref)?'Смысловое сходство':has(directions,ref)?'Ориентир владельца':'Совпадение по текстовому поиску';
   const fragments:VectorFragment[] = [];
   let truncated = ('truncated' in initial && initial.truncated) || unique.size > 10;
+  let privacyExcluded=false;
   for (const ref of unique.values()) {
     const row = readAtCutoff(ref);
-    if (!row || row.mode === 'closed' || (automatic && row.mode !== 'full')) { truncated = true; continue; }
+    if (!row || row.mode === 'closed' || (automatic && row.mode !== 'full')) { privacyExcluded=true; truncated = true; continue; }
     const picked = spec.selected.find((choice) => sourceKey(choice.source) === sourceKey(ref));
-    if (row.mode === 'selected' && !picked) { truncated = true; continue; }
+    if (row.mode === 'selected' && !picked) { privacyExcluded=true; truncated = true; continue; }
+    if (targeted && spec.root.kind==='section' && ref.kind==='entry' && process.env.INTRA_VECTOR_CONTROLLED==='1' && fragments.filter(f=>f.source.kind==='entry').length>=3) { truncated=true; break; }
     if (fragments.length >= 10) { truncated = true; break; }
     const offset = picked?.start ?? semanticOffsets.get(sourceKey(ref)) ?? 0;
     const length = picked?.length ?? (synthesis || spec.question===revisitQuestion ? 290 : 1600);
@@ -168,16 +180,31 @@ export function contextPreview(input:AnalysisSpec,byteLimit:number,automatic=fal
     if (row.mode === 'selected' && !content) { truncated = true; continue; }
     const events = masked || row.mode === 'selected' ? [] : db().prepare(`SELECT action,at FROM knowledge_event
       WHERE object_kind=? AND object_id=? AND at<=? ORDER BY id DESC LIMIT 4`).all(ref.kind,ref.id,asOf).map((event) => event.action + ' ' + new Date(Number(event.at)).toISOString());
+    if(chunked && row.mode==='full' && row.text.length>1600){
+      const windowSize=Math.min(1600,Math.max(64,Math.floor((byteLimit-1000)/3)));
+      const windows=textWindows(row.text,windowSize,Math.min(160,Math.floor(windowSize/4)));
+      // A hard bounded plan; any unread tail is explicit, never considered covered.
+      for(const window of windows.slice(0,90)){
+        const fragment:VectorFragment={key:'S'+(fragments.length+1),source:{kind:ref.kind,id:ref.id},stamp:row.stamp,title,displayTitle:row.title,content:row.text.slice(window.start,window.end),mode:row.mode,offset:window.start,reason:reason(ref),when:row.time,events,revision:row.revision,clipped:false,totalLength:row.text.length};
+        if(Buffer.byteLength(JSON.stringify(providerSources([fragment])))>byteLimit){truncated=true;break;}
+        fragments.push(fragment);
+      }
+      if(!fragments.length || fragments[fragments.length-1].offset+fragments[fragments.length-1].content.length<row.text.length || row.text.length>=65601)truncated=true;
+      continue;
+    }
+    if(masked)privacyExcluded=true;
     fragments.push({key:'S' + (fragments.length+1),source:{kind:ref.kind,id:ref.id},stamp:row.stamp,title,
-      displayTitle:row.title,content,mode:row.mode,offset,when:masked || row.mode === 'selected' ? null : row.time,
+      displayTitle:row.title,content,mode:row.mode,offset,reason:reason(ref),when:masked || row.mode === 'selected' ? null : row.time,
       events,revision:row.revision,clipped:masked || offset>0 || offset+length<row.text.length});
     if (Buffer.byteLength(JSON.stringify(providerSources(fragments))) > byteLimit) { fragments.pop(); truncated = true; break; }
   }
+  if (targeted && spec.root.kind==='section' && !fragments.some(f=>f.source.kind==='entry' && f.content.trim())) throw new KnowledgeError(409,'В выбранной теме нет доступных текстовых записей.');
   if (!fragments.some((fragment) => sourceKey(fragment.source)===sourceKey(spec.root)) || !fragments.some((fragment) => fragment.content.trim() || (fragment.mode==='full' && fragment.title.trim()))) {
     throw new KnowledgeError(409,'Для анализа нужен хотя бы один явно разрешённый текстовый источник.');
   }
   truncated ||= fragments.some((fragment) => fragment.clipped);
-  return {fragments,truncated,digest:hash(JSON.stringify([spec,providerSources(fragments),fragments.map(({source,stamp}) => [source,stamp]),truncated]))};
+  const packetized=fragments.some(f=>f.totalLength!==undefined);
+  return {fragments,truncated,privacyExcluded,packetized,digest:hash(JSON.stringify([spec,providerSources(fragments),fragments.map(({source,stamp}) => [source,stamp]),truncated,...(packetized?['chunks-v1']:[])]))};
 }
 
 export const providerSources = (fragments:VectorFragment[]) => fragments.map(({key,source,title,content,when,events}) =>

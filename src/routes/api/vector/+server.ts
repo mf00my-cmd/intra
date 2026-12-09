@@ -5,7 +5,7 @@ import { objectRef, LibraryError } from '../../../lib/server/library';
 import { ConnectionError } from '../../../lib/server/connections';
 import { KnowledgeError } from '../../../lib/server/knowledge-objects';
 import { analysisSpec, configuredPolicy, findVectorSources, settings, setPolicy, sourceRef, validMode, readVectorSource } from '../../../lib/server/vector/context';
-import { enqueue, previewJob, resumeJob, stopJob } from '../../../lib/server/vector/engine';
+import { enqueue, previewJob, resumeJob, stopJob, processVectorJob } from '../../../lib/server/vector/engine';
 import { compatibleProvider, faultText, meteredCall, providerSettings, VectorFault } from '../../../lib/server/vector/provider';
 import { changeMemoryState, promoteMemory, reorganiseProfile, saveOwnerItem } from '../../../lib/server/vector/memory';
 import { respondToQuestion } from '../../../lib/server/vector/initiatives';
@@ -34,6 +34,8 @@ const command = z.discriminatedUnion('action',[
   z.object({action:z.literal('policy'),source:sourceRef,mode:validMode.nullable()}),
   z.object({action:z.literal('preview'),spec:analysisSpec}),
   z.object({action:z.literal('enqueue'),spec:analysisSpec,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
+  z.object({action:z.literal('single'),id,confirm:z.literal(true)}),
+  z.object({action:z.literal('startTrial'),confirm:z.literal(true)}),
   z.object({action:z.literal('cancel'),id}),
   z.object({action:z.literal('resume'),id}),
   z.object({action:z.literal('probe')}),
@@ -96,11 +98,25 @@ export const POST:RequestHandler = async ({request,url}) => {
           return json({queued:true});
         return json(enqueue({root,question:'Углубление: '+data.id+'. Пересмотри материал, найди новые основания, альтернативы и научный ракурс.',selected:[]},'',true,false,true));
       }
+      case 'startTrial': {
+        if (!providerSettings().controlled || !settings().paused || !settings().external) throw new KnowledgeError(409,'Требуется контролируемый режим и пауза.');
+        db().prepare('INSERT OR IGNORE INTO vector_control_trial(id,started_at) VALUES(1,?)').run(Date.now());
+        return json(db().prepare('SELECT started_at FROM vector_control_trial WHERE id=1').get());
+      }
+      case 'single': {
+        if (!providerSettings().controlled || !settings().paused || !settings().external || !db().prepare('SELECT 1 FROM vector_control_trial WHERE id=1').get()) throw new KnowledgeError(409,'Требуется начатый испытательный период и пауза.');
+        const row=db().prepare("SELECT id FROM vector_job WHERE id=? AND root_kind IN ('entry','section') AND automatic=0 AND baseline=0 AND state='queued'").get(data.id);
+        if (!row) throw new KnowledgeError(409,'Выберите одно ручное задание в очереди.');
+        await processVectorJob(undefined,Date.now(),undefined,data.id);
+        return json(db().prepare('SELECT id,state,stage,error FROM vector_job WHERE id=?').get(data.id));
+      }
       case 'settings':
+        if (providerSettings().controlled && !data.paused) throw new KnowledgeError(409,'В контролируемом режиме глобальная пауза обязательна.');
         db().prepare('UPDATE vector_settings SET external=?,automatic=?,paused=?,autonomy_at=CASE WHEN ? THEN autonomy_at ELSE NULL END WHERE id=1')
           .run(Number(data.external),Number(data.external && data.automatic),Number(data.paused),Number(data.external));
         return json(settings());
       case 'autonomy': {
+        if (providerSettings().controlled && !data.paused) throw new KnowledgeError(409,'В контролируемом режиме глобальная пауза обязательна.');
         const wasAutonomous = settings().autonomy_at;
         db().prepare(`UPDATE vector_settings SET external=?,automatic=?,paused=?,vector_push=?,
           autonomy_at=CASE WHEN ? THEN coalesce(autonomy_at,?) ELSE NULL END WHERE id=1`)

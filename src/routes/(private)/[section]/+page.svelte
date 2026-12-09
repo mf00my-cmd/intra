@@ -31,6 +31,27 @@
     finally { clearing = false; }
   }
   let filters = $state<HTMLDialogElement>();
+  function dateRange(days:number) {
+    const end = new Date();
+    const start = new Date(end);
+    start.setDate(start.getDate()-days+1);
+    const localDate = (d:Date) => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+    return [localDate(start),localDate(end)];
+  }
+  let filterPeriod = $derived.by(() => {
+    if (!data.from && !data.to) return 'all';
+    if ([7,30].some(days => {const [from,to]=dateRange(days);return data.from===from && data.to===to;})) return data.from===dateRange(7)[0]?'week':'month';
+    return 'custom';
+  });
+  async function setPeriod(period:string) {
+    if(period==='custom') { filters?.querySelector<HTMLInputElement>('input[name="from"]')?.focus(); return; }
+    const params=new URLSearchParams(page.url.searchParams.toString());
+    params.delete('p');
+    params.delete('from');params.delete('to');
+    if(period!=='all'){const [from,to]=dateRange(period==='week'?7:30);params.set('from',from);params.set('to',to);}
+    try {localStorage.setItem('intra-topic-filter:'+data.section?.id,params.toString());} catch {}
+    await goto('?'+params.toString(),{replace:true,reset:false});
+  }
   const filterNames = ['sort', 'from', 'to', 'pinned', 'assets'];
   $effect(() => {
     const section = data.section;
@@ -78,6 +99,11 @@
 {#if data.topic && data.section}
   <dialog class="context-sheet" bind:this={filters} aria-label="Фильтры каталога">
     <header><h2>Фильтры</h2><button class="quiet" onclick={() => filters?.close()}>Готово</button></header>
+    <div class="filter-periods" aria-label="Период">
+      {#each [['all','Всё'],['week','Неделя'],['month','30 дней'],['custom','Даты']] as [value,label]}
+        <button type="button" class="period-pill" aria-pressed={filterPeriod===value} onclick={()=>setPeriod(value)}>{label}</button>
+      {/each}
+    </div>
     <form class="catalog-filters" onchange={applyFilters} onsubmit={(event) => event.preventDefault()}>
       <label>Сортировка <select name="sort" value={data.sort}>
         <option value="new">Сначала новые</option><option value="old">Сначала старые</option>
@@ -99,7 +125,7 @@
     <h1>{title}</h1>
     {#if data.topic && data.section}
       <div class="library-utilities">
-        <button class="icon-button" aria-label="Фильтры каталога" onclick={() => filters?.showModal()}><Icon name="sort" /></button>
+        <button class="icon-button" class:filter-active={filterNames.some(name=>page.url.searchParams.has(name))} aria-label="Фильтры каталога" onclick={() => filters?.showModal()}><Icon name="sort" /></button>
         <Connections object={{ kind: 'section', id: data.section.id }} />
         <NewEntry section={data.section.id} />
       </div>
@@ -107,7 +133,10 @@
   </div>
 {/if}
 
-{#if data.topic && data.section}<ContextExchange kind="section" id={data.section.id} />{/if}
+{#if data.topic && data.section}
+  <TopicTree current={data.section} path={data.path} sections={data.sections} root={data.section.id} />
+  <ContextExchange kind="section" id={data.section.id} />
+{/if}
 {#if data.state === 'trash' && data.trashCount}
   <button class="quiet danger-action" onclick={() => { clearError = ''; clearDialog?.showModal(); }}><Icon name="trash" size={17} />Очистить всё</button>
   <dialog class="context-sheet" aria-label="Очистить корзину" bind:this={clearDialog}>
@@ -192,7 +221,7 @@
 {/if}
 
 {#if data.includedTasks.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.includedTasks} /></section>{/if}
-{#if data.included.length}
+{#if data.included.length && !data.topic}
   <ul class="entry-list included-sections" aria-label="Включённые темы">
     {#each data.included as item (item.id)}
       <li><a class="entry-link" href={item.href}><Icon name="link" size={16} /><strong>{item.title}</strong></a></li>
@@ -242,3 +271,12 @@
 
 {/if}
 {/if}
+
+<style>
+.filter-periods {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 20px;}
+.period-pill {min-height:44px;padding:0 12px;border:1px solid #303030;border-radius:999px;background:#101010;color:#bbb;font:inherit;font-size:.85rem;}
+.period-pill[aria-pressed="true"] {background:#E7DCC6;color:#17140f;border-color:#E7DCC6;}
+.library-utilities {gap:16px;}
+.library-utilities .icon-button {width:48px;height:48px;}
+.filter-active {color:#BAA578;}
+</style>

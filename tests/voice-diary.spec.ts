@@ -32,7 +32,7 @@ test('голосовой черновик переживает сбой отпр
   await page.request.post('/login',{headers:{origin:'http://localhost:4173'},form:{password}});
   const path='/entry/'+entry+'?edit=1';
   await page.goto(path);
-  const open=()=>page.getByRole('button',{name:'Голосовой дневник'}).click();
+  const open=async()=>{await page.getByRole('button',{name:'Добавить вложение'}).click();await page.getByRole('dialog',{name:'Источник вложения'}).getByRole('button',{name:'Голосовой дневник'}).click();};
   await open();
   await page.getByLabel('Отправить запись в Yandex SpeechKit для распознавания').check();
   await page.getByRole('button',{name:'Начать запись'}).click();

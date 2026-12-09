@@ -28,6 +28,7 @@
   let saving = $state(false);
   let uploading = $state(false);
   let voiceOpen=$state(false), voiceActive=$state(false), polishing=$state(false);
+  let vectorMenu=$state<HTMLDialogElement>();
   let proposal=$state<{proposal:string;source:string[];corrected:string[];revision:number}>();
   let undoAi=$state<{version:number;revision:number;document:JSONContent}>();
   async function aiRequest<T>(action:string,extra:Record<string,unknown>={}) {
@@ -298,14 +299,18 @@
 </script>
 
 <svelte:head><title>INTRA · {entryTitle(data.entry)}</title></svelte:head>
-<div class="entry-screen" class:writing-entry={editing}>
-  <div class="library-utilities entry-top">
-    <a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'}</a>
-    {#if editing && !conflict}
-      <button class="icon-button" aria-label="Интеллектуальная правка" title="Интеллектуальная правка" disabled={polishing || uploading} onclick={previewPolish}><Icon name="sparkle" size={18}/></button>
-      <button class="icon-button" aria-label="Голосовой дневник" title="Голосовой дневник" aria-expanded={voiceOpen} disabled={voiceActive} onclick={()=>voiceOpen=!voiceOpen}><Icon name="microphone" size={18}/></button>
-      <button class="quiet" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{/if}
-  </div>
+<div class="entry-screen" class:writing-entry={editing} class:reading-entry={!editing}>
+  <header class="entry-top" aria-label="Навигация записи">
+    <div class="identity-row"><a class="identity-wordmark" href="/" aria-label="INTRA — главная">INTRA</a></div>
+    <nav class="entry-nav-row" aria-label="Действия записи">
+    <div class="entry-nav-side entry-nav-left">
+      <a class="icon-button entry-back" href={back} aria-label={editing ? 'На шаг назад' : data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'} title="На шаг назад"><Icon name="back" size={17} /></a>
+    </div>
+    <div class="entry-nav-side entry-nav-right">
+      {#if editing && !conflict}<button class="entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{/if}
+    </div>
+    </nav>
+  </header>
 
   {#if editing}
     <label class="sr-only" for="entry-title">Заголовок записи</label>
@@ -343,7 +348,6 @@
       {#if data.entry.state !== 'trash'}<Connections object={{ kind: 'entry', id: data.entry.id }} />{/if}
       {#if data.entry.state === 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="pin" />{/if}
       {#if data.entry.state !== 'active'}<EntryMenu item={menuEntry} sections={data.sections} direct="restore" {afterState} />{/if}
-      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />
       {#if data.history}<a class="quiet" href={canonical}>Закрыть историю</a>{/if}
     </div>
     {#if status}<p role="status">{status}</p>{/if}
@@ -393,7 +397,8 @@
     {/if}
     {#if Rich}
       {#key editorKey}<Rich document={contents} {editing} onChange={editing ? changeDocument : undefined}
-        entryId={data.entry.id} readSearch={search} onUploading={(pending) => uploading = pending} />{/key}
+        entryId={data.entry.id} readSearch={search} onUploading={(pending) => uploading = pending}
+        onVoice={() => voiceOpen=!voiceOpen} {voiceActive} onVector={() => vectorMenu?.showModal()} />{/key}
     {/if}
     {#if !editing && data.linkedTopics.length}
       <section class="library-block">
@@ -407,4 +412,61 @@
       <section class="library-block"><h2>Связанные записи</h2><EntryList items={data.related} sections={data.sections} /></section>
     {/if}
   {/if}
+  {#if !editing}
+    <div class="entry-context-actions">
+      <EntryMenu item={menuEntry} sections={data.sections} onedit={beginEdit} onfind={() => finding = true} {afterState} />
+    </div>
+  {/if}
 </div>
+
+{#if editing && !conflict}
+  <dialog class="context-sheet vector-command-sheet" aria-label="Что сделать?" bind:this={vectorMenu}
+    onclick={(event)=>{if(event.target===vectorMenu)vectorMenu?.close();}}>
+    <div class="vector-command-content">
+      <div class="vector-command-handle" aria-hidden="true"></div>
+      <header><h2>Что сделать?</h2><button type="button" class="icon-button" aria-label="Закрыть" onclick={()=>vectorMenu?.close()}><Icon name="close" size={19}/></button></header>
+      <div class="vector-command-input">
+        <input type="text" aria-label="Поручение Вектору" placeholder="Поручение Вектору..." disabled />
+        <button type="button" aria-label="Отправить поручение" disabled><Icon name="arrow" size={20}/></button>
+      </div>
+      <div class="vector-command-actions">
+        <button type="button" disabled={polishing || uploading || voiceActive} onclick={()=>{vectorMenu?.close();void previewPolish();}}>Улучшить текст</button>
+        {#each ['Выделить главное','Структурировать','Сформировать задачи','Проанализировать'] as label}
+          <button type="button" disabled>{label}</button>
+        {/each}
+      </div>
+      <p class="vector-command-note">Остальные действия пока недоступны.</p>
+    </div>
+  </dialog>
+{/if}
+
+<style>
+.entry-top {display:block;width:100%;margin:0 0 16px;padding:0;}
+.entry-nav-row {display:flex;flex-flow:row nowrap;align-items:center;justify-content:space-between;min-height:48px;margin-top:8px;}
+.entry-nav-side {display:flex;flex:1 1 0;min-width:0;align-items:center;height:48px;}
+.entry-nav-left {justify-content:flex-start;}
+.entry-nav-right {justify-content:flex-end;}
+.entry-back {flex:0 0 48px;width:48px;height:48px;}
+.entry-done {display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-height:48px;margin:0;padding:0 8px;color:#E7DCC6;background:none;border:0;font:inherit;font-size:.9rem;font-weight:600;white-space:nowrap;}
+.entry-done:disabled {opacity:.5;}
+.reading-entry {padding-bottom:64px;}
+.entry-context-actions {position:fixed;right:max(16px,calc((100vw - 860px) / 2));bottom:max(12px,env(safe-area-inset-bottom));z-index:5;}
+.entry-context-actions :global(.context-trigger) {width:48px;height:48px;border:1px solid #252525;border-radius:50%;background:#0b0b0b;color:#ddd;}
+
+.vector-command-sheet {margin:auto auto 0;padding:0;width:min(100%,520px);max-width:100%;max-height:min(78dvh,470px);border:1px solid #292929;border-bottom:0;border-radius:24px 24px 0 0;background:#101010;box-sizing:border-box;}
+.vector-command-sheet::backdrop {background:rgb(0 0 0 / .78);}
+.vector-command-content {padding:12px 20px max(20px,env(safe-area-inset-bottom));}
+.vector-command-handle {width:32px;height:3px;background:#666;border-radius:999px;margin:0 auto 8px;}
+.vector-command-content header {display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;}
+.vector-command-content h2 {font-size:1.35rem;color:#fff;font-weight:650;}
+.vector-command-content header button {width:48px;height:48px;border:0;background:none;}
+.vector-command-input {display:flex;align-items:center;gap:8px;border:1px solid #303030;border-radius:24px;min-height:48px;padding:0 6px 0 14px;}
+.vector-command-input input {width:100%;min-width:0;border:0;background:none;padding:0;color:#888;}
+.vector-command-input input::placeholder {color:#888;opacity:1;}
+.vector-command-input button {flex:0 0 48px;height:48px;background:none;border:0;color:#777;}
+.vector-command-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px;}
+.vector-command-actions button {min-height:48px;padding:8px 12px;border:1px solid #383838;border-radius:999px;background:transparent;color:#E7DCC6;font:inherit;font-size:.85rem;line-height:1.2;white-space:normal;}
+.vector-command-actions button:not(:disabled) {background:#E7DCC6;color:#17140f;border-color:#E7DCC6;}
+.vector-command-actions button:disabled {color:#888;opacity:1;border-color:#303030;}
+.vector-command-note {color:#999;font-size:.75rem;margin:12px 0 0;}
+</style>

@@ -14,6 +14,7 @@
   let error = $state('');
   let message = $state('');
   let busy = $state(false);
+  let singleId = $state<string>();
   let external = $state(false);
   let notifications = $state(false);
   let answers = $state<Record<string,string>>({});
@@ -37,10 +38,20 @@
   let source = $state<{mode:PrivacyMode|null;effective:PrivacyMode;title:string;text:string}>();
   let mode = $state<PrivacyMode | ''>('');
   let question = $state('');
+  let scope = $state<'targeted'|'expanded'>('targeted');
   let selection = $state<{start:number;length:number}>();
-  let preview = $state<{digest:string;truncated:boolean;fragments:{key:string;title:string;content:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
-  let staged = $state<{root:SourceRef;question:string;selected:{source:SourceRef;start:number;length:number}[]}>();
-  const choices = $derived(found ?? data.sources);
+  let preview = $state<{digest:string;truncated:boolean;privacyExcluded?:boolean;packetized?:boolean;fragments:{key:string;title:string;content:string;reason?:string;mode:PrivacyMode;when:number|null;events:string[]}[]}>();
+  let staged = $state<{root:SourceRef;question:string;scope:'targeted'|'expanded';selected:{source:SourceRef;start:number;length:number}[]}>();
+  let sourceKind = $state<'entry'|'section'|'all'>('all');
+  const choices = $derived((found ?? data.sources).filter(item=>data.tab!=='run' || sourceKind==='all' || item.kind===sourceKind));
+  function chooseKind(kind:'entry'|'section'|'all') {
+    sourceKind=kind;
+    activeChoice=undefined;source=undefined;selection=undefined;preview=undefined;staged=undefined;confirmed=false;found=undefined;search='';
+  }
+  $effect(()=>{
+    data.tab;
+    untrack(()=>{preview=undefined;staged=undefined;confirmed=false;});
+  });
   let title = $state('');
   let summary = $state('');
   let profileType = $state('person');
@@ -56,6 +67,7 @@
   }
   async function select(ref:SourceRef) {
     activeChoice = ref;
+    if(data.tab==='run')sourceKind=ref.kind==='entry'||ref.kind==='section'?ref.kind:'all';
     source = undefined;
     selection = undefined;
     preview = undefined;
@@ -88,16 +100,29 @@
   function prepare(event:SubmitEvent) {
     event.preventDefault();
     if (!activeChoice) return;
-    const spec = {root:activeChoice,question,selected:selection ? [{source:activeChoice,...selection}] : []};
+    const spec = {root:activeChoice,question,scope,selected:selection ? [{source:activeChoice,...selection}] : []};
     void perform(async () => { staged = spec; confirmed = false; preview = await vectorAction({action:'preview',spec}); });
+  }
+  function runSingle(id:string) {
+    if (!data.controlled || !data.settings.paused || !data.settings.external || !data.available || data.controlled.expired || data.controlled.dailyRemaining<=0 || data.controlled.trialRemaining<=0) return;
+    if (!window.confirm('Запустить только выбранное задание? '+(!data.controlled.started?'Начнётся 30-дневный испытательный период. ':'')+'Остаток бюджета сегодня: '+data.controlled.dailyRemaining.toFixed(2)+' ₽. Глобальная пауза сохранится.')) return;
+    void perform(async () => {
+      singleId=id;
+      try {
+        if (!data.controlled?.started) await vectorAction({action:'startTrial',confirm:true});
+        const result=await vectorAction<{state:string;error?:string}>({action:'single',id,confirm:true});
+        message=result.state==='done'?'Задание завершено.':result.state==='blocked'?'Задание остановлено ограничителем.':result.state==='failed'?'Задание завершилось ошибкой.':'Проверьте состояние задания; повторно не запускайте до обновления.';
+      } finally {singleId=undefined;await invalidateAll();}
+    });
   }
   function launch() {
     void perform(async () => {
-      if (!preview || !staged) return;
+      if (!preview || !staged || !confirmed || data.tab!=='run') return;
       await vectorAction({action:'enqueue',spec:staged,digest:preview.digest});
       preview = undefined;
       message = 'Задание добавлено в очередь.';
-      await invalidateAll();
+      if(data.controlled) await goto('/vector?tab=diagnostics');
+      else await invalidateAll();
     });
   }
   async function preference(kind:'enabled'|'paused'|'push',value:boolean) {
@@ -118,24 +143,26 @@
 </script>
 
 <svelte:head><title>INTRA · Вектор</title></svelte:head>
-<a class="back" href="/"><Icon name="back" size={18} />Главная</a>
-<div class="vector-header library-heading">
-  <h1>Вектор</h1>
-  <a class="quiet" href={data.tab==='settings' ? '?tab='+data.settingsReturn : '?tab=settings&return='+data.tab} aria-current={data.tab==='settings'?'page':undefined}>Настройки</a>
-</div>
-<nav class="library-utilities vector-nav" aria-label="Пространства Вектора">
-  <a class="quiet" href="?tab=directions" aria-current={data.tab==='directions'?'page':undefined}>Ориентиры</a>
-  <a class="quiet" href="/vector/research?view=library">Научная база</a>
-  <a class="quiet" href="?tab=profiles" aria-current={data.tab==='profiles'?'page':undefined}>Профили</a>
-</nav>
-{#if data.tab==='new'}<div class="edition-status">
-  <div><p aria-live="polite">{data.activityLabel}</p><a class="quiet" href="?tab=history">История</a></div>
-  {#if !['Наблюдение активно','Обработка приостановлена'].includes(data.activityLabel)}
-    <progress aria-label={data.activityLabel}></progress>
-  {/if}
-</div>{:else if data.tab==='history'}<a class="back" href="/vector">Актуальная лента</a>{/if}
+{#if data.tab==='new' || data.tab==='memory'}
+  <h1 class="sr-only">Вектор</h1>
+  <nav class="vector-primary-nav" aria-label="Пространства Вектора">
+    <a href="/vector" aria-current={data.tab==='new'?'page':undefined}>Открытия</a>
+    <a href="/vector?tab=memory" aria-current={data.tab==='memory'?'page':undefined}>Память</a>
+  </nav>
+{:else}
+  <h1 class="vector-page-title">{({history:'История',profiles:'Профили',directions:'Ориентиры',run:'Новый анализ',settings:'Настройки',diagnostics:'Задания',job:'Результаты анализа',focus:'Открытия',working:'Открытия'} as Record<string,string>)[data.tab] ?? 'Вектор'}</h1>
+  <a class="back" href={data.tab==='settings' ? '/vector?tab='+data.settingsReturn : '/vector'}>{data.tab==='settings'?'Вернуться':'Открытия'}</a>
+{/if}
+{#if data.tab==='new' && Number(data.activity?.running ?? 0)>0}
+  <a class="vector-live" href="?tab=diagnostics">
+    <Icon name="vector" size={32}/>
+    <span><small>Изучаю</small><strong>{data.activityLabel==='Обработка приостановлена'?'Выполняется выбранный анализ':data.activityLabel}</strong></span>
+    <Icon name="chevron" size={16}/>
+  </a>
+{/if}
 {#if error}<p role="alert" class="library-alert">{error}</p>{/if}
 {#if message}<p role="status">{message}</p>{/if}
+
 
 {#if data.tab==='profiles' || data.tab==='directions'}
   <section class="library-block">
@@ -162,7 +189,56 @@
   </section>
 {/if}
 
-{#if data.tab==='run' || data.tab==='settings' || data.tab==='diagnostics'}
+{#if data.tab==='memory' || data.tab==='job'}
+  {@const result = data.tab==='job' ? data.jobView?.results : data.memory}
+  {#if data.tab==='job'}
+    <a class="back" href="?tab=diagnostics">← Задания</a>
+    {#if data.jobView}
+      <h2>Результаты анализа</h2>
+      <p class="task-meta">{statuses[data.jobView.state] ?? data.jobView.state} · {date(data.jobView.updated)} · сохранено версий: {data.jobView.total}</p>
+      <details class="vector-disclosure"><summary>Расходы задания · {data.jobView.usage.reduce((sum,row)=>sum+row.rub,0).toFixed(2)} ₽</summary>
+        {#each data.jobView.usage as row (row.role)}
+          <p>{stages[row.role] ?? row.role} · {row.rub.toFixed(2)} ₽</p>
+          <p class="task-meta">{row.calls} выз. · {row.input} вход / {row.output} выход{row.uncertain?' · есть неподтверждённые начисления':''}</p>
+        {/each}
+      </details>
+      {#if data.jobView.extraction}
+        {@const coverage=data.jobView.extraction}
+        <p>Охват извлечения · {coverage.covered ?? 0} / {coverage.total ?? 0} знаков</p>
+        <progress max={Math.max(1,coverage.total??0)} value={coverage.covered??0}></progress>
+        <p class="task-meta">Фрагменты: {coverage.completed} / {coverage.packets} · из кеша: {coverage.reused}</p>
+        {#if data.jobView.synthesis}<p class="task-meta">Передано на анализ: {data.jobView.synthesis.submitted} / {data.jobView.synthesis.candidates} наблюдений</p>{/if}
+        {#if data.jobView.state==='blocked'}<p class="task-meta">Для продолжения верни задание в очередь и запусти вручную. Сохранённые фрагменты используются повторно.</p>{/if}
+      {/if}
+      <p class="task-meta">Статус публикации — текущий, не исторический.</p>
+    {:else}<p>Задание не найдено.</p>{/if}
+  {:else}
+    <h2 class="sr-only">Интеллектуальная память</h2>
+    <form method="GET" class="stack-form">
+      <input type="hidden" name="tab" value="memory" />
+      <label><span class="sr-only">Поиск по знаниям</span><input type="search" name="q" placeholder="Что Вектор знает о…" value={data.query} maxlength="180" /></label>
+      <label>Тип<select name="kind" value={data.kind}><option value="all">Все результаты</option><option value="observation">Наблюдения</option><option value="claim">Утверждения</option><option value="hypotheses">Гипотезы и прогнозы</option><option value="profile">Профили</option></select></label>
+      <button class="quiet">Найти</button>
+    </form>
+  {/if}
+  {#each result?.items ?? [] as item (item.version)}
+    <article class="vector-card">
+      <small>{kindLabels[item.kind]} · {date(item.at)}</small>
+      <a class="material-result" href={'/vector/item/'+item.id+'?version='+item.version}>{item.title}</a>
+      {#if !item.unavailable}
+        <p>{item.summary}</p>
+        {#if item.hypothesisStatus==='unconfirmed'}<p class="task-meta">Гипотеза не подтверждена</p>{/if}
+        {#if item.truncated}<p class="task-meta">Контекст неполный</p>{/if}
+        {#if item.changed}<p class="task-meta">Источники изменились</p>{/if}
+        <small>Свидетельства: {item.evidence} · против: {item.against} · {item.publication==='edition'?'Редакционный материал':item.publication==='history'?'История':'Внутренняя память'}</small>
+      {/if}
+    </article>
+  {:else}<p class="library-empty">Сохранённых результатов по этому запросу нет.</p>{/each}
+  <nav class="library-utilities" aria-label="Страницы памяти">
+    {#if data.page>1}<a class="quiet" href={'?'+new URLSearchParams({tab:data.tab,p:String(data.page-1),q:data.query,kind:data.kind,...(data.jobView?{id:data.jobView.id}:{})})}>Назад</a>{/if}
+    {#if result?.more}<a class="quiet" href={'?'+new URLSearchParams({tab:data.tab,p:String(data.page+1),q:data.query,kind:data.kind,...(data.jobView?{id:data.jobView.id}:{})})}>Дальше</a>{/if}
+  </nav>
+{:else if data.tab==='run' || data.tab==='settings' || data.tab==='diagnostics'}
   {#if data.tab==='settings'}
     <section class="library-block">
       <h2>Автономная работа</h2>
@@ -176,7 +252,7 @@
       <div class="stack-form vector-preferences">
         <label><input type="checkbox" checked={external} disabled={busy} onchange={(event)=>preference('enabled',event.currentTarget.checked)} /> Разрешить внешнему провайдеру анализ данных</label>
         <p class="task-meta">Доступ включает разрешённый архив. Явные исключения источников сохраняются. Согласие можно отозвать.</p>
-        <label><input type="checkbox" checked={paused} disabled={busy || !external} onchange={(event)=>preference('paused',event.currentTarget.checked)} /> Приостановить обработку</label>
+        <label><input type="checkbox" checked={paused} disabled={busy || !external || Boolean(data.controlled)} onchange={(event)=>preference('paused',event.currentTarget.checked)} /> Приостановить обработку</label>
         <label><input type="checkbox" checked={notifications} disabled={busy || !external} onchange={(event)=>preference('push',event.currentTarget.checked)} /> Уведомлять о значимых результатах</label>
       </div>
       <a class="quiet" href="?tab=diagnostics">Диагностика</a>
@@ -198,28 +274,49 @@
         <dt>Временный резерв</dt><dd>{(data.usage.reserved_micro/1000000).toFixed(2)} ₽</dd>
         <dt>Вызовы без точного отчёта</dt><dd>{(data.usage.uncertain_micro/1000000).toFixed(2)} ₽</dd>
       </dl>
-      <button class="quiet" disabled={busy || !data.available} onclick={() => update({action:'probe'},'Провайдер ответил на тестовый запрос без личных данных.')}>Проверить подключение</button>
+      {#if data.controlled}
+        <p class="task-meta">Контролируемый режим · глобальная пауза</p>
+        <dl class="vector-diagnostics">
+          <dt>Сегодня доступно</dt><dd>{data.controlled.dailyRemaining.toFixed(2)} ₽ / 20 ₽</dd>
+          <dt>Записей сегодня</dt><dd>{data.controlled.entries} / 3</dd>
+          <dt>Испытательный бюджет</dt><dd>{data.controlled.trialRemaining.toFixed(2)} ₽ / 500 ₽</dd>
+          <dt>Испытание</dt><dd>{data.controlled.expired?'Завершено':data.controlled.started?'Начато '+date(data.controlled.started):'Начнётся при первом запуске'}</dd>
+        </dl>
+      {:else}
+        <button class="quiet" disabled={busy || !data.available} onclick={() => update({action:'probe'},'Провайдер ответил на тестовый запрос без личных данных.')}>Проверить подключение</button>
+      {/if}
     </section>
     <a class="quiet" href="?tab=run">Ручной анализ</a>
     {#if data.jobs.length}<section class="library-block"><h2>Последние задания</h2>
       {#each data.jobs as job (job.id)}
         <article class="vector-card">
+          {#if ['done','blocked','failed','cancelled'].includes(job.state)}<a class="material-result" href={'?tab=job&id='+encodeURIComponent(job.id)}>Результаты анализа</a>{/if}
           <strong>{statuses[job.state]} · {stages[job.stage] ?? job.stage}</strong><small>{date(job.created)}{job.automatic?' · автоматически':''}</small>
           {#if job.error}<p>{job.error}</p>{/if}
           {#if job.sources.length}<details class="vector-disclosure"><summary>Источники задания</summary>
             {#each job.sources as input (input.href)}<a class="material-result" href={input.href}>{input.title}</a>{/each}
           </details>{/if}
           <div class="library-utilities">
-            {#if ['queued','running','blocked'].includes(job.state)}<button class="quiet" onclick={() => update({action:'cancel',id:job.id})}>Отменить</button>{/if}
-            {#if job.retry}<button class="quiet" onclick={() => update({action:'resume',id:job.id})}>Вернуть в очередь</button>{/if}
+            {#if data.controlled && job.singleEligible}
+              <button class="quiet" disabled={busy || !data.settings.paused || !data.settings.external || !data.available || data.controlled.expired || data.controlled.dailyRemaining<=0 || data.controlled.trialRemaining<=0 || Number(data.activity?.running ?? 0)>0} onclick={()=>runSingle(job.id)}>{singleId===job.id?'Выполняется…':'Запустить одно задание'}</button>
+            {/if}
+            {#if ['queued','running','blocked'].includes(job.state)}<button class="quiet" disabled={busy} onclick={() => update({action:'cancel',id:job.id})}>Отменить</button>{/if}
+            {#if job.retry}<button class="quiet" disabled={busy} onclick={() => update({action:'resume',id:job.id})}>Вернуть в очередь</button>{/if}
           </div>
         </article>
       {/each}
       <button class="quiet" onclick={() => invalidateAll()}>Обновить состояние</button>
     </section>{/if}
   {/if}
-  {#if data.tab!=='settings'}<section class="library-block vector-context">
-    <h2>{data.tab==='run'?'Новый анализ':'Разрешения источников'}</h2>
+  {#if data.tab!=='settings' && (data.tab!=='run' || !preview)}<section class="library-block vector-context">
+    <h2>{data.tab==='run'?'Что изучим?':'Разрешения источников'}</h2>
+    {#if data.tab==='run'}
+      <div class="analysis-types" aria-label="Тип источника">
+        <button type="button" aria-pressed={sourceKind==='entry'} disabled={busy} onclick={()=>chooseKind('entry')}><Icon name="notes" size={24}/>Запись</button>
+        <button type="button" aria-pressed={sourceKind==='section'} disabled={busy} onclick={()=>chooseKind('section')}><Icon name="other" size={24}/>Тема</button>
+        <button type="button" aria-pressed={sourceKind==='all'} disabled={busy} onclick={()=>chooseKind('all')}>Все источники</button>
+      </div>
+    {/if}
     {#if data.tab==='run' && (!data.available || !data.settings.external)}
       <p class="library-empty">Для запуска настройте провайдера и разрешите передачу данных.</p>
       <a class="quiet" href="?tab=settings">Открыть настройки</a>
@@ -251,6 +348,7 @@
         </form>
       {:else}
         <form class="stack-form" onsubmit={prepare}>
+          <label>Область анализа<select bind:value={scope} onchange={()=>{preview=undefined;confirmed=false;}}><option value="targeted">Только выбранный источник или тема</option><option value="expanded">Расширенный — связанные источники</option></select></label>
           <label>Вопрос для анализа<textarea bind:value={question} maxlength="400" rows="2" oninput={() => {preview=undefined;}}></textarea></label>
           {#if source.effective==='selected'}
             <label>Выделите фрагмент текста (до 1600 знаков)
@@ -263,33 +361,39 @@
             </label>
             {#if selection}<p>Выбрано знаков: {selection.length}</p>{/if}
           {/if}
-          <button class="quiet" disabled={busy}>Проверить контекст</button>
+          <button class="quiet strong analysis-continue" disabled={busy}>Проверить контекст</button>
         </form>
       {/if}
     {/if}
   </section>
   {/if}
-  {#if preview}<section class="library-block">
+  {#if data.tab==='run' && preview}<section class="library-block analysis-review">
     <h2>Контекст для передачи</h2>
-    {#if preview.truncated}<p class="task-meta">Контекст неполон. Часть источников или текста исключена по правилам доступа и объёму.</p>{/if}
+    <button class="back" type="button" disabled={busy} onclick={()=>{preview=undefined;staged=undefined;confirmed=false;}}><Icon name="back" size={17}/>Изменить выбор</button>
+    {#if data.controlled}<p class="task-meta">Доступно сегодня: {data.controlled.dailyRemaining.toFixed(2)} ₽ · остаток испытания: {data.controlled.trialRemaining.toFixed(2)} ₽. Это ограничения бюджета, не оценка стоимости анализа.</p>{/if}
+    <p>{preview.fragments.length} фрагментов для передачи</p>
+    {#if preview.packetized}<p class="task-meta">Извлечение по {preview.fragments.length} фрагментам. При достижении бюджета потребуется ручное продолжение.</p>{/if}
+    {#if preview.privacyExcluded}<p class="task-meta">Некоторые сведения исключены правилами приватности.</p>{/if}
+    {#if preview.truncated}<p class="task-meta">Контекст неполон: часть сведений не включена.</p>{/if}
     {#if staged?.question}<p><strong>Вопрос</strong> · {staged.question}</p>{/if}
     {#each preview.fragments as fragment (fragment.key)}
-      <article class="vector-card"><strong>{fragment.key} · {fragment.title || 'Без заголовка'}</strong>
+      <details class="vector-card vector-disclosure analysis-fragment"><summary><strong>{fragment.title || 'Без заголовка'}</strong> · {fragment.key}</summary>
         <small>{privacyLabels[fragment.mode]}{fragment.when ? ' · '+date(fragment.when):''}</small>
+        {#if fragment.reason}<small>{fragment.reason}</small>{/if}
         {#if fragment.content}<p class="vector-summary">{fragment.content}</p>{/if}
         {#each fragment.events as event}<small>{event}</small>{/each}
-      </article>
+      </details>
     {/each}
     <label class="vector-consent"><input type="checkbox" bind:checked={confirmed} /> Передать показанные сведения провайдеру для этого анализа</label>
-    <button class="quiet" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={() => { launch(); confirmed=false; }}>Запустить анализ</button>
+    <button class="quiet strong analysis-continue" disabled={busy || !confirmed || !data.available || !data.settings.external} onclick={launch}>{data.controlled?'Добавить в очередь':'Запустить анализ'}</button>
   </section>{/if}
 {:else}
   {#if data.tab==='new'}
     {#each data.questions as item (String(item.id))}
       {@const id = String(item.id)}
       <article class="vector-card vector-editorial">
-        <small>Вопрос Вектора</small><h3>{item.prompt}</h3><p>{item.reason}</p>
-        <details class="vector-disclosure"><summary>Ответить</summary>
+        <small class="vector-question-label">Нужен твой ответ</small><h3>{item.prompt}</h3><p>{item.reason}</p>
+        <details class="vector-disclosure"><summary class="vector-answer">Ответить</summary>
           <form class="stack-form" onsubmit={(event) => {event.preventDefault(); void perform(async () => {
             const result = await vectorAction<{href:string}>({action:'question',id,value:'answer',answer:answers[id]});
             await goto(result.href);
@@ -305,17 +409,15 @@
       </article>
     {/each}
   {/if}
-  {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':'Здесь пока нет аналитических результатов.'}</p>{/if}
+  {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':data.tab==='new'?'Новых открытий пока нет.':'Здесь пока нет аналитических результатов.'}</p>{/if}
   {#each data.feed.items as item (item.id)}
     {@const level=item.payload.importance ?? 'ordinary'}
     <article class="edition-story" data-importance={level}>
       <a href={'/vector/item/'+item.id}>
         <p class="task-meta">{kindLabels[item.kind]} · <time datetime={new Date(item.updated_at).toISOString()}>{date(item.updated_at)}</time>
-           · {importance[level]} важность</p>
+           {#if level!=='ordinary'} · {importance[level]} важность{/if}</p>
         <h3>{item.title}</h3>
-        {#if item.payload.subject}<p class="edition-subject">{item.payload.subject}</p>{/if}
         {#if item.payload.summary}<p>{item.payload.summary}</p>{/if}
-        {#if item.payload.significance}<p class="edition-significance">{item.payload.significance}</p>{/if}
         {#if data.tab==='history' && !item.edition}<small>Предыдущая редакция</small>{/if}
         {#if item.sourceCount && !item.unavailable && !item.scrubbed}<small>Источники · {item.sourceCount}</small>{/if}
       </a>
@@ -330,11 +432,29 @@
 <style>
 .edition-status{margin-block:.8rem 1.4rem}.edition-status>div{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .edition-status progress{display:block;width:100%;height:.2rem;accent-color:#aaa}
-.edition-story{margin-block:1rem;border-top:1px solid #292929;border-inline-start:1px solid transparent}
-.edition-story[data-importance=elevated]{border-inline-start-color:#b28e56}
-.edition-story[data-importance=critical]{border-inline-start-color:#af6666}
-.edition-story>a{display:block;padding:1rem .75rem;text-decoration:none;color:inherit;overflow-wrap:anywhere}
-.edition-story h3{text-transform:uppercase;font-size:clamp(1.25rem,5.3vw,1.85rem);line-height:1.13;margin:.55rem 0}
-.edition-story p{margin-block:.55rem}.edition-story small{color:#aaa}.edition-subject{font-weight:650}.edition-significance{color:#bbb}
+.edition-story{margin-block:16px 24px;border:0;border-radius:16px;background:#0b0b0b;overflow:hidden}
+.edition-story[data-importance=elevated],.edition-story[data-importance=critical]{box-shadow:inset 2px 0 #BAA578}
+.edition-story>a{display:block;padding:20px 16px;text-decoration:none;color:inherit;overflow-wrap:anywhere}
+.edition-story h3{text-transform:none;font-size:clamp(1.25rem,5.3vw,1.85rem);line-height:1.13;margin:.55rem 0}
+.edition-story p{margin-block:.55rem;line-height:1.5}.edition-story a>p:not(.task-meta){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.edition-story small{color:#aaa}.edition-subject{font-weight:650}.edition-significance{color:#bbb}
 @media(prefers-reduced-motion:reduce){progress:indeterminate{visibility:hidden}}
+
+.vector-primary-nav{display:flex;align-items:baseline;gap:24px;margin:0 0 24px;min-height:48px}
+.vector-primary-nav a{display:flex;align-items:center;min-height:48px;color:#888;font-size:1.15rem;font-weight:550}
+.vector-primary-nav a[aria-current=page]{color:#fff;font-size:1.75rem;font-weight:680;letter-spacing:-.03em}
+.vector-page-title{font-size:clamp(1.65rem,6vw,2.4rem);font-weight:680}
+.vector-live{display:flex;align-items:center;gap:14px;padding:18px 0;margin-bottom:20px;color:#BAA578;border-bottom:1px solid #252525}
+.vector-live span{display:grid;flex:1;gap:4px;min-width:0}
+.vector-live strong{color:#eee;font-size:1rem}
+.vector-live small,.vector-question-label{color:#BAA578}
+.vector-answer{background:#E7DCC6;color:#17140f;border-radius:999px;min-height:48px;padding:12px 20px;list-style:none;text-align:center;font-weight:650;cursor:pointer}
+.vector-answer::-webkit-details-marker{display:none}
+
+.analysis-types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.analysis-types button{display:flex;align-items:center;gap:12px;min-height:62px;padding:12px;border:1px solid #252525;border-radius:16px;background:#090909;color:#eee;font:inherit;text-align:left}
+.analysis-types button:last-child{grid-column:1/-1;min-height:48px}
+.analysis-types button[aria-pressed=true]{border-color:#BAA578;color:#E7DCC6}
+.analysis-continue{min-height:48px;width:100%;margin-top:12px}
+.analysis-review .back{border:0;background:transparent;font:inherit;color:#aaa}
+.analysis-fragment summary{cursor:pointer;min-height:44px;align-content:center;overflow-wrap:anywhere}
 </style>

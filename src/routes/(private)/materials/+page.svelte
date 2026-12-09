@@ -23,7 +23,7 @@
   let progress = $state(0);
   let transfer:XMLHttpRequest|undefined;
   const path = (id?:string|null) => id ? '/materials?folder=' + encodeURIComponent(id) : '/materials';
-  const children = $derived(data.folders.filter((folder) => folder.parent_id === (data.current?.id ?? null)));
+  const children = $derived(data.folders.filter((folder) => folder.parent_id === (data.current?.id ?? null) && (data.current || !folder.category || folder.count > 0)));
   const gallery = $derived(data.current?.category === 'photo' || data.current?.category === 'gif');
   function open(next:string,folder?:Folder) {
     mode = next;
@@ -40,9 +40,9 @@
     status = '';
     try {
       await change(command);
-      if (dialog.open) dialog.close();
       if (destination) await goto(destination,{invalidateAll:true});
       else await invalidateAll();
+      if (dialog.open) dialog.close();
     } catch (reason) { status = (reason as Error).message; }
     finally { busy = false; }
   }
@@ -84,19 +84,24 @@
 </script>
 
 <svelte:head><title>INTRA · {data.current?.name ?? 'Материалы'}</title></svelte:head>
-<a class="back" href={data.current ? path(data.current.parent_id) : '/'}><Icon name="back" size={18} />{data.current ? data.folders.find((folder) => folder.id === data.current?.parent_id)?.name ?? 'Материалы' : 'Главная'}</a>
-<h1 class="materials-heading">{data.current?.name ?? 'Материалы'}</h1>
+{#if data.current}<a class="back" href={data.current ? path(data.current.parent_id) : '/'}><Icon name="back" size={18} />{data.current ? data.folders.find((folder) => folder.id === data.current?.parent_id)?.name ?? 'Материалы' : 'Главная'}</a>{/if}
+<h1 class="materials-heading" class:sr-only={!data.current}>{data.current?.name ?? 'Материалы'}</h1>
 {#if status && !dialog?.open}<p role="alert">{status}</p>{/if}
-<div class="material-grid" aria-label="Папки и категории">
+<div class="material-grid material-collections" aria-label="Папки и категории">
   {#each children as folder (folder.id)}
     <div class="material-tile">
       <a href={path(folder.id)}><Icon name={folder.icon} size={24} /><strong>{folder.name}</strong><small>{folder.count}</small></a>
       <button class="icon-button" aria-label={'Действия · '+folder.name} onclick={() => open('menu',folder)}><Icon name="more" size={17} /></button>
     </div>
   {/each}
-  <button class="material-tile new-material-folder" onclick={() => open('folder')}><Icon name="plus" />Новая папка</button>
 </div>
-<button class="back task-create" onclick={() => open('file')}><Icon name="plus" />Добавить материал</button>
+<button class="material-add" onclick={() => open('file')}><Icon name="plus" />Добавить материал</button>
+<details class="material-manage"><summary>Управление папками</summary>
+  <button class="quiet" onclick={() => open('folder')}><Icon name="plus" size={18} />Новая папка</button>
+  {#each data.folders.filter(folder=>!data.current && folder.parent_id===null && folder.category && folder.count===0) as folder (folder.id)}
+    <div class="empty-folder-row"><a href={path(folder.id)}>{folder.name}</a><button class="icon-button" aria-label={'Действия · '+folder.name} onclick={()=>open('menu',folder)}><Icon name="more" size={17}/></button></div>
+  {/each}
+</details>
 {#if data.hidden.length}
   <details class="library-block"><summary>Скрытые папки</summary>
     {#each data.hidden as folder (folder.id)}
@@ -150,7 +155,8 @@
     </form>
   {:else}
     <nav class="library-tabs" aria-label="Источник материала">
-      <button class="quiet" type="button" disabled={busy} aria-pressed={mode === 'file'} onclick={() => { mode='file'; files=undefined; }}>Файлы</button>
+      <button class="quiet" type="button" disabled={busy} aria-pressed={mode === 'file'} onclick={() => { mode='file'; files=undefined; }}>Документ</button>
+      <button class="quiet" type="button" disabled={busy} aria-pressed={mode === 'gallery'} onclick={() => { mode='gallery'; files=undefined; }}>Галерея</button>
       <button class="quiet" type="button" disabled={busy} aria-pressed={mode === 'camera'} onclick={() => { mode='camera'; files=undefined; }}>Камера</button>
       <button class="quiet" type="button" disabled={busy} aria-pressed={mode === 'link'} onclick={() => mode='link'}>Ссылка</button>
     </nav>
@@ -163,7 +169,7 @@
       {:else if mode === 'camera'}
         <label>Камера<input type="file" accept="image/*,video/*" capture="environment" bind:files required disabled={busy} /></label>
       {:else}
-        <label>Файлы<input type="file" multiple bind:files required disabled={busy} /></label>
+        <label>{mode === 'gallery' ? 'Фото и видео' : 'Файлы'}<input type="file" accept={mode === 'gallery' ? 'image/*,video/*' : undefined} multiple bind:files required disabled={busy} /></label>
       {/if}
       {#if busy && mode !== 'link'}
         <progress value={progress} max="100" aria-label="Загрузка"></progress>
@@ -173,3 +179,17 @@
   {/if}
   {#if status}<p role="alert">{status}</p>{/if}
 </dialog>
+
+<style>
+.material-collections {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
+.material-collections .material-tile {position:relative;background:#090909;border:1px solid #25231f;border-radius:20px;min-height:144px;}
+.material-collections .material-tile a {position:relative;min-height:144px;padding:20px 16px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:16px;color:#BAA578;}
+.material-collections .material-tile a small {position:absolute;top:20px;right:48px;font-variant-numeric:tabular-nums;}
+.material-collections .material-tile > button {width:48px;height:48px;}
+.material-collections .material-tile strong {color:#f5f5f5;text-align:left;overflow-wrap:anywhere;}
+.material-collections .material-tile small {color:#999;}
+.material-add {display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:48px;margin-top:24px;border:0;border-radius:999px;background:#E7DCC6;color:#17140f;font-weight:650;}
+.material-manage {margin-top:24px;color:#999;font-size:.85rem;}
+.material-manage summary {min-height:48px;display:flex;align-items:center;cursor:pointer;}
+.empty-folder-row {display:flex;align-items:center;justify-content:space-between;}
+</style>

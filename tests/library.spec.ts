@@ -173,7 +173,16 @@ test('мобильный редактор, локальный черновик �
   await expect(field.getByRole('heading', { name: 'Прилив' })).toBeVisible();
   await expect(page.getByRole('status')).toHaveText('Сохранено');
   await screenshot(page, 'editor');
-  await page.getByRole('button', { name: 'Готово' }).click();
+  const dock = page.locator('.editor-dock');
+  const done = page.getByRole('button', { name: 'Готово' });
+  await expect(dock).toBeVisible();
+  await expect.poll(async () => {
+    const panel = await dock.boundingBox();
+    const button = await done.boundingBox();
+    return !!panel && !!button && panel.y >= button.y + button.height;
+  }).toBe(true);
+  await done.click({ trial: true });
+  await done.click();
   await expect(page.getByRole('heading', { name: 'Дневник на побережье' })).toBeVisible();
   await page.getByRole('button', { name: /^Действия «Дневник/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Поиск в записи' }).click();
@@ -188,6 +197,8 @@ test('мобильный редактор, локальный черновик �
   await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   await expect(page.getByText('Дневник на побережье', { exact: true })).toHaveCount(0);
   await screenshot(page, 'home');
+  await page.getByRole('navigation', { name: 'Разделы', exact: true }).getByRole('link', { name: 'Заметки', exact: true }).click();
+  await expect(page).toHaveURL('/notes');
   await page.getByRole('link', { name: 'Поиск', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Что найти' }).fill('маяк');
   await page.getByRole('button', { name: 'Найти' }).click();

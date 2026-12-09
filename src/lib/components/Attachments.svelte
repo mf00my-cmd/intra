@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import type { JSONContent } from '@tiptap/core';
   import Icon from './Icon.svelte';
-  let { insert, onPending }: { insert: (asset: JSONContent) => void; onPending?: (pending: boolean) => void } = $props();
+  let { insert, onPending, onVoice, voiceActive = false }: { insert: (asset: JSONContent) => void; onPending?: (pending: boolean) => void; onVoice?:()=>void; voiceActive?:boolean } = $props();
   type FileJob = { id: number; file: File; progress: number; state: 'queued' | 'uploading' | 'failed'; message?: string };
   let library = $state<{ id: string; filename: string; kind: string }[]>([]);
   let libraryPage = $state(1);
@@ -86,8 +86,8 @@
 </script>
 
 <div class="attachment-picker">
-  <button class="quiet" type="button" aria-label="Добавить вложение" aria-haspopup="dialog" onclick={() => source?.showModal()}>
-    <Icon name="clip" size={18} />
+  <button class="icon-button attachment-trigger" type="button" aria-label="Добавить вложение" aria-haspopup="dialog" onclick={() => source?.showModal()}>
+    <Icon name="clip" size={23} />
   </button>
   <input hidden type="file" accept="image/*,video/*" multiple bind:this={gallery} onchange={pick} />
   <input hidden type="file" accept="image/*" capture="environment" bind:this={photo} onchange={pick} />
@@ -99,6 +99,7 @@
     <button onclick={() => select(gallery)}>Фото и видео из галереи</button>
     <button onclick={() => select(photo)}>Снять фото</button>
     <button onclick={() => select(movie)}>Снять видео</button>
+    {#if onVoice}<button disabled={voiceActive} onclick={()=>{source?.close();onVoice?.();}}><Icon name="microphone" size={18}/>Голосовой дневник</button>{/if}
     <button onclick={() => { source?.close(); libraryDialog.showModal(); void loadLibrary(1); }}>Из материалов</button>
   </div>
 </dialog>
