@@ -1,7 +1,7 @@
 <script lang="ts">
   // ВАРИАНТ A — «Горизонт».
-  // Типографика как сцена, один световой мотив, три уровня глубины.
-  // Без цвета, без карточек с рамками и тенями.
+  // Вектор — центр композиции: дуга-горизонт это его присутствие.
+  // Никаких подзаголовков и сносок. Типографика и свет.
   import '../../../lib/design/tokens.css';
   import '../../../lib/design/base.css';
   import Horizon from '../../../lib/design/Horizon.svelte';
@@ -21,6 +21,13 @@
     tasks: () => count(data.counts.tasks, ['задача', 'задачи', 'задач']),
     materials: () => count(data.counts.materials, ['объект', 'объекта', 'объектов'])
   });
+
+  // Статус Вектора: только реальные данные, без выдуманных чисел.
+  const vectorState = $derived((() => {
+    if (data.vector.questions > 0) return `Вопросы: ${data.vector.questions}`;
+    if (data.vector.status === 'live') return data.vector.last ? `Активен · ${data.vector.last}` : 'Активен';
+    return 'Пауза';
+  })());
 </script>
 
 <svelte:head><title>INTRA · Вариант A</title></svelte:head>
@@ -28,8 +35,8 @@
 <div class="ds-root variant-a">
   <div class="ds-shell frame">
     <header class="bar">
-      <span class="ds-label">Личное пространство</span>
       <button class="ds-icon-button" type="button" aria-label="Меню"><Icon name="menu" size={20} /></button>
+      <button class="ds-icon-button" type="button" aria-label="Поиск"><Icon name="search" size={20} /></button>
     </header>
 
     <section class="stage">
@@ -37,26 +44,25 @@
       <Horizon width={360} intensity={0.42} />
     </section>
 
-    <nav class="modules" aria-label="Разделы">
-      {#each modules as item (item.id)}
-        <a class="row" href={item.href}>
-          <span class="row-icon"><Icon name={item.icon === 'layers' ? 'notes' : item.icon} size={20} /></span>
-          <span class="row-name">{item.name}</span>
-          <span class="row-metric">{metrics[item.id]?.() ?? ''}</span>
-          <Icon name="chevron" size={16} />
+    <div class="foot">
+      {#if vector}
+        <a class="vector" href={vector.href} aria-label="Вектор">
+          <span class="vector-name">Вектор</span>
+          <span class="vector-state" class:attention={data.vector.questions > 0}>{vectorState}</span>
         </a>
-      {/each}
-    </nav>
+      {/if}
 
-    {#if vector}
-      <a class="vector" href={vector.href}>
-        <span class="vector-main">
-          <span class="ds-label">Вектор</span>
-          <span class="vector-status">{data.vectorAttention ? 'Требует внимания' : 'Нет сигналов'}</span>
-        </span>
-        <span class="vector-dot" class:attention={data.vectorAttention} aria-hidden="true"></span>
-      </a>
-    {/if}
+      <nav class="modules" aria-label="Разделы">
+        {#each modules as item (item.id)}
+          <a class="row" href={item.href}>
+            <span class="row-icon"><Icon name={item.icon} size={20} /></span>
+            <span class="row-name">{item.name}</span>
+            <span class="row-metric">{metrics[item.id]?.() ?? ''}</span>
+            <Icon name="chevron" size={16} />
+          </a>
+        {/each}
+      </nav>
+    </div>
   </div>
 </div>
 
@@ -65,57 +71,64 @@
     min-height: 100svh;
     display: flex;
     flex-direction: column;
-    padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
+    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
   }
+
   .bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 64px;
+    height: 56px;
+    flex: none;
   }
+
+  /* Бренд и дуга занимают верхнее поле и «дышат» в нём. */
   .stage {
+    flex: 1;
     display: grid;
     justify-items: center;
     align-content: center;
-    gap: clamp(var(--space-5), 6svh, var(--space-6));
-    min-height: clamp(220px, 34svh, 340px);
-    padding-block: clamp(var(--space-5), 5svh, var(--space-7));
+    gap: clamp(var(--space-5), 7svh, var(--space-7));
+    padding-block: clamp(var(--space-4), 3svh, var(--space-6));
+    min-height: 0;
   }
+
+  /* Навигация прижата к низу — плакатная устойчивость. */
+  .foot { flex: none; }
+
+  /* Вектор — ведущая строка, не карточка. */
+  .vector {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 60px;
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--line);
+    text-decoration: none;
+  }
+  .vector-name { font-size: 1.3rem; font-weight: 650; letter-spacing: -0.02em; color: var(--ink-1); }
+  .vector-state { font-size: var(--text-small); color: var(--ink-4); }
+  .vector-state.attention { color: var(--signal); }
 
   .modules { display: grid; }
 
   .row {
     display: grid;
-    grid-template-columns: 28px 1fr auto 16px;
+    grid-template-columns: 26px 1fr auto 16px;
     align-items: center;
     gap: var(--space-3);
-    min-height: 68px;
+    min-height: 60px;
     padding-block: var(--space-2);
-    border-top: 1px solid var(--line-hair);
+    border-block-start: 1px solid var(--line-hair);
     color: var(--ink-2);
     text-decoration: none;
     transition: color var(--dur-fast) var(--ease);
   }
-  .row:last-of-type { border-bottom: 1px solid var(--line-hair); }
+  .modules .row:first-child { border-block-start: 0; }
   .row:hover { color: var(--ink-1); }
   .row-icon { color: var(--ink-4); display: grid; place-items: center; }
   .row:hover .row-icon { color: var(--ink-2); }
   .row-name { font-size: 1.0625rem; font-weight: 550; letter-spacing: -0.01em; color: var(--ink-1); }
   .row-metric { font-size: var(--text-small); color: var(--ink-4); }
-
-  .vector {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: var(--space-5);
-    padding: var(--space-4);
-    border: 1px solid var(--line-hair);
-    border-radius: var(--radius-m);
-    background: var(--surface-1);
-    text-decoration: none;
-  }
-  .vector-main { display: grid; gap: 4px; }
-  .vector-status { font-size: var(--text-body); color: var(--ink-2); }
-  .vector-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-4); }
-  .vector-dot.attention { background: var(--signal); }
 </style>
