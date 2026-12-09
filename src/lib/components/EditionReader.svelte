@@ -6,6 +6,8 @@
   import ContextExchange from './ContextExchange.svelte';
   let {data}:{data:PageData}=$props();
   let feedback=$state(''), editing=$state(false), busy=$state(false), notice=$state(''), error=$state('');
+  let detailsSheet=$state<HTMLDialogElement>();
+  let hasDetails=$derived(Boolean(data.payload.sections?.length || data.payload.grounds || data.payload.alternatives || data.payload.limitations || data.payload.verification || data.payload.horizon || data.payload.conditions || data.payload.scenarios?.length || data.payload.significance || data.payload.revisionReason || data.evidence.length || data.versions.length>1 || data.assessments.length || data.comments.length));
   const basis:Record<string,string>={observation:'Наблюдение',interpretation:'Интерпретация',inference:'Гипотеза Вектора',forecast:'Прогноз',science:'Научное основание'};
   const paragraphs=(text:string|undefined)=>(text??'').split(/\n\s*\n/).map((value)=>value.trim()).filter(Boolean);
   async function act(command:Record<string,unknown>,success:string,close=false) {
@@ -25,7 +27,7 @@
       {#if data.payload.importance==='critical'} · Критическая важность{:else if data.payload.importance==='elevated'} · Повышенная важность{/if}</p>
     <h1>{data.payload.title ?? data.item.title}</h1>
     {#if data.item.kind==='profile' && data.payload.aliases?.length}<p class="task-meta">В записях · {data.payload.aliases.join(', ')}</p>{/if}
-    {#if data.payload.subject}<p class="edition-subject">{data.payload.subject}</p>{/if}
+
     {#if !data.item.edition && data.item.kind!=='profile'}<p class="task-meta">{data.item.publication?'Не в актуальной редакции':'Внутренняя память'}</p>{/if}
   </header>
   {#if data.unavailable || data.scrubbed}
@@ -35,10 +37,13 @@
     {#if data.payload.truncated}<p class="task-meta">Анализ использовал неполный контекст.</p>{/if}
     {#if data.changed || data.item.review}<p class="task-meta">Источники изменились. Требуется сверка.</p>{/if}
     {#if data.payload.origin}<p class="task-meta">{originLabels[data.payload.origin]}</p>{/if}
-    {#if data.item.kind==='profile' && data.payload.summary}<h2>Текущее понимание</h2>{/if}
+
     {#each paragraphs(data.item.kind==='profile' ? data.payload.summary : data.payload.narrative || data.payload.summary) as paragraph}
       {#if paragraph.toLocaleLowerCase('ru')!==data.item.title.toLocaleLowerCase('ru')}<p>{paragraph}</p>{/if}
     {/each}
+    {#if hasDetails}<button class="reader-detail-trigger" type="button" onclick={()=>detailsSheet?.showModal()}>Подробности</button>{/if}
+    <dialog class="context-sheet reader-details" aria-label="Подробности" bind:this={detailsSheet}>
+      <header><h2>Подробности</h2><button type="button" class="quiet" onclick={()=>detailsSheet?.close()}>Закрыть</button></header>
     {#each data.payload.sections ?? [] as section}
       <section><small>{basis[section.basis]}</small><h2>{section.heading}</h2>
         {#each paragraphs(section.text) as paragraph}<p>{paragraph}</p>{/each}
@@ -71,8 +76,9 @@
         </a>
       {/each}
     </section>{/if}
-    <a class="reader-research" href={'/vector/research?item='+data.item.id}><strong>Изучить вопрос</strong><small>Научные исследования и литература</small></a>
     {#each data.comments as comment}<p class="task-meta">Интерпретация владельца · {comment.body}</p>{/each}
+    </dialog>
+    <a class="reader-research" href={'/vector/research?item='+data.item.id}>Изучить вопрос</a>
     <nav class="library-utilities edition-actions" aria-label="Действия с материалом">
       {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy} onclick={()=>act({action:'deepen'},'Вектор продолжит исследование.')}>Углубить</button>{/if}
       <button class="quiet reader-feedback" aria-pressed={data.ratings.includes('useful')} disabled={busy || data.ratings.includes('useful')} onclick={()=>act({action:'quality',version:data.selected,verdict:'useful'},'Оценка полезности сохранена.')}>Полезно</button>
@@ -103,4 +109,8 @@
 .reader-research small{font-size:.82rem;color:#999}
 .edition-actions .quiet{min-height:48px;border-radius:999px}
 .reader-feedback[aria-pressed=true]{border-color:#BAA578;color:#E7DCC6}
+.reader-detail-trigger {display:flex;align-items:center;justify-content:center;min-height:48px;width:100%;margin:24px 0 8px;border:1px solid #333;border-radius:999px;background:transparent;color:#E7DCC6;font:inherit;font-weight:600;}
+.reader-details {width:min(100%,560px);max-width:100%;margin:auto auto 0;max-height:75dvh;overflow:auto;border-radius:24px 24px 0 0;padding:20px 16px max(20px,env(safe-area-inset-bottom));}
+.reader-details section h2 {font-size:1.15rem;margin:8px 0;}
+.reader-research {border:0;display:block;margin:12px 0;padding:12px 0;min-height:48px;}
 </style>
