@@ -133,31 +133,27 @@
 </script>
 
 <svelte:head><title>INTRA · Вектор</title></svelte:head>
-<a class="back" href="/"><Icon name="back" size={18} />Главная</a>
-<div class="vector-header library-heading">
-  <h1>Вектор</h1>
-  <a class="quiet" href={data.tab==='settings' ? '?tab='+data.settingsReturn : '?tab=settings&return='+data.tab} aria-current={data.tab==='settings'?'page':undefined}>Настройки</a>
-</div>
-<nav class="library-utilities vector-nav" aria-label="Пространства Вектора">
-  <a class="quiet" href="/vector" aria-current={data.tab==='new'?'page':undefined}>Открытия</a>
-  <a class="quiet" href="?tab=memory" aria-current={data.tab==='memory'?'page':undefined}>Память</a>
-  <a class="quiet" href="?tab=diagnostics" aria-current={data.tab==='diagnostics'?'page':undefined}>Задания</a>
-  <a class="quiet" href="?tab=directions" aria-current={data.tab==='directions'?'page':undefined}>Ориентиры</a>
-  <a class="quiet" href="/vector/research?view=library">Научная база</a>
-  <a class="quiet" href="?tab=profiles" aria-current={data.tab==='profiles'?'page':undefined}>Профили</a>
-</nav>
-{#if data.tab==='new'}<div class="edition-status">
-  <div><p aria-live="polite">{data.activityLabel}</p><a class="quiet" href="?tab=history">История</a></div>
-  {#if !['Наблюдение активно','Обработка приостановлена'].includes(data.activityLabel)}
-    <progress aria-label={data.activityLabel}></progress>
-  {/if}
-</div>{:else if data.tab==='history'}<a class="back" href="/vector">Актуальная лента</a>{/if}
+{#if data.tab==='new' || data.tab==='memory'}
+  <h1 class="sr-only">Вектор</h1>
+  <nav class="vector-primary-nav" aria-label="Пространства Вектора">
+    <a href="/vector" aria-current={data.tab==='new'?'page':undefined}>Открытия</a>
+    <a href="/vector?tab=memory" aria-current={data.tab==='memory'?'page':undefined}>Память</a>
+  </nav>
+{:else}
+  <h1 class="vector-page-title">{({history:'История',profiles:'Профили',directions:'Ориентиры',run:'Новый анализ',settings:'Настройки',diagnostics:'Задания',job:'Результаты анализа',focus:'Открытия',working:'Открытия'} as Record<string,string>)[data.tab] ?? 'Вектор'}</h1>
+  <a class="back" href={data.tab==='settings' ? '/vector?tab='+data.settingsReturn : '/vector'}>{data.tab==='settings'?'Вернуться':'Открытия'}</a>
+{/if}
+{#if data.tab==='new' && Number(data.activity?.running ?? 0)>0}
+  <a class="vector-live" href="?tab=diagnostics">
+    <Icon name="vector" size={32}/>
+    <span><small>Изучаю</small><strong>{data.activityLabel==='Обработка приостановлена'?'Выполняется выбранный анализ':data.activityLabel}</strong></span>
+    <Icon name="chevron" size={16}/>
+  </a>
+{/if}
 {#if error}<p role="alert" class="library-alert">{error}</p>{/if}
 {#if message}<p role="status">{message}</p>{/if}
 
-{#if data.tab==='new' && data.latestJob}
-  <section class="library-block"><a class="material-result" href={'?tab=job&id='+encodeURIComponent(data.latestJob.id)}>Последний анализ · результаты <small>{date(data.latestJob.at)}</small></a></section>
-{/if}
+
 {#if data.tab==='profiles' || data.tab==='directions'}
   <section class="library-block">
     <h2>{data.tab==='profiles'?'Профили':'Ориентиры'}</h2>
@@ -207,10 +203,10 @@
       <p class="task-meta">Статус публикации — текущий, не исторический.</p>
     {:else}<p>Задание не найдено.</p>{/if}
   {:else}
-    <h2>Интеллектуальная память</h2>
+    <h2 class="sr-only">Интеллектуальная память</h2>
     <form method="GET" class="stack-form">
       <input type="hidden" name="tab" value="memory" />
-      <label>Поиск по знаниям<input type="search" name="q" value={data.query} maxlength="180" /></label>
+      <label><span class="sr-only">Поиск по знаниям</span><input type="search" name="q" placeholder="Что Вектор знает о…" value={data.query} maxlength="180" /></label>
       <label>Тип<select name="kind" value={data.kind}><option value="all">Все результаты</option><option value="observation">Наблюдения</option><option value="claim">Утверждения</option><option value="hypotheses">Гипотезы и прогнозы</option><option value="profile">Профили</option></select></label>
       <button class="quiet">Найти</button>
     </form>
@@ -376,8 +372,8 @@
     {#each data.questions as item (String(item.id))}
       {@const id = String(item.id)}
       <article class="vector-card vector-editorial">
-        <small>Вопрос Вектора</small><h3>{item.prompt}</h3><p>{item.reason}</p>
-        <details class="vector-disclosure"><summary>Ответить</summary>
+        <small class="vector-question-label">Нужен твой ответ</small><h3>{item.prompt}</h3><p>{item.reason}</p>
+        <details class="vector-disclosure"><summary class="vector-answer">Ответить</summary>
           <form class="stack-form" onsubmit={(event) => {event.preventDefault(); void perform(async () => {
             const result = await vectorAction<{href:string}>({action:'question',id,value:'answer',answer:answers[id]});
             await goto(result.href);
@@ -393,7 +389,7 @@
       </article>
     {/each}
   {/if}
-  {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':data.tab==='new'?'Значимых открытий для публикации пока нет. Сохранённые результаты доступны в памяти и заданиях.':'Здесь пока нет аналитических результатов.'}</p>{/if}
+  {#if !data.feed.items.length}<p class="library-empty">{data.tab==='profiles'?'Профилей пока нет.':data.tab==='directions'?'Ориентиров пока нет.':data.tab==='new'?'Новых открытий пока нет.':'Здесь пока нет аналитических результатов.'}</p>{/if}
   {#each data.feed.items as item (item.id)}
     {@const level=item.payload.importance ?? 'ordinary'}
     <article class="edition-story" data-importance={level}>
@@ -422,7 +418,18 @@
 .edition-story[data-importance=elevated]{border-inline-start-color:#b28e56}
 .edition-story[data-importance=critical]{border-inline-start-color:#af6666}
 .edition-story>a{display:block;padding:1rem .75rem;text-decoration:none;color:inherit;overflow-wrap:anywhere}
-.edition-story h3{text-transform:uppercase;font-size:clamp(1.25rem,5.3vw,1.85rem);line-height:1.13;margin:.55rem 0}
+.edition-story h3{text-transform:none;font-size:clamp(1.25rem,5.3vw,1.85rem);line-height:1.13;margin:.55rem 0}
 .edition-story p{margin-block:.55rem}.edition-story small{color:#aaa}.edition-subject{font-weight:650}.edition-significance{color:#bbb}
 @media(prefers-reduced-motion:reduce){progress:indeterminate{visibility:hidden}}
+
+.vector-primary-nav{display:flex;align-items:baseline;gap:24px;margin:0 0 24px;min-height:48px}
+.vector-primary-nav a{display:flex;align-items:center;min-height:48px;color:#888;font-size:1.15rem;font-weight:550}
+.vector-primary-nav a[aria-current=page]{color:#fff;font-size:1.75rem;font-weight:680;letter-spacing:-.03em}
+.vector-page-title{font-size:clamp(1.65rem,6vw,2.4rem);font-weight:680}
+.vector-live{display:flex;align-items:center;gap:14px;padding:18px 0;margin-bottom:20px;color:#BAA578;border-bottom:1px solid #252525}
+.vector-live span{display:grid;flex:1;gap:4px;min-width:0}
+.vector-live strong{color:#eee;font-size:1rem}
+.vector-live small,.vector-question-label{color:#BAA578}
+.vector-answer{background:#E7DCC6;color:#17140f;border-radius:999px;min-height:48px;padding:12px 20px;list-style:none;text-align:center;font-weight:650;cursor:pointer}
+.vector-answer::-webkit-details-marker{display:none}
 </style>
