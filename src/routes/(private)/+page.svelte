@@ -4,10 +4,15 @@
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
   import { onMount } from 'svelte';
+  import { invalidate } from '$app/navigation';
   let today = $state('');
   onMount(() => {
     const update = () => { today = new Intl.DateTimeFormat('ru-RU', {weekday:'long',day:'numeric',month:'long'}).format(new Date()); };
-    update(); const timer = setInterval(update, 60000); return () => clearInterval(timer);
+    update();
+    const refresh = () => { if (document.visibilityState === 'visible') void invalidate('intra:home-attention'); };
+    const timer = setInterval(() => { update(); refresh(); }, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   });
 </script>
 
@@ -18,9 +23,10 @@
 </div>
 <nav class="section-grid home-grid" aria-label="Разделы">
   {#each data.roots as section (section.id)}
-    <a class="section-card home-tile" href={section.href}>
+    <a class="section-card home-tile" class:vector-attention={section.id === "vector" && data.vectorAttention} href={section.href}>
       <Icon name={section.icon} size={section.id === "vector" ? 44 : 32} />
       <h2>{section.name}</h2>
+      {#if section.id === "vector" && data.vectorAttention}<small class="attention-label">Требует внимания</small>{/if}
     </a>
   {/each}
 </nav>
@@ -32,4 +38,7 @@
 .section-card.home-tile h2 {font-size:1rem;font-weight:600;line-height:1.25;margin:0;}
 .home-tile[href="/vector"] {color:#BAA578;}
 .home-tile[href="/vector"] :global(svg) {transform:none;}
+.section-card.home-tile.vector-attention {border-color:#BAA578;box-shadow:0 0 22px #baa57826;position:relative;}
+.attention-label {font-size:.7rem;color:#E7DCC6;text-align:center;line-height:1.2;}
+.vector-attention {gap:8px;}
 </style>
