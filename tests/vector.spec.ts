@@ -837,7 +837,9 @@ for (const width of [360,393,412]) {
     await expect(page).toHaveURL(/tab=new$/);
     await expect(page.getByRole('heading',{name:'Автономная работа'})).toHaveCount(0);
     await openSettings();
-    await page.getByRole('link',{name:'Диагностика',exact:true}).click({timeout:5000});
+    await expect(page.getByRole('heading',{name:'Автономная работа'})).toBeVisible();
+    await expect(page.getByRole('dialog',{name:'Меню INTRA'})).not.toBeVisible();
+    await page.getByRole('main').getByRole('link',{name:'Диагностика',exact:true}).click({timeout:5000});
     await expect(page).toHaveURL(/tab=diagnostics$/);
     await expect(page.getByText('Требуется настройка сервера')).toBeVisible();
     await expect(page.getByRole('button',{name:'Проверить подключение'})).toBeDisabled();
