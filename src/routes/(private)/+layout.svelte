@@ -52,7 +52,7 @@
     {#if home}
       <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
     {:else}
-      <div class="top-leading"><button type="button" class="icon-button" aria-label="На шаг назад" onclick={goBack}><Icon name="back" /></button></div>
+      <div class="top-leading"><button type="button" class="icon-button" aria-label="На шаг назад" onclick={goBack}><Icon name="back" size={17} /></button></div>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span><BrandHorizon compact /></a>
     {/if}
     <div class="top-actions">
