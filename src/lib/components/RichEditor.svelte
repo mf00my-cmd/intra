@@ -73,7 +73,7 @@
     const keepCaretVisible = () => {
       cancelAnimationFrame(viewportFrame);
       viewportFrame = requestAnimationFrame(() => {
-        keyboardGap = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+        keyboardGap = viewport && viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
         if (!editing || !viewport || !instance.isFocused || viewport.height >= window.innerHeight - 80) return;
         const selection = window.getSelection();
         if (!selection?.rangeCount || !host.contains(selection.anchorNode)) return;
@@ -308,7 +308,7 @@
 
 <style>
 .editor-tools {gap:12px;align-items:center;}
-.editor-dock {position:fixed;z-index:12;left:50%;transform:translateX(-50%);bottom:var(--keyboard-gap,0px);width:min(100%,860px);box-sizing:border-box;display:flex;flex-wrap:wrap;padding:6px 20px max(6px,env(safe-area-inset-bottom));background:#000;border-top:1px solid #252525;margin:0;}
+.editor-tools.editor-dock {position:fixed;top:auto;z-index:12;max-height:min(32dvh,240px);overflow:auto;left:50%;transform:translateX(-50%);bottom:var(--keyboard-gap,0px);width:min(100%,860px);box-sizing:border-box;display:flex;flex-wrap:wrap;padding:6px 20px max(6px,env(safe-area-inset-bottom));background:#000;border-top:1px solid #252525;margin:0;}
 .editor-dock :global(.editor-buttons), .editor-dock :global(.editor-link-panel) {width:100%;max-height:28dvh;overflow:auto;}
 .editor-vector {margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;border:0;background:transparent;color:#BAA578;font:inherit;}
 </style>
