@@ -77,7 +77,7 @@ for (const width of [360, 393, 412]) {
     await page.getByRole('navigation', { name: 'Разделы', exact: true })
       .getByRole('link', { name: /^Заметки/ }).click();
     for (const label of ['Полка ' + width, 'Папка ' + width]) {
-      await page.getByRole('button', { name: 'Новая тема', exact: true }).click();
+      await page.getByRole('button', { name: 'Создать тему', exact: true }).click();
       const sheet = page.getByRole('dialog', { name: 'Новая тема' });
       await expect(sheet.getByLabel('Название')).toBeFocused();
       await sheet.getByLabel('Название').fill(label);
@@ -90,7 +90,7 @@ for (const width of [360, 393, 412]) {
     await page.getByRole('button', { name: 'Дерево подтем' }).click();
     const tree = page.getByRole('dialog', { name: 'Дерево подтем' });
     await insideViewport(page, tree);
-    await tree.getByRole('button', { name: 'Новая подтема', exact: true }).click();
+    await tree.getByRole('button', { name: 'Создать подтему', exact: true }).click();
     const createSubtopic = page.getByRole('dialog', { name: 'Новая подтема' });
     await createSubtopic.getByLabel('Название').fill('Внутри ' + width);
     await createSubtopic.getByRole('button', { name: 'Создать' }).click();
@@ -141,7 +141,17 @@ for (const width of [360, 393, 412]) {
     await expect(index.getByRole('link', { name: 'Внутри ' + width })).toBeVisible();
     await page.reload();
     await expect(index.getByRole('link', { name: 'Внутри ' + width })).toBeVisible();
+    await expect(index.getByRole('button',{name:'Создать тему',exact:true})).toHaveCount(1);
+    const rootBranch=index.locator('.topic-branches').first().locator(':scope > li').filter({has:page.getByRole('link',{name:'Полка '+width,exact:true})});
+    await expect(rootBranch.getByRole('button',{name:'Создать подтему',exact:true})).toHaveCount(1);
+    await expect(rootBranch.locator('.tree-add')).toHaveCount(1);
+    await expect(rootBranch.locator('.tree-add')).toHaveJSProperty('nextElementSibling',null);
     if (width === 393) await shot(page, 'topics-expanded');
+    await rootBranch.getByRole('button',{name:'Свернуть Внутри '+width,exact:true}).click();
+    await rootBranch.getByRole('button',{name:'Развернуть Внутри '+width,exact:true}).click();
+    await expect(rootBranch.getByRole('button',{name:'Создать подтему',exact:true})).toHaveCount(1);
+    await expect(rootBranch.locator('.tree-add')).toHaveAttribute('data-parent',subtopicPath!.slice(1));
+    if(width===393)await shot(page,'topics-expanded-selected');
     await index.getByRole('button', { name: 'Сортировка тем', exact: true }).click();
     const sortDialog = page.getByRole('dialog', { name: 'Сортировка тем' });
     await insideViewport(page, sortDialog);
@@ -421,7 +431,7 @@ test('глобальный поиск находит тему, внутренн�
   const wordmark=page.getByRole('link',{name:'INTRA — главная'});
   await expect(wordmark.locator('.brand')).toHaveCSS('letter-spacing',/^(normal|0px)$/);
   const catalog = page.getByRole('navigation', { name: 'Каталог тем' });
-  await catalog.getByRole('button', { name: 'Новая тема' }).tap();
+  await catalog.getByRole('button', { name: 'Создать тему' }).tap();
   const creation = page.getByRole('dialog', { name: 'Новая тема' });
   await creation.getByLabel('Название').fill('Найденная тема');
   await creation.getByRole('button', { name: 'Создать' }).tap();

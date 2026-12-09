@@ -31,6 +31,9 @@
   let sortMode = $state<SortMode>('manual');
   let descending = $state(false);
   let pinnedOnly = $state(false);
+  // Only one insertion target per expanded root branch. Expanding a descendant
+  // moves that branch's insertion control to the deepest selected open branch.
+  let creationTargets = $state<Record<string,string>>({});
   let branches = $derived.by(() => {
     const groups = new Map<string, Section[]>();
     for (const section of sections) {
@@ -114,7 +117,39 @@
     }
     return false;
   }
+  function rootOf(id: string): string {
+    let item=sectionsById.get(id);
+    for(let depth=0;item?.parent_id && depth<sections.length;depth++){
+      if(item.parent_id==='notes')return item.id;
+      item=sectionsById.get(item.parent_id);
+    }
+    return id;
+  }
+  function visibleTarget(root:string):string {
+    const preferred=creationTargets[root] ?? (current && rootOf(current.id)===root ? current.id : root);
+    let item=sectionsById.get(preferred);
+    if(!item || rootOf(item.id)!==root)return root;
+    const chain:string[]=[];
+    for(let depth=0;item && depth<sections.length;depth++){
+      chain.unshift(item.id);
+      if(item.id===root)break;
+      item=item.parent_id?sectionsById.get(item.parent_id):undefined;
+    }
+    let target=root;
+    for(const id of chain){if(!reveals(id))break;target=id;}
+    return target;
+  }
+  function toggleBranch(id:string){
+    const open=!reveals(id);
+    if(open)creationTargets={...creationTargets,[rootOf(id)]:id};
+    else if(visibleTarget(rootOf(id))===id || creationTargets[rootOf(id)]===id){
+      const parent=sectionsById.get(id)?.parent_id;
+      creationTargets={...creationTargets,[rootOf(id)]:parent && parent!=='notes'?parent:id};
+    }
+    remember({...expanded,[id]:open});
+  }
   function toggleAll() {
+    creationTargets={};
     remember(Object.fromEntries(sections.map(({ id }) => [id, !allExpanded])));
   }
 
@@ -207,7 +242,7 @@
         <div class="topic-row" class:primary-topic={depth === 0} class:topic-highlighted={Boolean(item.highlighted)}>
           <button class="icon-button tree-toggle" aria-label={(reveals(item.id) ? 'Свернуть ' : 'Развернуть ') + item.name}
             aria-expanded={reveals(item.id)} disabled={pinnedOnly}
-            onclick={() => remember({ ...expanded, [item.id]: !reveals(item.id) })}><Icon name="chevron" size={15} /></button>
+            onclick={() => toggleBranch(item.id)}><Icon name="chevron" size={15} /></button>
           <a href={sectionPath(item)} aria-label={item.name} aria-current={current?.id === item.id ? 'page' : undefined}
             onclick={(event) => visit(event, item)}>
             <Icon name={item.icon} size={depth === 0 ? 23 : 17} />{@render topicLabel(item)}
@@ -219,8 +254,8 @@
       </li>
       {/if}
     {/each}
-    {#if parent !== 'notes' && !pinnedOnly}
-      <li class="tree-add"><NewSubsection {parent} tree /></li>
+    {#if parent !== 'notes' && !pinnedOnly && visibleTarget(rootOf(parent)) === parent}
+      <li class="tree-add" data-parent={parent}><NewSubsection {parent} tree /></li>
     {/if}
   </ul>
 {/snippet}
