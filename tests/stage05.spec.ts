@@ -49,7 +49,26 @@ for (const width of [360,393,412]) {
     const call = await enter(page.request);
     const folderName = 'Коллекция ' + width;
     await page.goto('/materials');
+    const collections = page.locator('.material-collections');
+    const management = page.locator('.material-manage');
+    await expect(page.getByRole('button',{name:'Добавить материал'})).toBeVisible();
+    await expect(management).not.toHaveAttribute('open','');
+    if (await collections.getByRole('link',{name:/Книги/}).count() === 0) {
+      await expect(page.getByRole('link',{name:/Книги/})).toHaveCount(0);
+    }
+    await management.getByText('Управление папками',{exact:true}).tap();
     await expect(page.getByRole('link',{name:/Книги/})).toBeVisible();
+    const books = page.getByRole('link',{name:/Книги/});
+    const booksPath = await books.getAttribute('href');
+    await books.tap();
+    await expect(page).toHaveURL(new RegExp('folder=book'));
+    await expect(page.getByRole('heading',{name:'Книги',exact:true})).toBeVisible();
+    expect(booksPath).toBeTruthy();
+    await page.getByRole('link',{name:'INTRA — главная',exact:true}).tap();
+    await expect(page).toHaveURL('/');
+    await page.getByRole('link',{name:'Материалы',exact:true}).tap();
+    await expect(page).toHaveURL('/materials');
+    if (!(await management.evaluate(element => (element as HTMLDetailsElement).open))) await management.getByText('Управление папками',{exact:true}).tap();
     if (width === 393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-materials.png')});
     await page.getByRole('button',{name:'Новая папка',exact:true}).tap();
     const dialog = page.getByRole('dialog',{name:'Новая папка'});
