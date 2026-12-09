@@ -303,7 +303,7 @@
 <div class="entry-screen" class:writing-entry={editing}>
   <div class="library-utilities entry-top">
     {#if editing}
-      <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={22} /></a>
+      <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span><BrandHorizon compact /></a>
       {#if !conflict}<button class="quiet entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{:else}<span></span>{/if}
     {:else}
