@@ -28,6 +28,7 @@
   let saving = $state(false);
   let uploading = $state(false);
   let voiceOpen=$state(false), voiceActive=$state(false), polishing=$state(false);
+  let vectorMenu=$state<HTMLDialogElement>();
   let proposal=$state<{proposal:string;source:string[];corrected:string[];revision:number}>();
   let undoAi=$state<{version:number;revision:number;document:JSONContent}>();
   async function aiRequest<T>(action:string,extra:Record<string,unknown>={}) {
@@ -302,8 +303,6 @@
   <div class="library-utilities entry-top">
     <a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'}</a>
     {#if editing && !conflict}
-      <button class="icon-button" aria-label="Интеллектуальная правка" title="Интеллектуальная правка" disabled={polishing || uploading} onclick={previewPolish}><Icon name="sparkle" size={18}/></button>
-      <button class="icon-button" aria-label="Голосовой дневник" title="Голосовой дневник" aria-expanded={voiceOpen} disabled={voiceActive} onclick={()=>voiceOpen=!voiceOpen}><Icon name="microphone" size={18}/></button>
       <button class="quiet" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{/if}
   </div>
 
@@ -393,7 +392,8 @@
     {/if}
     {#if Rich}
       {#key editorKey}<Rich document={contents} {editing} onChange={editing ? changeDocument : undefined}
-        entryId={data.entry.id} readSearch={search} onUploading={(pending) => uploading = pending} />{/key}
+        entryId={data.entry.id} readSearch={search} onUploading={(pending) => uploading = pending}
+        onVoice={() => voiceOpen=!voiceOpen} {voiceActive} onVector={() => vectorMenu?.showModal()} />{/key}
     {/if}
     {#if !editing && data.linkedTopics.length}
       <section class="library-block">
@@ -408,3 +408,12 @@
     {/if}
   {/if}
 </div>
+
+{#if editing && !conflict}
+  <dialog class="context-sheet" aria-label="Вектор · действия" bind:this={vectorMenu}>
+    <header><h2>Вектор</h2><button class="quiet" onclick={()=>vectorMenu?.close()}>Закрыть</button></header>
+    <div class="context-options">
+      <button disabled={polishing || uploading || voiceActive} onclick={()=>{vectorMenu?.close();void previewPolish();}}><Icon name="sparkle" size={18}/>Улучшить текст</button>
+    </div>
+  </dialog>
+{/if}
