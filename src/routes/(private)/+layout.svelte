@@ -3,7 +3,6 @@
   import { clearDrafts } from '../../lib/library/drafts';
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
-  import TopicTree from '../../lib/components/TopicTree.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaults, preferences, savePreferences } from '../../lib/preferences';
   import type { LayoutProps } from './$types';
@@ -101,9 +100,6 @@
     {#if !entryRoute && (topicNavigation || page.url.pathname === '/notes')}
       <nav class="topic-tools" aria-label="Инструменты заметок">
         <a class="icon-button topic-search" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'} aria-label={page.data.topic ? 'Поиск в теме' : 'Поиск'}><Icon name="search" /></a>
-        {#if topicNavigation}
-          <TopicTree drawer current={topicNavigation.current} path={topicNavigation.path} sections={topicNavigation.sections} />
-        {/if}
       </nav>
     {/if}
     {@render children()}

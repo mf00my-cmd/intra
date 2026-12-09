@@ -87,9 +87,9 @@ for (const width of [360, 393, 412]) {
     }
     await page.getByRole('link', { name: new RegExp('Полка ' + width) }).click();
     await expect(page.getByRole('navigation', { name: 'Путь к разделу' })).toContainText('Темы');
-    await page.getByRole('button', { name: 'Дерево подтем' }).click();
-    const tree = page.getByRole('dialog', { name: 'Дерево подтем' });
-    await insideViewport(page, tree);
+    const tree = page.getByRole('navigation', { name: 'Подтемы', exact: true });
+    await expect(tree).toBeVisible();
+    await expect(page.locator('.topic-drawer')).toHaveCount(0);
     await tree.getByRole('button', { name: 'Создать подтему', exact: true }).click();
     const createSubtopic = page.getByRole('dialog', { name: 'Новая подтема' });
     await createSubtopic.getByLabel('Название').fill('Внутри ' + width);
@@ -99,7 +99,6 @@ for (const width of [360, 393, 412]) {
     const subtopic = tree.getByRole('link', { name: 'Внутри ' + width });
     const subtopicPath = await subtopic.getAttribute('href');
     await subtopic.click();
-    await expect(tree).not.toBeVisible();
     await expect(page).toHaveURL(originForTest + subtopicPath);
     await page.getByRole('link', { name: 'Темы', exact: true }).click();
     await page.getByRole('link', { name: new RegExp('Полка ' + width) }).click();
@@ -162,7 +161,12 @@ for (const width of [360, 393, 412]) {
     expect(bounds!.height).toBeLessThan(230);
     expect(Math.abs(bounds!.y - (triggerBounds!.y + triggerBounds!.height + 10))).toBeLessThan(2);
     await expect(sortDialog.getByRole('button',{name:'Готово',exact:true})).toHaveCount(0);
-    if(width===393)await shot(page,'topic-sort-catalog');
+    if(width===393){
+      await sortDialog.getByRole('button',{name:'По последней активности',exact:true}).click();
+      await index.getByRole('button',{name:'Сортировка тем',exact:true}).click();
+      await expect(sortDialog.getByRole('button',{name:'По последней активности',exact:true})).toHaveAttribute('aria-pressed','true');
+      await shot(page,'topic-sort-catalog');
+    }
     await expect(sortDialog.getByRole('button',{name:'По количеству подтем'})).toHaveCount(0);
     await expect(sortDialog.locator('.intra-choice-list > button')).toHaveText(['По дате','По последней активности','По количеству записей','По названию']);
     await expect(sortDialog.getByRole('button',{name:'Вручную',exact:true})).toHaveCount(0);
@@ -176,10 +180,8 @@ for (const width of [360, 393, 412]) {
     await expect(page).toHaveURL('/notes');
     await index.getByRole('link', { name: 'Внутри ' + width }).click();
     await expect(page).toHaveURL(originForTest + subtopicPath);
-    await page.getByRole('navigation', { name: 'Инструменты заметок' }).getByRole('button', { name: 'Дерево подтем' }).click();
-    await insideViewport(page, tree);
-    await tree.getByRole('link', { name: 'Внутри ' + width }).click();
-    await expect(tree).not.toBeVisible();
+    await expect(tree).toBeVisible();
+    await expect(page.locator('.topic-drawer')).toHaveCount(0);
     await page.getByRole('button', { name: 'Новая запись' }).click();
     const editor = page.getByRole('textbox', { name: 'Текст записи' });
     await expect(editor).toBeVisible();
@@ -549,8 +551,9 @@ test('сортировка ветки сохраняет ручной поряд
   await save({ action: 'connection', source: sub, target: { kind: 'entry', id: shared }, relation: 'semantic', linked: true });
 
   await page.goto('/' + root.id);
-  await page.getByRole('button', { name: 'Дерево подтем' }).tap();
-  const tree = page.getByRole('dialog', { name: 'Дерево подтем' });
+  const tree = page.getByRole('navigation', { name: 'Подтемы', exact: true });
+  await expect(tree).toBeVisible();
+  await expect(page.locator('.topic-drawer')).toHaveCount(0);
   const branches = tree.getByRole('link', { name: /^(Булавка|Янтарь|Агат)$/ }).locator('.topic-name');
   const sort = page.getByRole('dialog', { name: 'Сортировка тем' });
   async function choose(label: string) {
@@ -565,7 +568,6 @@ test('сортировка ветки сохраняет ручной поряд
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
   await save({ action: 'create', section: second.id });
   await page.reload();
-  await page.getByRole('button', { name: 'Дерево подтем' }).tap();
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
   await choose('По дате');
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
@@ -573,12 +575,10 @@ test('сортировка ветки сохраняет ручной поряд
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
   await save({ action: 'view', id: shared, position: 100 });
   await page.reload();
-  await page.getByRole('button', { name: 'Дерево подтем' }).tap();
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
   await save({ action: 'save', id: shared, revision: 0, title: 'Изменённая запись', finish: true,
     document: { type: 'doc', content: [{ type: 'paragraph' }] } });
   await page.reload();
-  await page.getByRole('button', { name: 'Дерево подтем' }).tap();
   await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
   await choose('По названию');
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
@@ -591,5 +591,12 @@ test('сортировка ветки сохраняет ручной поряд
   const panelBounds=await sort.boundingBox();
   expect(panelBounds!.height).toBeLessThan(230);
   expect(panelBounds!.width).toBeLessThanOrEqual(248);
+  await shot(page, 'topic-sort-subtopics');
+  await page.goto('/notes');
+  const catalog = page.getByRole('navigation',{name:'Каталог тем'});
+  await expect(catalog).toBeVisible();
+  await expect(page.locator('.topic-drawer')).toHaveCount(0);
+  await catalog.getByRole('button',{name:'Сортировка тем',exact:true}).tap();
+  await expect(sort.getByRole('button',{name:'По последней активности',exact:true})).toHaveAttribute('aria-pressed','true');
   await shot(page, 'topic-sort-panel');
 });

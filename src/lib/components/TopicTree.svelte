@@ -7,11 +7,10 @@
   import NewSubsection from './NewSubsection.svelte';
   import SectionMenu from './SectionMenu.svelte';
 
-  let { current, path = [], sections, drawer = false }: {
-    current?: Section; path?: Section[]; sections: Section[]; drawer?: boolean
+  let { current, path = [], sections, root = 'notes' }: {
+    current?: Section; path?: Section[]; sections: Section[]; root?: string
   } = $props();
   const key = 'intra-topic-branches';
-  let dialog = $state<HTMLDialogElement>();
   let expanded = $state<Record<string, boolean>>({});
   const modes = [
     ['created', 'По дате'],
@@ -133,20 +132,20 @@
     try { localStorage.setItem(key, JSON.stringify(values)); } catch { /* The tree works without storage. */ }
   }
 
-  let allExpanded = $derived(sections.filter(({ id }) => id !== 'notes' && isTopic(id)).every(({ id }) => reveals(id)));
-  let hasTopics = $derived(children('notes').length > 0);
-  function isTopic(id: string) {
-    let candidate = sections.find((section) => section.id === id);
-    for (let depth = 0; candidate?.parent_id && depth < sections.length; depth++) {
-      if (candidate.parent_id === 'notes') return true;
-      candidate = sections.find(({ id }) => id === candidate?.parent_id);
+  let allExpanded = $derived(sections.filter(({ id }) => id !== root && belongsToRoot(id)).every(({ id }) => reveals(id)));
+  function belongsToRoot(id: string) {
+    let item = sectionsById.get(id);
+    for (let depth = 0; item?.parent_id && depth < sections.length; depth++) {
+      if (item.parent_id === root) return true;
+      item = sectionsById.get(item.parent_id);
     }
     return false;
   }
+  let hasTopics = $derived(children(root).length > 0);
   function rootOf(id: string): string {
     let item=sectionsById.get(id);
     for(let depth=0;item?.parent_id && depth<sections.length;depth++){
-      if(item.parent_id==='notes')return item.id;
+      if(item.parent_id===root)return item.id;
       item=sectionsById.get(item.parent_id);
     }
     return id;
@@ -170,7 +169,7 @@
     if(open)creationTargets={...creationTargets,[rootOf(id)]:id};
     else if(visibleTarget(rootOf(id))===id || creationTargets[rootOf(id)]===id){
       const parent=sectionsById.get(id)?.parent_id;
-      creationTargets={...creationTargets,[rootOf(id)]:parent && parent!=='notes'?parent:id};
+      creationTargets={...creationTargets,[rootOf(id)]:parent && parent!==root?parent:id};
     }
     remember({...expanded,[id]:open});
   }
@@ -181,7 +180,6 @@
 
   function visit(event: MouseEvent, item: Section) {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (drawer) { dialog?.close(); return; }
     if (item.parent_id !== 'notes') return;
     try {
       const last = localStorage.getItem('intra-topic-last:' + item.id);
@@ -200,22 +198,7 @@
   }
 </script>
 
-{#if drawer}
-  <button class="icon-button" aria-label="Дерево подтем" aria-haspopup="dialog"
-    onclick={() => { readExpanded(); readSort(); dialog?.showModal(); }}><Icon name="panel-left" /></button>
-  <dialog class="topic-drawer" bind:this={dialog} aria-label="Дерево подтем"
-    onclick={(event) => { if (event.target === dialog) dialog?.close(); }}>
-    <nav class="topic-index" aria-label="Темы и подтемы">
-      <div class="tree-drawer-heading">
-        <a class="quiet" href="/notes" onclick={() => dialog?.close()}>Все темы</a>
-        <button class="icon-button" aria-label="Закрыть дерево" onclick={() => dialog?.close()}><Icon name="close" /></button>
-      </div>
-      {@render tree()}
-    </nav>
-  </dialog>
-{:else}
-  <nav class="topic-index" aria-label="Каталог тем">{@render tree()}</nav>
-{/if}
+<nav class="topic-index" aria-label={root === 'notes' ? 'Каталог тем' : 'Подтемы'}>{@render tree()}</nav>
 
 <dialog class="intra-choice-popover" bind:this={sortDialog} aria-label="Сортировка тем"
   tabindex="-1" onclose={closeSort}
@@ -231,7 +214,7 @@
 
 {#snippet tree()}
   <div class="tree-controls">
-    <NewSubsection parent="notes" tree />
+    <NewSubsection parent={root} tree />
     <div class="tree-tools">
       <button class="icon-button tree-control" aria-label="Только закреплённые темы" aria-pressed={pinnedOnly}
         title="Только закреплённые темы" onclick={() => pinnedOnly = !pinnedOnly}><Icon name="pin" size={18} /></button>
@@ -242,7 +225,7 @@
         bind:this={sortTrigger} aria-expanded={sortOpen} onclick={openSort}><Icon name="sort" size={18} /></button>
     </div>
   </div>
-  {@render branch('notes', 0)}
+  {@render branch(root, 0)}
 {/snippet}
 
 {#snippet branch(parent: string, depth: number)}
@@ -250,7 +233,7 @@
     {#each sortedBranch(parent) as { item, alias } (item.id)}
       {#if alias}
         <li class="topic-row topic-included" class:primary-topic={depth === 0} class:topic-highlighted={Boolean(item.highlighted)}>
-          <a href={sectionPath(item)} onclick={() => dialog?.close()} aria-label={item.name + ', включённая тема'}>
+          <a href={sectionPath(item)} aria-label={item.name + ', включённая тема'}>
             <Icon name="link" size={depth === 0 ? 21 : 16} />{@render topicLabel(item)}
             {#if item.pinned}<Icon name="pin" size={13} />{/if}
           </a>
@@ -272,7 +255,7 @@
       </li>
       {/if}
     {/each}
-    {#if parent !== 'notes' && !pinnedOnly && visibleTarget(rootOf(parent)) === parent}
+    {#if parent !== root && !pinnedOnly && visibleTarget(rootOf(parent)) === parent}
       <li class="tree-add" data-parent={parent}><NewSubsection {parent} tree /></li>
     {/if}
   </ul>

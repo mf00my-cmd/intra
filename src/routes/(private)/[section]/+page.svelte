@@ -133,7 +133,10 @@
   </div>
 {/if}
 
-{#if data.topic && data.section}<ContextExchange kind="section" id={data.section.id} />{/if}
+{#if data.topic && data.section}
+  <TopicTree current={data.section} path={data.path} sections={data.sections} root={data.section.id} />
+  <ContextExchange kind="section" id={data.section.id} />
+{/if}
 {#if data.state === 'trash' && data.trashCount}
   <button class="quiet danger-action" onclick={() => { clearError = ''; clearDialog?.showModal(); }}><Icon name="trash" size={17} />Очистить всё</button>
   <dialog class="context-sheet" aria-label="Очистить корзину" bind:this={clearDialog}>
