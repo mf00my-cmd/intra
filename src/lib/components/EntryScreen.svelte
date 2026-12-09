@@ -300,16 +300,14 @@
 
 <svelte:head><title>INTRA · {entryTitle(data.entry)}</title></svelte:head>
 <div class="entry-screen" class:writing-entry={editing} class:reading-entry={!editing}>
-  <header class="library-utilities entry-top" aria-label="Навигация записи">
-    {#if editing}
-      <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
-      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
-      {#if !conflict}<button class="quiet entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{:else}<span></span>{/if}
-    {:else}
-      <a class="icon-button entry-back" href={back} aria-label={data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'} title="На шаг назад"><Icon name="back" size={17} /></a>
-      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
-      <span aria-hidden="true"></span>
-    {/if}
+  <header class="entry-top" aria-label="Навигация записи">
+    <div class="entry-nav-side entry-nav-left">
+      <a class="icon-button entry-back" href={back} aria-label={editing ? 'На шаг назад' : data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'} title="На шаг назад"><Icon name="back" size={17} /></a>
+    </div>
+    <a class="entry-wordmark" href="/" aria-label="INTRA — главная">INTRA</a>
+    <div class="entry-nav-side entry-nav-right">
+      {#if editing && !conflict}<button class="entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{/if}
+    </div>
   </header>
 
   {#if editing}
@@ -441,10 +439,14 @@
 {/if}
 
 <style>
-.entry-top {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;min-height:var(--intra-nav-height);border-bottom:1px solid var(--line);margin-bottom:20px;}
-.entry-top .internal-brand {display:flex;align-items:center;justify-content:center;min-height:48px;justify-self:center;}
-.entry-top .internal-brand .brand {font-size:24px;font-weight:750;letter-spacing:0;padding:0;line-height:1.1;}
-.entry-top .entry-back {width:48px;height:48px;justify-self:start;}
+.entry-top {display:flex;flex-flow:row nowrap;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;height:72px;min-height:72px;width:100%;border-bottom:1px solid var(--line);margin:0 0 20px;padding:0;}
+.entry-nav-side {display:flex;flex:1 1 0;min-width:0;align-items:center;height:48px;}
+.entry-nav-left {justify-content:flex-start;}
+.entry-nav-right {justify-content:flex-end;}
+.entry-wordmark {display:flex;flex:0 0 auto;align-items:center;justify-content:center;height:48px;color:#fff;font-size:24px;font-weight:750;letter-spacing:0;line-height:1;white-space:nowrap;text-decoration:none;}
+.entry-back {flex:0 0 48px;width:48px;height:48px;}
+.entry-done {display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-height:48px;margin:0;padding:0 8px;color:#E7DCC6;background:none;border:0;font:inherit;font-size:.9rem;font-weight:600;white-space:nowrap;}
+.entry-done:disabled {opacity:.5;}
 .reading-entry {padding-bottom:64px;}
 .entry-context-actions {position:fixed;right:max(16px,calc((100vw - 860px) / 2));bottom:max(12px,env(safe-area-inset-bottom));z-index:5;}
 .entry-context-actions :global(.context-trigger) {width:48px;height:48px;border:1px solid #252525;border-radius:50%;background:#0b0b0b;color:#ddd;}

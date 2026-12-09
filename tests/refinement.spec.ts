@@ -22,6 +22,35 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(dir, name + '.png'), scale: 'css' });
 }
 
+async function entryHeader(page: Page, editing: boolean, width: number) {
+  const header=page.locator('header.entry-top');
+  await expect(header).toHaveCount(1);
+  await expect(header).toHaveCSS('display','flex');
+  await expect(header).toHaveCSS('flex-wrap','nowrap');
+  await expect(header).toHaveCSS('height','72px');
+  await expect(header.locator(':scope > *')).toHaveCount(3);
+  const brand=header.getByRole('link',{name:'INTRA — главная',exact:true});
+  const back=header.locator('.entry-back');
+  const done=header.getByRole('button',{name:'Готово',exact:true});
+  await expect(brand).toHaveCount(1);
+  await expect(back).toHaveCount(1);
+  await expect(done).toHaveCount(editing?1:0);
+  await expect(header.getByRole('button')).toHaveCount(editing?1:0);
+  const h=(await header.boundingBox())!, b=(await brand.boundingBox())!, a=(await back.boundingBox())!;
+  const cx=(r:{x:number;width:number})=>r.x+r.width/2;
+  const cy=(r:{y:number;height:number})=>r.y+r.height/2;
+  expect(Math.abs(cx(b)-width/2)).toBeLessThan(2);
+  expect(Math.abs(cy(a)-cy(b))).toBeLessThan(2);
+  expect(Math.abs(cy(h)-cy(b))).toBeLessThan(2);
+  expect(a.x+a.width).toBeLessThanOrEqual(b.x);
+  if(editing){const d=(await done.boundingBox())!;expect(Math.abs(cy(d)-cy(b))).toBeLessThan(2);expect(d.x).toBeGreaterThanOrEqual(b.x+b.width);expect(d.x+d.width).toBeLessThanOrEqual(h.x+h.width+1);}
+  if(width===393 && process.env.INTRA_SCREENSHOTS){
+    mkdirSync(process.env.INTRA_SCREENSHOTS,{recursive:true});
+    await page.evaluate(()=>document.fonts.ready);
+    await header.screenshot({path:join(process.env.INTRA_SCREENSHOTS,editing?'header-edit.png':'header-read.png'),scale:'css'});
+  }
+}
+
 async function insideViewport(page: Page, locator: Locator) {
   await expect(locator).toBeVisible();
   const box = await locator.boundingBox();
@@ -170,6 +199,7 @@ for (const width of [360, 393, 412]) {
     await cdp.send('Input.insertText', { text: 'Новый текст' });
     await page.getByLabel('Заголовок записи').fill('Наблюдение ' + width);
     await expect(page.getByRole('status')).toHaveText('Сохранено');
+    await entryHeader(page,true,width);
     if (width === 393) await shot(page, 'editor-single-header');
     await page.getByRole('button', {name:'Вектор',exact:true}).click();
     const commands = page.getByRole('dialog',{name:'Что сделать?'});
@@ -192,6 +222,7 @@ for (const width of [360, 393, 412]) {
     const readingBrand=await page.getByRole('link',{name:'INTRA — главная',exact:true}).boundingBox();
     expect(Math.abs(readingBrand!.x+readingBrand!.width/2-width/2)).toBeLessThan(2);
     await expect(page.getByRole('button',{name:'Готово',exact:true})).toHaveCount(0);
+    await entryHeader(page,false,width);
     if (width===393) await shot(page,'editor-reading-single-header');
     await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
     await expect(editor).toHaveText('Новый текст');
