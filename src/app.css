@@ -539,25 +539,21 @@ dialog:has(.delete-actions) > header h2 {font-size:clamp(1.25rem,5vw,1.65rem);fo
 /* INTRA choice sheet — candidate shared visual standard, pending owner acceptance. */
 dialog.intra-choice-sheet {
   box-sizing:border-box; position:fixed; inset:auto 0 0; margin:0 auto;
-  width:min(100%,480px); max-width:100%; max-height:calc(100dvh - 16px);
+  width:min(100%,480px); max-width:100%; max-height:calc(100dvh - 24px);
   overflow:auto; overscroll-behavior:contain; padding:0;
-  border:1px solid #292929; border-bottom:0; border-radius:26px 26px 0 0;
-  background:#0d0d0d; color:#f4f4f4; box-shadow:0 -16px 64px #0009;
+  border:1px solid #242424; border-bottom:0; border-radius:32px 32px 0 0;
+  background:#090909; color:#f4f4f4; box-shadow:0 -24px 80px #000a;
 }
-.intra-choice-sheet::backdrop { background:rgb(0 0 0 / .72); }
-.intra-choice-content {padding:10px 20px max(20px,env(safe-area-inset-bottom));}
-.intra-choice-handle {width:32px;height:4px;border-radius:4px;background:#444;margin:0 auto 16px;}
-.intra-choice-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;}
-.intra-choice-heading h2 {font-size:1.4rem;font-weight:700;letter-spacing:-.035em;margin:0;}
-.intra-choice-close {display:grid;place-items:center;width:44px;height:44px;flex:none;border:0;border-radius:50%;background:transparent;color:#a3a3a3;}
-.intra-choice-list {display:grid;gap:4px;}
-.intra-choice-list > button {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:10px 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:#e8e8e8;text-align:left;font:inherit;font-size:1rem;line-height:1.3;}
-.intra-choice-list > button[aria-pressed=true] {background:#191817;border-color:#3a3429;color:#e7dcc6;}
+.intra-choice-sheet::backdrop {background:rgb(0 0 0 / .76);}
+.intra-choice-content {padding:14px 24px max(28px,env(safe-area-inset-bottom));}
+.intra-choice-handle {width:28px;height:3px;border-radius:3px;background:#3a3a3a;margin:0 auto 24px;}
+.intra-choice-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:26px;}
+.intra-choice-heading h2 {font-size:1.65rem;font-weight:680;letter-spacing:-.035em;margin:0;line-height:1.2;}
+.intra-choice-close {display:grid;place-items:center;width:44px;height:44px;flex:none;border:0;border-radius:50%;background:transparent;color:#8d8d8d;}
+.intra-choice-list {display:grid;gap:8px;}
+.intra-choice-list > button {box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px;padding:12px 15px;border:1px solid transparent;border-radius:16px;background:transparent;color:#dedede;text-align:left;font:inherit;font-size:1rem;line-height:1.4;letter-spacing:-.012em;}
+.intra-choice-list > button[aria-pressed=true] {background:#171612;border-color:#363025;color:#e7dcc6;}
 .intra-choice-indicator {width:22px;height:22px;flex:none;display:grid;place-items:center;color:#baa578;}
-.intra-choice-direction {margin-top:14px;padding-top:12px;border-top:1px solid #292929;}
-.intra-choice-order {display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 2px;border:0;background:transparent;color:#f4f4f4;font:inherit;font-size:.9rem;}
-.intra-choice-order-value {display:flex;align-items:center;gap:8px;color:#b7b7b7;}
-.intra-choice-order[aria-pressed=true] svg {transform:rotate(180deg);}
-.intra-choice-done {width:100%;min-height:48px;margin-top:14px;border:0;border-radius:14px;background:#e7e7e7;color:#101010;font:inherit;font-weight:650;}
+.intra-choice-done {width:100%;min-height:54px;margin-top:28px;border:0;border-radius:17px;background:#ededed;color:#101010;font:inherit;font-weight:650;}
 .intra-choice-sheet button:focus-visible {outline:2px solid #baa578;outline-offset:2px;}
 @media (hover:hover) {.intra-choice-list > button:not([aria-pressed=true]):hover {background:#171717;}.intra-choice-close:hover {background:#202020;}}

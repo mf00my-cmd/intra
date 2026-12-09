@@ -157,9 +157,10 @@ for (const width of [360, 393, 412]) {
     await insideViewport(page, sortDialog);
     await expect(sortDialog.getByRole('searchbox')).toHaveCount(0);
     await expect(sortDialog.getByRole('button',{name:'По количеству подтем'})).toHaveCount(0);
-    await expect(sortDialog.locator('.intra-choice-list > button')).toHaveCount(5);
+    await expect(sortDialog.locator('.intra-choice-list > button')).toHaveText(['По дате создания','По последней активности','По количеству записей','По названию']);
+    await expect(sortDialog.getByRole('button',{name:'Вручную',exact:true})).toHaveCount(0);
+    await expect(sortDialog.getByRole('button',{name:/Сменить направление/})).toHaveCount(0);
     await sortDialog.getByRole('button', { name: 'По названию' }).click();
-    await sortDialog.getByRole('button', { name: /Сменить направление/ }).click();
     await sortDialog.getByRole('button', { name: 'Готово' }).click();
     await expect(index.getByRole('link', { name: 'Папка ' + width })).toBeVisible();
     await index.getByRole('button', { name: 'Свернуть всё' }).click();
@@ -545,17 +546,16 @@ test('сортировка ветки сохраняет ручной поряд
   const tree = page.getByRole('dialog', { name: 'Дерево подтем' });
   const branches = tree.getByRole('link', { name: /^(Булавка|Янтарь|Агат)$/ }).locator('.topic-name');
   const sort = page.getByRole('dialog', { name: 'Сортировка тем' });
-  async function choose(label: string, reverse = false) {
+  async function choose(label: string) {
     await tree.getByRole('button', { name: 'Сортировка тем', exact: true }).tap();
     await insideViewport(page, sort);
     await expect(sort.getByRole('searchbox')).toHaveCount(0);
     await sort.getByRole('button', { name: label, exact: true }).tap();
-    if (reverse) await sort.getByRole('button', { name: /Сменить направление/ }).tap();
     await sort.getByRole('button', { name: 'Готово' }).tap();
   }
-  await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
-  await choose('По количеству записей', true);
-  await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
+  await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
+  await choose('По количеству записей');
+  await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
   await save({ action: 'create', section: second.id });
   await page.reload();
   await page.getByRole('button', { name: 'Дерево подтем' }).tap();
@@ -573,10 +573,8 @@ test('сортировка ветки сохраняет ручной поряд
   await page.reload();
   await page.getByRole('button', { name: 'Дерево подтем' }).tap();
   await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
-  await choose('По названию', true);
+  await choose('По названию');
   await expect(branches).toHaveText(['Булавка', 'Агат', 'Янтарь']);
-  await choose('Вручную');
-  await expect(branches).toHaveText(['Булавка', 'Янтарь', 'Агат']);
   expect(recent).not.toBe(shared);
   await tree.getByRole('button', { name: 'Сортировка тем', exact: true }).tap();
   await sort.getByRole('button',{name:'По названию',exact:true}).tap();

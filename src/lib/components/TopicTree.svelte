@@ -14,7 +14,6 @@
   let dialog = $state<HTMLDialogElement>();
   let expanded = $state<Record<string, boolean>>({});
   const modes = [
-    ['manual', 'Вручную'],
     ['created', 'По дате создания'],
     ['activity', 'По последней активности'],
     ['notes', 'По количеству записей'],
@@ -27,8 +26,7 @@
   const labelCount = (value: number, labels: [string,string,string]) =>
     value + ' ' + labels[plural.select(value) === 'one' ? 0 : plural.select(value) === 'few' ? 1 : 2];
   let sortDialog = $state<HTMLDialogElement>();
-  let sortMode = $state<SortMode>('manual');
-  let descending = $state(false);
+  let sortMode = $state<SortMode>('created');
   let pinnedOnly = $state(false);
   // Only one insertion target per expanded root branch. Expanding a descendant
   // moves that branch's insertion control to the deepest selected open branch.
@@ -62,32 +60,26 @@
     return rows.sort((a, b) => {
       const pin = Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned));
       if (pin) return pin;
-      const sign = descending ? -1 : 1;
-      if (sortMode === 'manual') {
-        return sign * (Number(a.alias) - Number(b.alias) || (a.alias ? 0 : a.item.position - b.item.position));
-      }
-      if (sortMode === 'name') return sign * collator.compare(a.item.name, b.item.name);
+      if (sortMode === 'name') return collator.compare(a.item.name, b.item.name);
       const field = sortMode === 'created' ? 'created_at' : sortMode === 'activity' ? 'activity_at' :
         'note_count';
       const first = a.item[field];
       const second = b.item[field];
       if (first == null || second == null) return Number(first == null) - Number(second == null);
-      return sign * (first - second);
+      return second - first || collator.compare(a.item.name, b.item.name);
     });
   }
 
   function readSort() {
     try {
       const saved = JSON.parse(localStorage.getItem(sortKey) ?? '{}');
-      sortMode = modes.some(([mode]) => mode === saved.mode) ? saved.mode : 'manual';
-      descending = saved.descending === true;
+      sortMode = modes.some(([mode]) => mode === saved.mode) ? saved.mode : 'created';
     } catch { /* Optional local preference. */ }
   }
 
-  function rememberSort(mode: SortMode, reverse: boolean) {
+  function rememberSort(mode: SortMode) {
     sortMode = mode;
-    descending = reverse;
-    try { localStorage.setItem(sortKey, JSON.stringify({ mode, descending: reverse })); }
+    try { localStorage.setItem(sortKey, JSON.stringify({ mode })); }
     catch { /* Sorting remains available without storage. */ }
   }
 
@@ -199,17 +191,10 @@
     </header>
     <div class="intra-choice-list" aria-label="Режим сортировки">
       {#each modes as [mode, label] (mode)}
-        <button type="button" aria-pressed={sortMode === mode} onclick={() => rememberSort(mode, descending)}>
+        <button type="button" aria-pressed={sortMode === mode} onclick={() => rememberSort(mode)}>
           <span>{label}</span><span class="intra-choice-indicator" aria-hidden="true">{#if sortMode === mode}<Icon name="check" size={18} />{/if}</span>
         </button>
       {/each}
-    </div>
-    <div class="intra-choice-direction">
-      <button type="button" class="intra-choice-order" aria-pressed={descending}
-        aria-label={descending ? 'По убыванию. Сменить направление' : 'По возрастанию. Сменить направление'}
-        onclick={() => rememberSort(sortMode, !descending)}>
-        <span>Порядок</span><span class="intra-choice-order-value">{descending ? 'По убыванию' : 'По возрастанию'}<Icon name="sort-direction" size={18} /></span>
-      </button>
     </div>
     <button type="button" class="intra-choice-done" onclick={() => sortDialog?.close()}>Готово</button>
   </div>
@@ -225,7 +210,7 @@
         title={allExpanded ? 'Свернуть всё' : 'Развернуть всё'} disabled={pinnedOnly || !hasTopics}
         onclick={toggleAll}><Icon name="double" size={18} /></button>
       <button type="button" class="icon-button tree-control" aria-haspopup="dialog" aria-label="Сортировка тем" title="Сортировка тем"
-        class:filter-active={sortMode !== 'manual' || descending} onclick={() => sortDialog?.showModal()}><Icon name="sort" size={18} /></button>
+        class:filter-active={sortMode !== 'created'} onclick={() => sortDialog?.showModal()}><Icon name="sort" size={18} /></button>
     </div>
   </div>
   {@render branch('notes', 0)}
