@@ -183,8 +183,10 @@
 <style>
 .material-collections {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
 .material-collections .material-tile {position:relative;background:#090909;border:1px solid #25231f;border-radius:20px;min-height:144px;}
-.material-collections .material-tile a {min-height:144px;padding:20px 14px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;color:#BAA578;}
-.material-collections .material-tile strong {color:#f5f5f5;text-align:center;overflow-wrap:anywhere;}
+.material-collections .material-tile a {position:relative;min-height:144px;padding:20px 16px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:16px;color:#BAA578;}
+.material-collections .material-tile a small {position:absolute;top:20px;right:48px;font-variant-numeric:tabular-nums;}
+.material-collections .material-tile > button {width:48px;height:48px;}
+.material-collections .material-tile strong {color:#f5f5f5;text-align:left;overflow-wrap:anywhere;}
 .material-collections .material-tile small {color:#999;}
 .material-add {display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:48px;margin-top:24px;border:0;border-radius:999px;background:#E7DCC6;color:#17140f;font-weight:650;}
 .material-manage {margin-top:24px;color:#999;font-size:.85rem;}
