@@ -68,7 +68,7 @@ for (const width of [360, 393, 412]) {
     await page.getByRole('link', { name: new RegExp('Полка ' + width) }).click();
     await expect(page).toHaveURL(originForTest + subtopicPath);
     const header = page.getByRole('banner');
-    await expect(header.getByRole('link', { name: 'Поиск в теме' })).toHaveCount(1);
+    await expect(page.getByRole('navigation', { name: 'Инструменты заметок' }).getByRole('link', { name: 'Поиск в теме' })).toHaveCount(1);
     await expect(page.getByRole('link', { name: /Поиск/ })).toHaveCount(1);
     const wordmark = await header.getByRole('link', { name: 'INTRA — главная' }).boundingBox();
     expect(Math.abs(wordmark!.x + wordmark!.width / 2 - width / 2)).toBeLessThan(2);
@@ -116,7 +116,7 @@ for (const width of [360, 393, 412]) {
     await expect(page).toHaveURL('/notes');
     await index.getByRole('link', { name: 'Внутри ' + width }).click();
     await expect(page).toHaveURL(originForTest + subtopicPath);
-    await header.getByRole('button', { name: 'Дерево подтем' }).click();
+    await page.getByRole('navigation', { name: 'Инструменты заметок' }).getByRole('button', { name: 'Дерево подтем' }).click();
     await insideViewport(page, tree);
     await tree.getByRole('link', { name: 'Внутри ' + width }).click();
     await expect(tree).not.toBeVisible();
@@ -280,7 +280,9 @@ test('главная скрывает личный текст, показыва�
   await expect(page.getByRole('heading',{name:'Интеллектуальная память'})).toBeVisible();
   await expect(page.getByRole('searchbox',{name:'Поиск по знаниям'})).toBeVisible();
   await page.getByRole('link',{name:'Открытия',exact:true}).click();
-  await page.getByRole('link', { name: 'Главная', exact: true }).click();
+  await page.getByRole('link', { name: 'INTRA — главная', exact: true }).click();
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Закреплённое' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Меню', exact: true }).click();
   await page.getByRole('link', { name: 'Закреплённое' }).click();
