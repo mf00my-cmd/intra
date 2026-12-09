@@ -521,3 +521,14 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: none; bor
 .home-tile[href='/vector'] {color:var(--intra-gold);}
 .home-tile h2 {color:#f5f5f5;}
 .home-date {font-size:.85rem;color:#888;text-align:center;margin-top:16px;}
+
+/* Shared destructive confirmation: keep existing countdown and warnings. */
+.delete-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:24px;}
+.delete-actions > button.quiet {min-height:48px;border-radius:999px;font-weight:600;}
+.delete-actions > button.danger-action {border:1px solid #623333;color:#E07878;background:transparent;}
+.delete-actions > button.quiet:not(.danger-action) {background:#E7DCC6;color:#17140f;border-color:#E7DCC6;}
+.delete-actions > button.quiet:disabled {opacity:.45;}
+dialog:has(.delete-actions)::backdrop {background:rgb(0 0 0 / .94);}
+dialog.context-sheet:has(.delete-actions),dialog.context-popup:has(.delete-actions) {margin:auto;background:#000;border:0;border-radius:0;box-shadow:none;width:min(360px,calc(100% - 40px));padding:20px;}
+dialog:has(.delete-actions) .delete-warning {text-align:center;line-height:1.55;color:#ddd;}
+dialog:has(.delete-actions) > header h2 {font-size:clamp(1.25rem,5vw,1.65rem);font-weight:650;line-height:1.2;}
