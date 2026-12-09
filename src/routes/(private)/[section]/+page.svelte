@@ -45,7 +45,7 @@
   });
   async function setPeriod(period:string) {
     if(period==='custom') { filters?.querySelector<HTMLInputElement>('input[name="from"]')?.focus(); return; }
-    const params=new URLSearchParams(page.url.searchParams);
+    const params=new URLSearchParams(page.url.searchParams.toString());
     params.delete('p');
     params.delete('from');params.delete('to');
     if(period!=='all'){const [from,to]=dateRange(period==='week'?7:30);params.set('from',from);params.set('to',to);}
