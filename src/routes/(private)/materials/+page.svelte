@@ -40,9 +40,9 @@
     status = '';
     try {
       await change(command);
-      if (dialog.open) dialog.close();
       if (destination) await goto(destination,{invalidateAll:true});
       else await invalidateAll();
+      if (dialog.open) dialog.close();
     } catch (reason) { status = (reason as Error).message; }
     finally { busy = false; }
   }
