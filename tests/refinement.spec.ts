@@ -275,7 +275,17 @@ test('главная скрывает личный текст, показыва�
   await tiles.getByRole('link', { name: 'Вектор' }).click();
   await expect(page).toHaveURL('/vector');
   await expect(page.getByRole('heading', { name: 'Вектор' })).toBeVisible();
-  await expect(page.getByText('Значимых открытий для публикации пока нет. Сохранённые результаты доступны в памяти и заданиях.')).toBeVisible();
+  const vectorNav = page.getByRole('navigation', { name: 'Пространства Вектора' });
+  await expect(vectorNav.getByRole('link')).toHaveCount(2);
+  await expect(vectorNav.getByRole('link', {name:'Открытия',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByText('Новых открытий пока нет.',{exact:true})).toBeVisible();
+  await expect(page.locator('.vector-live')).toHaveCount(0);
+  await page.getByRole('button',{name:'Меню',exact:true}).click();
+  const vectorMenu=page.getByRole('dialog',{name:'Меню INTRA'});
+  for(const [label,href] of [['Профили','/vector?tab=profiles'],['Ориентиры','/vector?tab=directions'],['Научная база','/vector/research?view=library'],['Диагностика','/vector?tab=diagnostics'],['Новый анализ','/vector?tab=run'],['Настройки Вектора','/vector?tab=settings']]){
+    await expect(vectorMenu.getByRole('link',{name:label,exact:true})).toHaveAttribute('href',href);
+  }
+  await vectorMenu.getByRole('button',{name:'Закрыть меню'}).click();
   await page.getByRole('link',{name:'Память',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Интеллектуальная память'})).toBeVisible();
   await expect(page.getByRole('searchbox',{name:'Поиск по знаниям'})).toBeVisible();
