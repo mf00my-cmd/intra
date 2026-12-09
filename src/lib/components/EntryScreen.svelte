@@ -6,7 +6,6 @@
   import type { PageData } from '../../routes/(private)/entry/[id]/$types';
   import VoiceDiary from './VoiceDiary.svelte';
   import Icon from './Icon.svelte';
-  import BrandHorizon from './BrandHorizon.svelte';
   import Connections from './Connections.svelte';
   import EntryMenu from './EntryMenu.svelte';
   import EntryList from './EntryList.svelte';
@@ -304,7 +303,7 @@
   <div class="library-utilities entry-top">
     {#if editing}
       <a class="icon-button entry-back" href={back} aria-label="На шаг назад"><Icon name="back" size={17} /></a>
-      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span><BrandHorizon compact /></a>
+      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
       {#if !conflict}<button class="quiet entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{:else}<span></span>{/if}
     {:else}
       <a class="back" href={back}><Icon name="back" size={19} />{data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'}</a>

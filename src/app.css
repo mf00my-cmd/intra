@@ -19,7 +19,7 @@ button, a, input, summary { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 h1, h2, p { margin: 0; }
 .brand { display: inline-block; color: #fff; font-weight: 850; letter-spacing: .22em; padding-left: .22em; line-height: 1; }
-.shell { width: min(100% - 40px, 920px); margin-inline: auto; }
+.shell { width: min(100% - 32px, 860px); margin-inline: auto; }
 .top {
   position: relative; display: flex; align-items: center; justify-content: space-between;
   height: 73px; border-bottom: 1px solid var(--line);
@@ -41,7 +41,7 @@ input[type=checkbox] { accent-color: white; width: 16px; height: 16px; margin: 0
 .menu-panel button { display: flex; align-items: center; gap: 9px; min-height: 38px; border: 0; color: #eee; background: none; padding: 0; }
 .workspace { padding: clamp(30px, 6vw, 65px) 0 120px; }
 .page-heading { margin-bottom: clamp(24px, 4vw, 35px); }
-h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; letter-spacing: -.062em; line-height: 1.06; }
+h1 { font-size: clamp(1.75rem, 5.8vw, 2.5rem); color: #fff; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
 .section-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .section-card, .archive {
   background: var(--card); border: 1px solid var(--line); border-radius: 17px;
@@ -85,7 +85,7 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .login-options label { margin: 7px 0 12px; }
 @media (min-width: 560px) {
   .mobile-break { display: none; }
-  .shell { width: min(100% - 72px, 920px); }
+  .shell { width: min(100% - 32px, 860px); }
   .top { height: 87px; }
   .top-actions { gap: 10px; }
   .section-grid { gap: 15px; }
@@ -278,7 +278,7 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 .crumbs a { display: inline-flex; align-items: center; min-height: 36px; }
 
 /* Shared navigation and restrained surfaces */
-.shell { width: min(100% - 40px, 860px); }
+.shell { width: min(100% - 32px, 860px); }
 .top { height: 64px; }
 .top .brand { font-size: 21px; }
 .home-shell .top { border-bottom-color: transparent; }
@@ -390,8 +390,8 @@ h1 { font-size: clamp(2.15rem, 6.4vw, 4.2rem); color: #fff; font-weight: 670; le
 
 .brand-lockup { position: relative; width: max-content; }
 .home-identity .brand-lockup { padding-bottom: 29px; }
-.top .internal-brand { display: block; padding-bottom: 13px; }
-.top .internal-brand .brand { font-size: clamp(26px, 7vw, 34px); padding-left: .22em; }
+.top .internal-brand,.writing-entry .entry-top .internal-brand {display:flex;align-items:center;justify-content:center;min-height:48px;padding:0;justify-self:center;}
+.top .internal-brand .brand,.writing-entry .entry-top .internal-brand .brand {font-size:24px;font-weight:750;letter-spacing:0;padding:0;line-height:1.1;}
 .brand-horizon { position: absolute; display: block; width: 160%; height: auto; overflow: visible; left: 50%; transform: translateX(-50%); top: calc(100% - 25px); pointer-events: none; }
 .brand-horizon.compact { top: calc(100% - 13px); }
 .knowledge-sheet .stack-form { margin-block: 12px; }
@@ -540,7 +540,5 @@ dialog:has(.delete-actions) > header h2 {font-size:clamp(1.25rem,5vw,1.65rem);fo
 .writing-entry .entry-top {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;height:var(--intra-nav-height);min-height:var(--intra-nav-height);border-bottom:1px solid var(--line);}
 .writing-entry .entry-top .entry-back {width:var(--intra-nav-action);height:var(--intra-nav-action);justify-self:start;}
 .writing-entry .entry-top .entry-done {min-height:var(--intra-nav-action);justify-self:end;padding-inline:12px;background:transparent;border:0;color:#E7DCC6;font-weight:600;white-space:nowrap;}
-.writing-entry .entry-top .internal-brand {display:block;padding-bottom:13px;justify-self:center;}
-.writing-entry .entry-top .internal-brand .brand {font-size:clamp(26px,7vw,34px);padding-left:.22em;}
 .context-sheet > header,.context-popup > header {align-items:center;min-height:var(--intra-nav-action);}
 .context-sheet > header > .quiet,.context-sheet > header > .icon-button,.context-popup > header > .quiet,.context-popup > header > .icon-button {min-height:var(--intra-nav-action);flex-shrink:0;align-self:center;}

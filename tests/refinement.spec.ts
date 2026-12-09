@@ -347,22 +347,16 @@ test('корневая запись доступна через меню и пе
   await expect(page.getByText('Размер текста', { exact: true })).toHaveCount(0);
 });
 
-test('глобальный поиск находит тему, дуга масштабируется относительно INTRA', async ({ page }) => {
+test('глобальный поиск находит тему, внутренняя шапка без декоративной дуги', async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 820 });
   await login(page);
-  async function ratio() {
-    await expect.poll(() => page.evaluate(() => {
-      const width = document.querySelector('.brand-lockup .brand')?.getBoundingClientRect().width;
-      const arc = document.querySelector('.brand-horizon')?.getBoundingClientRect().width;
-      const proportion = width && arc ? arc / width : 0;
-      return proportion >= 1.5 && proportion <= 1.7;
-    })).toBe(true);
-  }
-  await ratio();
+  await expect(page.locator('.home-identity .brand-horizon')).toHaveCount(1);
   await shot(page, 'stage032-home');
   await page.getByRole('navigation', { name: 'Разделы', exact: true }).getByRole('link', { name: 'Заметки', exact: true }).tap();
   await expect(page).toHaveURL('/notes');
-  await ratio();
+  await expect(page.locator('.top .brand-horizon')).toHaveCount(0);
+  const wordmark=page.getByRole('link',{name:'INTRA — главная'});
+  await expect(wordmark.locator('.brand')).toHaveCSS('letter-spacing','normal').catch(async()=>{await expect(wordmark.locator('.brand')).toHaveCSS('letter-spacing','0px');});
   const catalog = page.getByRole('navigation', { name: 'Каталог тем' });
   await catalog.getByRole('button', { name: 'Новая тема' }).tap();
   const creation = page.getByRole('dialog', { name: 'Новая тема' });

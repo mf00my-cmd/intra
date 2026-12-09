@@ -3,7 +3,6 @@
   import { clearDrafts } from '../../lib/library/drafts';
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
-  import BrandHorizon from '../../lib/components/BrandHorizon.svelte';
   import TopicTree from '../../lib/components/TopicTree.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaults, preferences, savePreferences } from '../../lib/preferences';
@@ -53,7 +52,7 @@
       <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
     {:else}
       <div class="top-leading"><button type="button" class="icon-button" aria-label="На шаг назад" onclick={goBack}><Icon name="back" size={17} /></button></div>
-      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span><BrandHorizon compact /></a>
+      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
     {/if}
     <div class="top-actions">
       <button class="icon-button menu-button" type="button" aria-label="Меню" aria-haspopup="dialog"
