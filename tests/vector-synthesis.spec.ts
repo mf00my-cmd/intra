@@ -258,8 +258,16 @@ test('архивный синтез хранит профиль и прогно�
     for (const width of [360,393,412]) {
       await page.setViewportSize({width,height:850});
       await page.goto('/vector/item/'+profile.id);
-      await expect(page.getByRole('heading',{name:'Текущее понимание'})).toBeVisible();
-      await expect(page.getByRole('heading',{name:'Стратегии взаимодействия'})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Александр Ветров',exact:true})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Стратегии взаимодействия'})).toHaveCount(0);
+      if (process.env.INTRA_PROFILE_SCREENS) {
+        mkdirSync(process.env.INTRA_PROFILE_SCREENS,{recursive:true});
+        await page.screenshot({path:join(process.env.INTRA_PROFILE_SCREENS,'profile-compact-'+width+'.png'),scale:'css'});
+      }
+      await page.getByRole('button',{name:'Подробности',exact:true}).click();
+      const detail=page.getByRole('dialog',{name:'Подробности'});
+      await expect(detail).toBeVisible();
+      await expect(detail.getByRole('heading',{name:'Стратегии взаимодействия'})).toBeVisible();
       const evidence=page.locator('details#primary');
       await expect(evidence.locator('summary')).toContainText('Свидетельства');
       await expect(evidence).not.toHaveAttribute('open','');
@@ -272,6 +280,8 @@ test('архивный синтез хранит профиль и прогно�
         mkdirSync(process.env.INTRA_PROFILE_SCREENS,{recursive:true});
         await page.screenshot({path:join(process.env.INTRA_PROFILE_SCREENS,'profile-'+width+'.png'),fullPage:true});
       }
+      await detail.getByRole('button',{name:'Закрыть',exact:true}).click();
+      await expect(detail).not.toBeVisible();
     }
   } finally {
     for (const key of Object.keys(process.env)) if (saved[key]===undefined) delete process.env[key];

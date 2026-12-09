@@ -17,6 +17,11 @@ for(const width of [360,393,412])test('единая лента и архив п�
   version.run(current,at,JSON.stringify({subject:'Синтетический проект',summary:'Даты двух важных действий расходятся.',
     narrative:'Точка принятия решения наступит раньше ожидаемых данных.',significance:'Пересмотр срока ещё возможен.',importance:'elevated'}));
   version.run(old,at,JSON.stringify({summary:'Содержимое предыдущей версии.'}));sqlite.close();
+  await page.goto('/');
+  const attention=page.locator('.home-tile[href="/vector"]');
+  await expect(attention).toHaveClass(/vector-attention/);
+  await expect(attention).toContainText('Требует внимания');
+  if(width===393 && process.env.INTRA_EDITION_SCREENS){mkdirSync(process.env.INTRA_EDITION_SCREENS,{recursive:true});await page.screenshot({path:join(process.env.INTRA_EDITION_SCREENS,'home-attention.png'),scale:'css'});}
   await page.goto('/vector');
   await expect(page.getByRole('link',{name:/Синтетический риск/})).toBeVisible();
   await expect(page.getByText('Синтетическая старая карточка · '+width)).toHaveCount(0);
@@ -37,6 +42,7 @@ for(const width of [360,393,412])test('единая лента и архив п�
   await page.getByRole('button',{name:'Учтено'}).click();
   await expect(page.getByRole('link',{name:new RegExp('Синтетический риск · '+width)})).toHaveCount(0);
   await page.getByRole('button',{name:'Меню',exact:true}).click();
+  if(width===393 && process.env.INTRA_EDITION_SCREENS) await page.screenshot({path:join(process.env.INTRA_EDITION_SCREENS,'vector-menu.png'),scale:'css'});
   await page.getByRole('dialog',{name:'Меню INTRA'}).getByRole('link',{name:'История работы',exact:true}).click();
   await expect(page).toHaveURL(/tab=history$/);
   await expect(page.getByText('Синтетический риск · '+width)).toBeVisible();

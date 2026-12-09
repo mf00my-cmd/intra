@@ -3,7 +3,6 @@
   import { change } from '../library/client';
   import { entryPath, entryTitle, sectionName } from '../library/model';
   import type { EntrySummary, Section } from '../library/model';
-  import Connections from './Connections.svelte';
   import Icon from './Icon.svelte';
   let { item, sections, manual = false, pinScope, direct = undefined, onedit, onfind, afterState }: {
     item: EntrySummary; sections: Section[]; manual?: boolean; pinScope?: string; direct?: 'pin' | 'restore';
@@ -67,7 +66,7 @@
 {:else}
   <button class="icon-button context-trigger" type="button" aria-label={'Действия «' + entryTitle(item) + '»'} onclick={() => open('menu')}><Icon name="more" size={20} /></button>
 {/if}
-<dialog class="context-sheet" bind:this={dialog} aria-label={'Действия с записью «' + entryTitle(item) + '»'}>
+<dialog class="context-sheet entry-action-sheet" bind:this={dialog} aria-label={'Действия с записью «' + entryTitle(item) + '»'}>
   <header><h2>{mode === 'pin' ? 'Где закрепить' : mode === 'move' ? 'Куда переместить' : mode === 'trash' ? 'Удалить запись?' : entryTitle(item)}</h2>
     <button class="quiet" type="button" onclick={() => dialog.close()}>Закрыть</button></header>
   {#if mode === 'pin'}
@@ -95,10 +94,9 @@
     <div class="context-options">
       {#if item.state === 'active'}
         <button onclick={() => mode = 'pin'}>{original.length ? 'Изменить закрепление' : 'Закрепить'}</button>
-        <button onclick={() => mode = 'move'}>Переместить</button>
+        {#if sections.some(section=>section.id!==item.section_id)}<button onclick={() => mode = 'move'}>Переместить</button>{/if}
       {:else}<button onclick={() => mode = 'restore'}>Восстановить</button>{/if}
       {#if item.state !== 'trash'}
-        <Connections object={{ kind: 'entry', id: item.id }} text />
         {#if onedit}<button onclick={() => { dialog.close(); onedit?.(); }}>Редактировать</button>
         {:else}<a href={entryPath(item.id) + '?edit=1'}>Редактировать</a>{/if}
       {/if}
@@ -111,6 +109,7 @@
           {/each}
         </details>
       {/if}
+      {#if item.state !== 'trash'}<a href={entryPath(item.id)+'?history=1'}>История</a>{/if}
       {#if item.state === 'active'}<button disabled={busy} onclick={() => submit({ action: 'state', ids: [item.id], state: 'archive' }, 'archive')}>Отправить в архив</button>{/if}
       {#if item.state !== 'trash'}
         <button disabled={busy} onclick={() => mode = 'trash'}>Удалить</button>
@@ -119,3 +118,7 @@
   {/if}
   {#if error}<p role="alert" class="library-alert">{error}</p>{/if}
 </dialog>
+<style>
+.entry-action-sheet {margin:auto auto 0;width:min(100%,520px);max-width:100%;border:1px solid #252525;border-bottom:0;border-radius:24px 24px 0 0;padding:16px 20px max(20px,env(safe-area-inset-bottom));}
+.entry-action-sheet .context-options :is(button,a) {min-height:48px;background:transparent;border:0;text-align:left;}
+</style>
