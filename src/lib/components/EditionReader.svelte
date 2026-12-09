@@ -19,7 +19,6 @@
     finally {busy=false;}
   }
 </script>
-<a class="back" href={data.item.kind==='profile' ? '/vector?tab=profiles' : '/vector'}>← Вектор</a>
 <article class="edition-reader">
   <header>
     <p class="task-meta">{kindLabels[data.item.kind]} · {new Date(data.versions.find(({id})=>id===data.selected)?.at ?? data.item.updated_at).toLocaleDateString('ru')}
@@ -45,7 +44,7 @@
         {#each paragraphs(section.text) as paragraph}<p>{paragraph}</p>{/each}
       </section>
     {/each}
-    {#each [['Основания',data.payload.grounds],['Альтернативные объяснения',data.payload.alternatives],['Границы вывода',data.payload.limitations],['Когда пересмотреть',data.payload.verification],['Временное окно',data.payload.horizon],['Условия прогноза',data.payload.conditions]] as [label,text]}
+    {#each [['Основания',data.payload.grounds],['Альтернативные объяснения',data.payload.alternatives],['Ограничения',data.payload.limitations],['Как проверить',data.payload.verification],['Временное окно',data.payload.horizon],['Условия прогноза',data.payload.conditions]] as [label,text]}
       {#if text}<details class="vector-disclosure"><summary>{label}</summary><p>{text}</p></details>{/if}
     {/each}
     {#if data.payload.scenarios?.length}<section><h2>Сценарии развития</h2>
@@ -53,23 +52,18 @@
     </section>{/if}
     {#if data.payload.significance}<section><h2>Практическое значение</h2><p>{data.payload.significance}</p></section>{/if}
     {#if data.payload.revisionReason}<p class="task-meta">Что изменилось · {data.payload.revisionReason}</p>{/if}
-    <nav class="library-utilities" aria-label="Основания материала">
-      {#if data.evidence.length}<a class="quiet" href="#primary">Первичные источники</a>{/if}
-      <a class="quiet" href={'/vector/research?item='+data.item.id}>Научные основания</a>
-      {#if data.versions.length>1}<a class="quiet" href="#versions">Версии</a>{/if}
-    </nav>
-    {#if data.evidence.length}<section id="primary"><h2>Первичные источники</h2>
+    {#if data.evidence.length}<details id="primary" class="reader-disclosure"><summary>Свидетельства · {data.evidence.length}</summary>
       {#each (data.item.kind==='profile' ? [...data.evidence].sort((a,b)=>(a.when ?? 0)-(b.when ?? 0)) : data.evidence) as source}
         <small>{source.role==='against'?'Противоречащее сведение':source.role==='support'?'Подтверждающее сведение':'Основание'}{source.when?' · '+new Date(source.when).toLocaleDateString('ru'):''}</small>
         {#if source.href}<a href={source.href}>{source.title}</a>{/if}
         {#if source.quote}<blockquote>{source.quote}</blockquote>{/if}
       {/each}
-    </section>{/if}
-    {#if data.versions.length>1}<section id="versions"><h2>Версии</h2>
+    </details>{/if}
+    {#if data.versions.length>1}<details id="versions" class="reader-disclosure"><summary>История версий · {data.versions.length}</summary>
       {#each data.versions as version}
         {#if !version.scrubbed}<a class="quiet" aria-current={version.id===data.selected?'page':undefined} href={'?version='+version.id}>{new Date(version.at).toLocaleString('ru')}</a>{/if}
       {/each}
-    </section>{/if}
+    </details>{/if}
     {#if data.assessments.length}<section><h2>Сверка с событиями</h2>
       {#each data.assessments as assessment}
         <a href={'/vector/item/'+assessment.item_id+'?version='+assessment.version_id}>
@@ -77,11 +71,12 @@
         </a>
       {/each}
     </section>{/if}
+    <a class="reader-research" href={'/vector/research?item='+data.item.id}><strong>Изучить вопрос</strong><small>Научные исследования и литература</small></a>
     {#each data.comments as comment}<p class="task-meta">Интерпретация владельца · {comment.body}</p>{/each}
     <nav class="library-utilities edition-actions" aria-label="Действия с материалом">
       {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy} onclick={()=>act({action:'deepen'},'Вектор продолжит исследование.')}>Углубить</button>{/if}
-      <button class="quiet" disabled={busy || data.ratings.includes('useful')} onclick={()=>act({action:'quality',version:data.selected,verdict:'useful'},'Оценка полезности сохранена.')}>Полезно</button>
-      <button class="quiet" disabled={busy || data.ratings.includes('incorrect')} onclick={()=>act({action:'quality',version:data.selected,verdict:'incorrect'},'Оценка точности сохранена.')}>Неточно</button>
+      <button class="quiet reader-feedback" aria-pressed={data.ratings.includes('useful')} disabled={busy || data.ratings.includes('useful')} onclick={()=>act({action:'quality',version:data.selected,verdict:'useful'},'Оценка полезности сохранена.')}>Полезно</button>
+      <button class="quiet reader-feedback" aria-pressed={data.ratings.includes('incorrect')} disabled={busy || data.ratings.includes('incorrect')} onclick={()=>act({action:'quality',version:data.selected,verdict:'incorrect'},'Оценка точности сохранена.')}>Ошибка</button>
       <button class="quiet" disabled={busy} onclick={()=>editing=!editing}>Обратная связь</button>
       {#if data.item.kind!=='profile'}<button class="quiet" disabled={busy || data.item.state==='accounted'} onclick={()=>act({action:'feedback',value:'accounted'},'',true)}>Учтено</button>{/if}
     </nav>
@@ -95,7 +90,17 @@
   {/if}
 </article>
 <style>
-.edition-reader{max-width:44rem;margin:auto;overflow-wrap:anywhere}.edition-reader h1{line-height:1.2;font-size:clamp(1.35rem,4.8vw,2rem)}
+.edition-reader{max-width:44rem;margin:auto;overflow-wrap:anywhere}.edition-reader h1{line-height:1.2;font-size:clamp(1.65rem,6.2vw,2.4rem);font-weight:680;letter-spacing:-.025em;margin-block:12px 20px}
 .edition-reader section{margin-block:1.55rem}.edition-reader p,.edition-reader blockquote{line-height:1.63;white-space:pre-wrap}
 .edition-reader small{color:#aaa}.edition-subject{font-weight:680}.edition-actions{margin-top:1.5rem}
+
+.edition-reader .reader-disclosure,.edition-reader :global(.vector-disclosure){border:0;border-top:1px solid #252525;margin-block:12px;padding:4px 0}
+.reader-disclosure summary,.edition-reader :global(.vector-disclosure summary){cursor:pointer;min-height:48px;align-content:center;font-weight:600}
+.reader-disclosure small{display:block;margin-top:12px}
+.reader-disclosure a{display:block;min-height:32px;color:#E7DCC6}
+.reader-disclosure blockquote{margin:8px 0 18px;padding-left:14px;border-left:2px solid #62563d;color:#bbb}
+.reader-research{display:grid;gap:4px;border-block:1px solid #252525;padding:18px 0;margin-block:20px;color:#E7DCC6}
+.reader-research small{font-size:.82rem;color:#999}
+.edition-actions .quiet{min-height:48px;border-radius:999px}
+.reader-feedback[aria-pressed=true]{border-color:#BAA578;color:#E7DCC6}
 </style>
