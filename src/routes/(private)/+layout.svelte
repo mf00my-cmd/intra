@@ -4,13 +4,14 @@
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
   import BrandHorizon from '../../lib/components/BrandHorizon.svelte';
-  
+  import TopicTree from '../../lib/components/TopicTree.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaults, preferences, savePreferences } from '../../lib/preferences';
   import type { LayoutProps } from './$types';
   let { children, data }: LayoutProps = $props();
   let home = $derived(page.url.pathname === '/');
   let visited = $state(false);
+  let topicNavigation = $derived(page.data.topicNavigation);
   let menu = $state<HTMLDialogElement>();
   let locking = $state(false);
   function lock() { locking = true; clearDrafts(); }
@@ -69,7 +70,7 @@
           <a class="menu-link" href="/vector?tab=settings"><Icon name="vector" size={17} /> Настройки Вектора</a>
           <a class="menu-link" href="/vector?tab=diagnostics"><Icon name="other" size={17} /> Диагностика</a>
         {:else}
-        <a class="menu-link" href="/search"><Icon name="search" size={17} /> Поиск записей</a>
+        {#if !topicNavigation && page.url.pathname !== '/notes'}<a class="menu-link" href="/search"><Icon name="search" size={17} /> Поиск записей</a>{/if}
         <a class="menu-link" href="/pinned"><Icon name="pin" size={17} /> Закреплённое</a>
         <a class="menu-link" href="/archive"><Icon name="archive" size={17} /> Архив</a>
         <a class="menu-link" href="/hidden"><Icon name="eyeOff" size={17} /> Скрытое</a>
@@ -90,8 +91,24 @@
     </dialog>
   </header>
 
-  <main class="workspace">{@render children()}</main>
+  <main class="workspace">
+    {#if topicNavigation || page.url.pathname === '/notes'}
+      <nav class="topic-tools" aria-label="Инструменты заметок">
+        <a class="icon-button topic-search" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'} aria-label={page.data.topic ? 'Поиск в теме' : 'Поиск'}><Icon name="search" /></a>
+        {#if topicNavigation}
+          <TopicTree drawer current={topicNavigation.current} path={topicNavigation.path} sections={topicNavigation.sections} />
+        {/if}
+      </nav>
+    {/if}
+    {@render children()}
+  </main>
 
 
 </div>
 {/if}
+
+<style>
+  .topic-tools {display:flex;align-items:center;gap:16px;margin-bottom:16px;}
+  .topic-search {width:48px;height:48px;flex-shrink:0;}
+  .top .icon-button {width:48px;height:48px;}
+</style>
