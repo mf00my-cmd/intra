@@ -49,14 +49,13 @@
 
 {#if !locking}
 <div class="shell" class:home-shell={home} class:entry-shell={entryRoute}>
-  {#if !entryRoute}<header class="top">
+  {#if !entryRoute}<header class="top" class:inner-top={!home}>
     {#if home}
       <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
     {:else}
-      <div class="top-leading"><button type="button" class="icon-button" aria-label="На шаг назад" onclick={goBack}><Icon name="back" size={17} /></button></div>
-      <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a>
+      <div class="identity-row"><a class="identity-wordmark internal-brand" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span></a></div>
+      <nav class="section-nav-row" aria-label="Навигация раздела"><button type="button" class="icon-button" aria-label="На шаг назад" onclick={goBack}><Icon name="back" size={17} /></button></nav>
     {/if}
-    <div aria-hidden="true"></div>
   </header>{/if}
   {#if !entryRoute}
     <div class="global-menu-actions">
@@ -122,4 +121,5 @@
   .topic-tools {display:flex;align-items:center;gap:16px;margin-bottom:16px;}
   .topic-search {width:48px;height:48px;flex-shrink:0;}
   .top .icon-button {width:48px;height:48px;}
+  .section-nav-row {display:flex;align-items:center;min-height:48px;margin-top:8px;}
 </style>

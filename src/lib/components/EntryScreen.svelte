@@ -301,13 +301,15 @@
 <svelte:head><title>INTRA · {entryTitle(data.entry)}</title></svelte:head>
 <div class="entry-screen" class:writing-entry={editing} class:reading-entry={!editing}>
   <header class="entry-top" aria-label="Навигация записи">
+    <div class="identity-row"><a class="identity-wordmark" href="/" aria-label="INTRA — главная">INTRA</a></div>
+    <nav class="entry-nav-row" aria-label="Действия записи">
     <div class="entry-nav-side entry-nav-left">
       <a class="icon-button entry-back" href={back} aria-label={editing ? 'На шаг назад' : data.entry.state === 'archive' ? 'Архив' : data.entry.state === 'trash' ? 'Корзина' : section?.id === 'notes' ? 'Записи без темы' : section?.name ?? 'Главная'} title="На шаг назад"><Icon name="back" size={17} /></a>
     </div>
-    <a class="entry-wordmark" href="/" aria-label="INTRA — главная">INTRA</a>
     <div class="entry-nav-side entry-nav-right">
       {#if editing && !conflict}<button class="entry-done" type="button" disabled={saving || uploading || polishing || voiceActive} onclick={finishEditing}>Готово</button>{/if}
     </div>
+    </nav>
   </header>
 
   {#if editing}
@@ -439,11 +441,11 @@
 {/if}
 
 <style>
-.entry-top {display:flex;flex-flow:row nowrap;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;height:72px;min-height:72px;width:100%;border-bottom:1px solid var(--line);margin:0 0 20px;padding:0;}
+.entry-top {display:block;width:100%;margin:0 0 16px;padding:0;}
+.entry-nav-row {display:flex;flex-flow:row nowrap;align-items:center;justify-content:space-between;min-height:48px;margin-top:8px;}
 .entry-nav-side {display:flex;flex:1 1 0;min-width:0;align-items:center;height:48px;}
 .entry-nav-left {justify-content:flex-start;}
 .entry-nav-right {justify-content:flex-end;}
-.entry-wordmark {display:flex;flex:0 0 auto;align-items:center;justify-content:center;height:48px;color:#fff;font-size:24px;font-weight:750;letter-spacing:0;line-height:1;white-space:nowrap;text-decoration:none;}
 .entry-back {flex:0 0 48px;width:48px;height:48px;}
 .entry-done {display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-height:48px;margin:0;padding:0 8px;color:#E7DCC6;background:none;border:0;font:inherit;font-size:.9rem;font-weight:600;white-space:nowrap;}
 .entry-done:disabled {opacity:.5;}

@@ -22,28 +22,36 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(dir, name + '.png'), scale: 'css' });
 }
 
+async function identityHeader(page: Page, header: Locator, width: number) {
+  const identity=header.locator('.identity-row');
+  await expect(identity).toHaveCount(1);
+  await expect(identity.locator(':scope > *')).toHaveCount(1);
+  await expect(identity.getByRole('button')).toHaveCount(0);
+  const brand=identity.getByRole('link',{name:'INTRA — главная',exact:true});
+  await expect(brand).toHaveCount(1);
+  await expect(page.getByRole('link',{name:'INTRA — главная',exact:true})).toHaveCount(1);
+  const b=(await brand.boundingBox())!, i=(await identity.boundingBox())!;
+  expect(Math.abs(b.x+b.width/2-width/2)).toBeLessThan(2);
+  expect(Math.abs(b.y+b.height/2-i.y-i.height/2)).toBeLessThan(2);
+  return i;
+}
+
 async function entryHeader(page: Page, editing: boolean, width: number) {
   const header=page.locator('header.entry-top');
   await expect(header).toHaveCount(1);
-  await expect(header).toHaveCSS('display','flex');
-  await expect(header).toHaveCSS('flex-wrap','nowrap');
-  await expect(header).toHaveCSS('height','72px');
-  await expect(header.locator(':scope > *')).toHaveCount(3);
-  const brand=header.getByRole('link',{name:'INTRA — главная',exact:true});
-  const back=header.locator('.entry-back');
-  const done=header.getByRole('button',{name:'Готово',exact:true});
-  await expect(brand).toHaveCount(1);
+  const i=await identityHeader(page,header,width);
+  const nav=header.locator('.entry-nav-row');
+  await expect(nav).toHaveCSS('display','flex');
+  await expect(nav).toHaveCSS('flex-wrap','nowrap');
+  const back=nav.locator('.entry-back');
+  const done=nav.getByRole('button',{name:'Готово',exact:true});
   await expect(back).toHaveCount(1);
   await expect(done).toHaveCount(editing?1:0);
   await expect(header.getByRole('button')).toHaveCount(editing?1:0);
-  const h=(await header.boundingBox())!, b=(await brand.boundingBox())!, a=(await back.boundingBox())!;
-  const cx=(r:{x:number;width:number})=>r.x+r.width/2;
-  const cy=(r:{y:number;height:number})=>r.y+r.height/2;
-  expect(Math.abs(cx(b)-width/2)).toBeLessThan(2);
-  expect(Math.abs(cy(a)-cy(b))).toBeLessThan(2);
-  expect(Math.abs(cy(h)-cy(b))).toBeLessThan(2);
-  expect(a.x+a.width).toBeLessThanOrEqual(b.x);
-  if(editing){const d=(await done.boundingBox())!;expect(Math.abs(cy(d)-cy(b))).toBeLessThan(2);expect(d.x).toBeGreaterThanOrEqual(b.x+b.width);expect(d.x+d.width).toBeLessThanOrEqual(h.x+h.width+1);}
+  const n=(await nav.boundingBox())!, a=(await back.boundingBox())!;
+  expect(n.y).toBeGreaterThanOrEqual(i.y+i.height);
+  expect(a.y).toBeGreaterThanOrEqual(i.y+i.height);
+  if(editing){const d=(await done.boundingBox())!;expect(d.y).toBeGreaterThanOrEqual(i.y+i.height);expect(Math.abs(a.y+a.height/2-d.y-d.height/2)).toBeLessThan(2);expect(d.x).toBeGreaterThan(a.x+a.width);}
   if(width===393 && process.env.INTRA_SCREENSHOTS){
     mkdirSync(process.env.INTRA_SCREENSHOTS,{recursive:true});
     await page.evaluate(()=>document.fonts.ready);
@@ -97,6 +105,9 @@ for (const width of [360, 393, 412]) {
     await page.getByRole('link', { name: new RegExp('Полка ' + width) }).click();
     await expect(page).toHaveURL(originForTest + subtopicPath);
     const header = page.getByRole('banner');
+    const identity=await identityHeader(page,header,width);
+    const back=(await header.getByRole('button',{name:'На шаг назад'}).boundingBox())!;
+    expect(back.y).toBeGreaterThanOrEqual(identity.y+identity.height);
     await expect(page.getByRole('navigation', { name: 'Инструменты заметок' }).getByRole('link', { name: 'Поиск в теме' })).toHaveCount(1);
     await expect(page.getByRole('link', { name: /Поиск/ })).toHaveCount(1);
     const wordmark = await header.getByRole('link', { name: 'INTRA — главная' }).boundingBox();
