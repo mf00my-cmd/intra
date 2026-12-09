@@ -503,3 +503,37 @@ input:focus, textarea:focus, select:focus { outline: none; box-shadow: none; bor
 .vector-preferences input[type=checkbox], .vector-consent input[type=checkbox] {
   flex:0 0 auto; inline-size:1.1rem; block-size:1.1rem; min-height:0; margin:.2rem 0 0; padding:0;
 }
+
+/* Isolated approved home: preserve internal navigation and editor geometry. */
+.shell.home-shell {width:min(100% - 32px,860px);}
+.shell.home-shell .workspace {padding:0;}
+.home-shell .top {height:64px;border:0;}
+.home-shell .top-actions .menu-button {width:48px;height:48px;border-radius:50%;border:1px solid #252525;background:#0d0d0d;color:#888;}
+.home-shell .top-actions .menu-button svg {width:18px;height:18px;}
+/* INTRA compact anchored choice popover — owner-approved reference. */
+dialog.intra-choice-popover {
+  box-sizing:border-box; position:fixed; inset:auto; margin:0;
+  width:248px; max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px);
+  padding:6px; overflow:visible; border:1px solid #353535; border-radius:15px;
+  background:#0d0d0d; color:#f4f4f4; box-shadow:0 12px 32px #0009;
+}
+.intra-choice-popover::backdrop {background:transparent;}
+.intra-choice-popover::before {
+  content:""; position:absolute; width:10px; height:10px;
+  left:calc(var(--choice-pointer, 85%) - 5px); top:-6px;
+  transform:rotate(45deg); background:#0d0d0d; border-top:1px solid #353535; border-left:1px solid #353535; pointer-events:none;
+}
+.intra-choice-popover.above::before {top:auto;bottom:-6px;transform:rotate(225deg);}
+.intra-choice-list {display:grid;gap:2px;position:relative;max-height:calc(100dvh - 38px);overflow:auto;}
+.intra-choice-list > button {
+  display:flex;align-items:center;justify-content:space-between;gap:7px;
+  width:100%;min-height:44px;padding:8px 11px;border:1px solid transparent;border-radius:11px;
+  background:transparent;color:#f1f1f1;text-align:left;font:inherit;font-size:14px;line-height:1.35;font-weight:400;
+}
+.intra-choice-list > button[aria-pressed=true] {background:#1c1a17;border-color:#302b23;}
+.intra-choice-indicator {display:grid;place-items:center;width:18px;flex:none;color:#baa578;}
+.intra-choice-trigger[aria-expanded=true] {background:#252525;color:#f4f4f4;border-radius:12px;}
+.intra-choice-popover:focus {outline:none;}
+.intra-choice-popover button:focus-visible {outline:1px solid #baa578;outline-offset:-2px;}
+@media (hover:hover) {.intra-choice-list > button:not([aria-pressed=true]):hover {background:#191919;}}
+

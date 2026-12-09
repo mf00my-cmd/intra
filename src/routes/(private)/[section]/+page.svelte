@@ -107,7 +107,10 @@
   </div>
 {/if}
 
-{#if data.topic && data.section}<ContextExchange kind="section" id={data.section.id} />{/if}
+{#if data.topic && data.section}
+  <TopicTree current={data.section} path={data.path} sections={data.sections} root={data.section.id} />
+  <ContextExchange kind="section" id={data.section.id} />
+{/if}
 {#if data.state === 'trash' && data.trashCount}
   <button class="quiet danger-action" onclick={() => { clearError = ''; clearDialog?.showModal(); }}><Icon name="trash" size={17} />Очистить всё</button>
   <dialog class="context-sheet" aria-label="Очистить корзину" bind:this={clearDialog}>
@@ -192,7 +195,7 @@
 {/if}
 
 {#if data.includedTasks.length}<section class="library-block"><h2>Задачи</h2><TaskList items={data.includedTasks} /></section>{/if}
-{#if data.included.length}
+{#if data.included.length && !data.topic}
   <ul class="entry-list included-sections" aria-label="Включённые темы">
     {#each data.included as item (item.id)}
       <li><a class="entry-link" href={item.href}><Icon name="link" size={16} /><strong>{item.title}</strong></a></li>
