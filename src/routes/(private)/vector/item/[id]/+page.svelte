@@ -52,7 +52,6 @@
 
 <svelte:head><title>INTRA · {data.item.title}</title></svelte:head>
 {#if data.item.origin==='ai'}<EditionReader {data} />{:else}
-<a class="back" href={data.item.kind==='profile'?'/vector?tab=profiles':data.item.kind==='direction'?'/vector?tab=directions':'/vector'}><Icon name="back" size={18} />Вектор</a>
 <div class="vector-header library-heading">
   <h1>{data.payload.title ?? data.item.title}</h1>
   {#if !data.item.merged_into}<Connections object={{kind:'vector',id:data.item.id}} text />{/if}
@@ -67,12 +66,11 @@
   {#if data.item.review || data.changed}<p class="task-meta">Нужен пересмотр: состояние источников изменилось.</p>{/if}
   {#if data.payload.truncated}<p class="task-meta">Анализ использовал неполный контекст.</p>{/if}
   {#if data.payload.revisionReason}<p class="task-meta">Что изменилось · {data.payload.revisionReason}</p>{/if}
-  <div class="library-utilities"><a class="quiet" href={'/vector/research?item='+data.item.id}>Углубить</a>
-    {#if data.item.kind==='profile'}<a class="quiet" href={'/vector/research?item='+data.item.id}>Исследования профиля</a>{/if}</div>
+  <div class="library-utilities"><a class="quiet" href={'/vector/research?item='+data.item.id}>Изучить вопрос</a></div>
   <ContextExchange kind="vector" id={data.item.id} />
   {#if data.payload.origin}<p class="task-meta">Характер сведения · {originLabels[data.payload.origin]}</p>{/if}
   {#if data.payload.occurred}<p class="task-meta">Время события · {data.payload.occurred}</p>{/if}
-  <section class="library-block"><h2>{data.item.kind==='profile'?'Общая картина':'Содержание'}</h2>
+  <section class="library-block">
     {#if data.payload.narrative || data.payload.summary}<p class="vector-summary">{data.payload.narrative || data.payload.summary}</p>{:else}<p class="library-empty">Описание пока не добавлено.</p>{/if}
     {#if data.payload.strength}<p>Обоснованность · {strength[data.payload.strength]}</p>{/if}
     {#if data.payload.relation}<p>{relation[data.payload.relation]}</p>{/if}
@@ -107,10 +105,9 @@
   {#if data.item.kind==='profile' && !data.item.merged_into}
     {#each groups as [name,kinds] (name)}
       {@const linked = data.profileItems.filter((item) => (kinds as readonly string[]).includes(item.category))}
-      <details class="vector-disclosure"><summary>{name} · {linked.length}</summary>
-        {#each linked as item (item.kind+item.id+item.relation)}<a class="material-result" href={item.href}>{item.title}</a>
-        {:else}<p class="library-empty">Связей в этой группе пока нет.</p>{/each}
-      </details>
+      {#if linked.length}<details class="vector-disclosure"><summary>{name} · {linked.length}</summary>
+        {#each linked as item (item.kind+item.id+item.relation)}<a class="material-result" href={item.href}>{item.title}</a>{/each}
+      </details>{/if}
     {/each}
   {/if}
   {#if data.related.length}<section class="library-block"><h2>Связи</h2>
