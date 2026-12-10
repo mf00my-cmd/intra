@@ -6,7 +6,8 @@ import { transaction } from '../../../../scripts/database.mjs';
 export const roles = ['extract','analyse','critique','research'] as const;
 export type Role = typeof roles[number] | 'probe' | 'embedding';
 export type Usage = { input:number; output:number };
-export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal; depth?:'low'|'medium'|'high'; recovery?:boolean };
+export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+export type ProviderRequest = { system:string; data:unknown; role:Role; model:string; maxOutput:number; signal?:AbortSignal; recovery?:boolean };
 export interface AiProvider { complete(request:ProviderRequest):Promise<{content:unknown;usage?:Usage;issue?:'truncated'|'response'}> }
 export class VectorFault extends Error {
   constructor(public code:string,public retryable=false,public delay=0,
@@ -38,6 +39,16 @@ const permittedModel = (value:string|undefined) => Boolean(value && /^[a-zA-Z0-9
 const yandexHost = 'ai.api.cloud.yandex.net';
 const yandexFolder = (model:string) => /^gpt:\/\/([a-z0-9-]+)\//i.exec(model)?.[1];
 const effort = z.enum(['none','minimal','low','medium','high','xhigh']);
+const effortOrder:Effort[] = ['none','minimal','low','medium','high','xhigh'];
+// Глубина одна на конвейер и задаётся владельцем. Этапы её не переопределяют:
+// иначе стоимость и качество менялись бы от этапа к этапу без явного решения.
+// Повтор после ошибки формата — исправление структуры, а не новое рассуждение.
+export function effectiveEffort(config:{reasoningEffort?:Effort},recovery=false):Effort|undefined {
+  const chosen = config.reasoningEffort;
+  if (!chosen) return undefined;
+  if (!recovery || chosen==='none') return chosen;
+  return effortOrder.indexOf(chosen)<=effortOrder.indexOf('low') ? chosen : 'low';
+}
 
 export function providerSettings() {
   const endpoint = process.env.INTRA_VECTOR_ENDPOINT?.trim();
@@ -114,8 +125,10 @@ export function compatibleProvider(config:Configuration):AiProvider {
         headers.set('OpenAI-Project',folder);
         headers.set('x-data-logging-enabled','false');
       }
-      const generation = config.yandex || config.reasoningEffort
-        ? {max_completion_tokens:request.maxOutput,reasoning_effort:request.recovery && config.reasoningEffort ? 'low' : process.env.INTRA_VECTOR_ADAPTIVE_REASONING==='1' && config.reasoningEffort ? request.depth ?? config.reasoningEffort : config.reasoningEffort}
+      // Глубина одна: выбор владельца, без переопределения этапом.
+      const effort = effectiveEffort(config,Boolean(request.recovery));
+      const generation = config.yandex || effort
+        ? {max_completion_tokens:request.maxOutput,...(effort ? {reasoning_effort:effort} : {})}
         : {temperature:0,max_tokens:request.maxOutput};
       const result = await fetch(config.target,{method:'POST',redirect:'error',signal,headers,
         body:JSON.stringify({model:request.model,...generation,

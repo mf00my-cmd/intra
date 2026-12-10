@@ -51,7 +51,7 @@ test('архивный синтез хранит профиль и прогно�
     const slots:number[]=[];
     const diagnostics:Parameters<NonNullable<Parameters<typeof processVectorJob>[2]>>[0][]=[];
     const diagnose=(event:typeof diagnostics[number])=>diagnostics.push(event);
-    if (live) process.env.INTRA_VECTOR_ADAPTIVE_REASONING='1';
+    if (live) expect(providerSettings().reasoningEffort).toBeTruthy();
     const publish={novelty:3,significance:3,timeliness:3,evidence:3,actionability:3};
     const provider:AiProvider={async complete({role,data}) {
       const input=data as {sources:{key:string;content:string}[];question?:string;memory?:{id:string;kind:string;title:string;sections?:unknown[]}[];proposed?:{kind:string}[];priorForecasts?:{version:number}[]};

@@ -160,7 +160,7 @@ export async function processResearch(injected?:AiProvider,search=searchScience,
             if (!settings().external || (preview && job.item_id && job.item_version &&
               JSON.stringify(preview)!==JSON.stringify(allowedContext(job.item_id,job.item_version)))) throw new VectorFault('context');
           };
-        const raw=await meteredCall(config,provider,{role:'research',model:config.models.research,depth:'high',
+        const raw=await meteredCall(config,provider,{role:'research',model:config.models.research,
           maxOutput:config.output,system,data:data()},null,before);
         const parsed=resultSchema.safeParse(raw);
         if (!parsed.success || parsed.data.sources.some((source)=>!selected[source.index-1]) ||

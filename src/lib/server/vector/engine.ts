@@ -15,7 +15,7 @@ import { scheduleAutonomy } from './autonomy';
 import { nextSynthesis, synthesisMemory } from './synthesis';
 import { priorUnderstanding,offerQuestion,worthPublishing,type Value } from './initiatives';
 import { checkpointHash, packetInputHash, readCheckpoint, writeCheckpoint } from './checkpoints';
-import { compatibleProvider, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
+import { compatibleProvider, effectiveEffort, meteredCall, providerSettings, VectorFault, type AiProvider, type Role } from './provider';
 
 const evidenceSchema = z.object({key:z.string().regex(/^S\d{1,2}$/),quote:z.string().trim().min(2).max(280),
   role:z.enum(['basis','support','against']).default('basis')}).strict();
@@ -482,7 +482,9 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
     const prior = fit(priorCandidates,(items)=>({...supplied,observations:[],priorUnderstanding:items,...(memory.length ? {memory} : {})}),
       prompt('analyse'),config.inputBytes-(seed ? 1600 : 500));
     const reviewForecasts = prior.filter((item)=>item.kind==='forecast');
-    const outputLimits = {extract:850,analyse:2400,critique:1150};
+    const outputLimits = {extract:1200,analyse:3000,critique:1600};
+    // Глубина одна на конвейер. В хеш входит фактическая, чтобы смена уровня не делила кэш.
+    const reasoningEffort = effectiveEffort(config,false);
     async function structured<S extends z.ZodType>(
       schema:S,role:keyof typeof outputLimits,data:unknown,
       valid:(result:z.output<S>)=>boolean = ()=>true, packetId='input', packetDependencies: typeof dependencyMap extends Map<string,infer D> ? D[] : never = [...dependencyMap.values()]
@@ -493,7 +495,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       const checkpointKey = {jobId:job.id,stage:role,packetId,formatVersion:1,
         inputHash:packetInputHash({role,data,prompt:prompt(role),model:config.models[role],
           endpoint:String(config.target),output:Math.min(config.output,outputLimits[role]),
-          reasoning:config.reasoningEffort,dependencies:checkpointDependencies})};
+          reasoning:reasoningEffort,dependencies:checkpointDependencies})};
       check();
       const saved = readCheckpoint(checkpointKey);
       if (saved) {
@@ -505,8 +507,7 @@ export async function processVectorJob(injected?:AiProvider,now=Date.now(),obser
       for(let attempt=0;attempt<(config.controlled ? 1 : 2);attempt++) {
         const system=prompt(role)+(attempt ? ' Повтори в точном формате. Сократи формулировки и число результатов анализа. Для critique нужны все индексы.'+correction : '');
         try {
-          const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,
-            depth:attempt || role!=='analyse' ? 'low' : 'medium',maxOutput:Math.min(config.output,outputLimits[role]),signal:controller.signal},job.id,check);
+          const content=await meteredCall(config,provider,{role,model:config.models[role],data,system,recovery:attempt===1,maxOutput:Math.min(config.output,outputLimits[role]),signal:controller.signal},job.id,check);
           const parsed=schema.safeParse(content);
           if(parsed.success && valid(parsed.data)) {
             transaction(db(),()=>{
