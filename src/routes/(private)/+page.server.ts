@@ -22,7 +22,8 @@ const relative = (at: number | null): string | null => {
 
 export const load: PageServerLoad = ({ depends, cookies }) => {
   depends('intra:home-attention');
-  const notes = withTopicMetrics(sectionsList(true)).find(item => item.id === 'notes');
+  const sections = withTopicMetrics(sectionsList(true));
+  const notes = sections.find(item => item.id === 'notes');
   const zone = taskTimezone(cookies.get('intra-task-zone'));
   const day = dayInZone(Date.now(), zone);
   const materials = db().prepare("SELECT count(*) AS n FROM material WHERE state='active'").get();
@@ -46,8 +47,11 @@ export const load: PageServerLoad = ({ depends, cookies }) => {
 
   let thought: { kind: string; title: string; summary: string; at: string } | null = null;
   if (row && !row.scrubbed) {
-    const payload = JSON.parse(row.payload) as { summary?: string; narrative?: string; significance?: string };
-    const text = (payload.summary || payload.significance || payload.narrative || '').trim();
+    // Повреждённый payload не должен ронять главную — показываем честное пустое состояние.
+    let payload: { summary?: unknown; narrative?: unknown; significance?: unknown } = {};
+    try { payload = JSON.parse(row.payload) ?? {}; } catch { payload = {}; }
+    const pick = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+    const text = pick(payload.summary) || pick(payload.significance) || pick(payload.narrative);
     thought = {
       kind: kindLabels[row.kind as typeof vectorKinds[number]] ?? 'Мысль',
       title: row.title.trim() || 'Без заголовка',
@@ -58,6 +62,16 @@ export const load: PageServerLoad = ({ depends, cookies }) => {
   const total = db().prepare(
     "SELECT count(*) AS n FROM vector_item WHERE merged_into IS NULL AND publication=1 AND kind NOT IN ('profile','direction')"
   ).get() as { n: number } | undefined;
+
+  // Единственный источник состава — БД: скрытый или удалённый раздел исчезает
+  // с главной и не оставляет битую ссылку. Подписи главной утверждены владельцем
+  // («Заметки», «Календарь»), поэтому отличаются от названий каталога.
+  const homeLabels: Record<string, string> = { notes: 'Заметки', tasks: 'Календарь', materials: 'Материалы' };
+  const homeOrder = ['notes', 'tasks', 'materials'];
+  const roots = homeOrder.flatMap((id) => {
+    const section = sections.find((item) => item.id === id);
+    return section ? [{ id, href: '/' + id, name: homeLabels[id], icon: section.icon }] : [];
+  });
 
   return {
   counts: { topics: notes?.topic_count ?? null, notes: notes?.note_count ?? null,
@@ -72,11 +86,6 @@ export const load: PageServerLoad = ({ depends, cookies }) => {
     thought,
     total: Number(total?.n ?? 0)
   },
-  roots: [
-    { id: 'notes', href: '/notes', name: 'Заметки', icon: 'notes' },
-    { id: 'tasks', href: '/tasks', name: 'Календарь', icon: 'tasks' },
-    { id: 'materials', href: '/materials', name: 'Материалы', icon: 'materials' },
-    { id: 'vector', href: '/vector', name: 'Вектор', icon: 'vector' }
-  ]
+  roots: [...roots, { id: 'vector', href: '/vector', name: 'Вектор', icon: 'vector' }]
   };
 };
