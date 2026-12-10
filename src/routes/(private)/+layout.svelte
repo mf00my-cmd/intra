@@ -59,7 +59,6 @@
     }}>
       <div class="menu-panel">
         <button class="quiet" type="button" onclick={() => menu?.close()}>Закрыть</button>
-        <a class="menu-link" href="/search"><Icon name="search" size={17} /> Поиск</a>
         <a class="menu-link" href="/pinned"><Icon name="pin" size={17} /> Закреплённое</a>
         <a class="menu-link" href="/archive"><Icon name="archive" size={17} /> Архив</a>
         <a class="menu-link" href="/hidden"><Icon name="eyeOff" size={17} /> Скрытое</a>
