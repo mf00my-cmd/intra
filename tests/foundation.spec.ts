@@ -49,18 +49,33 @@ test('неверный пароль, заставка после входа и �
   await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
 
-  const cards = page.locator('.section-card');
-  await expect(cards).toHaveCount(4);
-  const a = await cards.nth(0).boundingBox();
-  const b = await cards.nth(1).boundingBox();
-  const c = await cards.nth(2).boundingBox();
-  expect(a?.y).toBe(b?.y);
-  expect(a?.x).toBe(c?.x);
-  expect(a!.y).toBeLessThan(c!.y);
-  for (const label of ['Темы', 'Задачи', 'Материалы', 'Вектор', 'Архив']) {
+  const modules = page.getByRole('navigation', { name: 'Разделы', exact: true });
+  const items = modules.locator('.dock-item');
+  await expect(modules.getByRole('link')).toHaveCount(3);
+  await expect(items).toHaveCount(3);
+  for (const label of ['Заметки', 'Календарь', 'Материалы']) {
+    await expect(modules.getByRole('link', { name: label, exact: true })).toBeVisible();
+  }
+  const boxes = await items.evaluateAll((elements) => elements.map((element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.x, y: box.y, w: box.width, h: box.height };
+  }));
+  const [a, b, c] = boxes;
+  expect(a.y).toBeLessThan(b.y);
+  expect(b.y).toBeLessThan(c.y);
+  for (const box of [a, b, c]) {
+    expect(Math.abs(box.x - a.x)).toBeLessThan(1);
+    expect(Math.abs(box.w - a.w)).toBeLessThan(1);
+    // Зона большого пальца: цель не меньше 44px по высоте.
+    expect(box.h).toBeGreaterThanOrEqual(44);
+  }
+  for (const label of ['Заметки', 'Календарь', 'Материалы', 'Вектор', 'Архив']) {
     if (label === 'Архив') await page.getByRole('button', { name: 'Меню' }).click();
-    await page.getByRole('link', { name: new RegExp('^' + label) }).click();
-    if (label === 'Задачи') await expect(page.getByRole('navigation', { name: 'Вид календаря' })).toBeVisible();
+    if (label === 'Вектор') await page.locator('.vector').click();
+    else await page.getByRole('link', { name: new RegExp('^' + label) }).click();
+    if (label === 'Календарь') await expect(page.getByRole('navigation', { name: 'Вид календаря' })).toBeVisible();
+    else if (label === 'Заметки') await expect(page.getByRole('navigation', { name: 'Каталог тем' })).toBeVisible();
+    else if (label === 'Вектор') await expect(page.getByRole('heading', { name: 'Вектор' })).toBeVisible();
     else await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
     if (label === 'Архив') await expect(page.getByRole('navigation', { name: 'Хранилище' })).toBeVisible();
     await page.getByRole('link', { name: 'Главная', exact: true }).click();

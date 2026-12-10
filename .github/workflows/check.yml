@@ -26,6 +26,18 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm test
+        env:
+          INTRA_SCREENSHOTS: ${{ github.workspace }}/visual-review/general
+          INTRA_EDITION_SCREENS: ${{ github.workspace }}/visual-review/edition
+          INTRA_PROFILE_SCREENS: ${{ github.workspace }}/visual-review/profile
+      - name: Save synthetic mobile UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-visual-review
+          path: visual-review/**/*.png
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify isolated acceptance image
         run: |
           bash -n deploy/acceptance

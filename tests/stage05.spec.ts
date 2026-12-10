@@ -17,20 +17,37 @@ async function enter(request:APIRequestContext) {
   };
 }
 
-test('сигил Затмение сохраняет геометрию и размеры плитки', async ({page}) => {
-  await page.setViewportSize({width:393,height:820});
+test('главная: знак, Вектор в центре и три раздела под большой палец', async ({page}) => {
   await enter(page.request);
-  await page.goto('/');
-  const tile = page.getByRole('link',{name:'Вектор',exact:true});
-  const svg = tile.locator('svg');
-  await expect(svg).toHaveAttribute('viewBox','0 0 120 120');
-  await expect(svg).toHaveAttribute('width','29');
-  await expect(svg.locator('path[d="M60 41 V45"]')).toHaveCount(16);
-  await expect(svg.locator('circle[cx="60"][cy="15"][r="1.6"]')).toHaveCount(5);
-  await expect(svg.locator('path[d="M60 102 L35.3 26 L99.9 47 L20.1 47 L84.7 26Z"]')).toHaveCount(1);
-  const fill = await svg.locator('circle[cy="25"]').evaluate((shape) => getComputedStyle(shape).fill);
-  expect(fill).toBe(await tile.evaluate((element) => getComputedStyle(element).backgroundColor));
-  if (process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-eclipse.png'),scale:'css'});
+  for (const width of [360,393,412]) {
+    await page.setViewportSize({width,height:820});
+    await page.goto('/');
+    const nav = page.getByRole('navigation',{name:'Разделы',exact:true});
+    const vector = page.locator('.vector');
+    await expect(nav.getByRole('link')).toHaveCount(3);
+    await expect(vector).toBeVisible();
+    await expect(page.getByRole('heading',{name:'INTRA',exact:true})).toBeVisible();
+    const mark = await page.getByRole('heading',{name:'INTRA',exact:true}).boundingBox();
+    const card = await vector.boundingBox();
+    const rows = await nav.getByRole('link').evaluateAll(elements=>elements.map(element=>{const r=element.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}));
+    expect(rows).toHaveLength(3);
+    // Знак и Вектор — в середине, карточка идёт после знака, разделы — под ней.
+    expect(card!.y).toBeGreaterThan(mark!.y+mark!.height);
+    const [first,second,third] = rows;
+    expect(second.y).toBeGreaterThan(first.y);
+    expect(third.y).toBeGreaterThan(second.y);
+    expect(first.y).toBeGreaterThan(card!.y+card!.height);
+    for(const row of rows){
+      expect(Math.abs(row.x-first.x)).toBeLessThan(1);
+      expect(Math.abs(row.w-first.w)).toBeLessThan(1);
+      // Цель под палец: строка не ниже 44px.
+      expect(row.h).toBeGreaterThanOrEqual(44);
+    }
+    // Ничего не вылезает за экран по горизонтали и вся композиция помещается по высоте.
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    expect(third.y+third.h).toBeLessThanOrEqual(820);
+    if(width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'home-centred.png'),scale:'css'});
+  }
 });
 
 test('приватные материалы и Web Push закрыты без сессии', async ({request}) => {

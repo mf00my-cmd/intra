@@ -4,13 +4,11 @@
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
   import BrandHorizon from '../../lib/components/BrandHorizon.svelte';
-  import TopicTree from '../../lib/components/TopicTree.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaults, preferences, savePreferences } from '../../lib/preferences';
   import type { LayoutProps } from './$types';
   let { children, data }: LayoutProps = $props();
   let home = $derived(page.url.pathname === '/');
-  let topicNavigation = $derived(page.data.topicNavigation);
   let menu = $state<HTMLDialogElement>();
   let locking = $state(false);
   function lock() { locking = true; clearDrafts(); }
@@ -45,18 +43,14 @@
 <div class="shell" class:home-shell={home}>
   <header class="top">
     {#if home}
-      <button class="icon-button" disabled aria-label="Радио — в разработке"><Icon name="radio" /></button>
+      <span class="home-date">{data.dayLabel}</span>
     {:else}
-      <div class="top-leading">
-        {#if topicNavigation}
-          <TopicTree drawer current={topicNavigation.current} path={topicNavigation.path} sections={topicNavigation.sections} />
-        {/if}
-      </div>
+      <div class="top-leading"></div>
       <a class="internal-brand brand-lockup" href="/" aria-label="INTRA — главная"><span class="brand">INTRA</span><BrandHorizon compact /></a>
     {/if}
     <div class="top-actions">
-        <a class="icon-button" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'}
-          aria-label={page.data.topic ? 'Поиск в теме' : 'Поиск'}><Icon name="search" /></a>
+      <a class="icon-button" href={page.data.topic ? '/search?section=' + page.data.topic.id : '/search'}
+        aria-label={page.data.topic ? 'Поиск в теме' : 'Поиск'}><Icon name="search" /></a>
       <button class="icon-button menu-button" type="button" aria-label="Меню" aria-haspopup="dialog"
         onclick={() => menu?.showModal()}><Icon name="menu" /></button>
     </div>

@@ -59,7 +59,7 @@ export async function studyDocument(id:string,stamp:string,check:()=>void,inject
   let summary={notes:'',synthesis:String(state.synth)};
   if(fragment.trim()) {
     const processed=reviewed.safeParse(await meteredCall(config,injected ?? compatibleProvider(config),
-      {role:'research',model:config.models.research,depth:'high',maxOutput:config.output,system:prompt,data:fixture},null,check));
+      {role:'research',model:config.models.research,maxOutput:config.output,system:prompt,data:fixture},null,check));
     if(!processed.success) throw new VectorFault('response');
     summary=processed.data;
   }

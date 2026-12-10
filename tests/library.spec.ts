@@ -188,7 +188,10 @@ test('мобильный редактор, локальный черновик �
   await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   await expect(page.getByText('Дневник на побережье', { exact: true })).toHaveCount(0);
   await screenshot(page, 'home');
-  await page.getByRole('link', { name: 'Поиск', exact: true }).click();
+  await page.getByRole('button', { name: 'Меню', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Меню INTRA' }).getByRole('button', { name: 'Закрыть' }).click();
+  // Поиск живёт в шапке: меню его больше не дублирует.
+  await page.getByRole('banner').getByRole('link', { name: 'Поиск', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Что найти' }).fill('маяк');
   await page.getByRole('button', { name: 'Найти' }).click();
   await expect(page.getByRole('link', { name: /^Дневник на побережье/ })).toBeVisible();
