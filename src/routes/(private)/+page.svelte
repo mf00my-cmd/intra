@@ -1,89 +1,274 @@
 <script lang="ts">
+  // ГЛАВНАЯ — три слоя: знак, Вектор, разделы под большой палец.
+  // Шапку (дата, поиск, меню) держит приватный layout — она общая для всех страниц.
+  import '../../lib/design/tokens.css';
+  import '../../lib/design/base.css';
   import Icon from '../../lib/components/Icon.svelte';
   import type { PageProps } from './$types';
   import { onMount } from 'svelte';
   import { invalidate } from '$app/navigation';
+
   let { data }: PageProps = $props();
-  const secondary = $derived(data.roots.filter(item => item.id !== 'vector'));
-  const vector = $derived(data.roots.find(item => item.id === 'vector'));
+
+  const modules = $derived(data.roots.filter((item) => item.id !== 'vector'));
+  const vector = $derived(data.roots.find((item) => item.id === 'vector'));
   const plural = new Intl.PluralRules('ru');
-  function count(n: number | null, forms: [string,string,string]) {
-    if (n === null) return '—';
-    return n + ' ' + forms[plural.select(n) === 'one' ? 0 : plural.select(n) === 'few' ? 1 : 2];
-  }
+  const count = (n: number | null, forms: [string, string, string]) =>
+    n === null ? null : `${n} ${forms[plural.select(n) === 'one' ? 0 : plural.select(n) === 'few' ? 1 : 2]}`;
+  // Ноль не показываем: пустой счётчик — шум.
+  const shown = (value: string | null, n: number | null) => (n ? value : null);
+
+  const metrics = $derived<Record<string, string | null>>({
+    notes: shown(
+      `${count(data.counts.topics, ['тема', 'темы', 'тем'])} · ${count(data.counts.notes, ['запись', 'записи', 'записей'])}`,
+      data.counts.notes
+    ),
+    tasks: data.counts.overdue
+      ? `${count(data.counts.overdue, ['просрочена', 'просрочены', 'просрочено'])}`
+      : shown(count(data.counts.tasks, ['задача', 'задачи', 'задач']), data.counts.tasks),
+    materials: shown(count(data.counts.materials, ['объект', 'объекта', 'объектов']), data.counts.materials)
+  });
+
+  const vectorState = $derived((() => {
+    if (data.vector.questions > 0) return `Требует ответа · ${data.vector.questions}`;
+    if (data.vector.status === 'live') return data.vector.last ? `Активен · ${data.vector.last}` : 'Активен';
+    // Если мысли уже есть, «выключено» читается как противоречие.
+    return data.vector.total > 0 ? 'Приостановлен' : 'Наблюдение выключено';
+  })());
+  const attention = $derived(data.vector.questions > 0);
+
   onMount(() => {
-    const refresh = () => { if (document.visibilityState === 'visible') void invalidate('intra:home-attention'); };
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void invalidate('intra:home-attention');
+    };
     const timer = setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   });
 </script>
+
 <svelte:head><title>INTRA · Главная</title></svelte:head>
-<div class="intra-home">
-  <div class="home-identity">
-    <h1 class="brand-title">INTRA</h1>
-    <div class="planet-window" aria-hidden="true"><div class="planet"></div></div>
-  </div>
-  <nav class="modules-stack" aria-label="Разделы">
-    <div class="top-row">
-      {#each secondary as item (item.id)}
-        <a class="module-card" href={item.href} aria-label={item.name}>
-          <span class="module-icon">
-            {#if item.id === 'tasks'}
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
-            {:else if item.id === 'materials'}
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v5h5"/></svg>
-            {:else}<Icon name={item.icon} size={26}/>{/if}
+
+<div class="ds-root home-root">
+  <div class="page">
+    <!-- Середина: знак и Вектор одной группой, по центру свободного поля. -->
+    <div class="middle">
+      <h1 class="ds-wordmark mark">INTRA</h1>
+
+      {#if vector}
+        <a class="vector" class:claim={attention} href={vector.href} aria-label="Вектор">
+          <span class="vector-head">
+            <span class="vector-name">Вектор</span>
+            <span class="vector-state">
+              <span class="dot" class:on={attention} aria-hidden="true"></span>
+              {vectorState}
+            </span>
           </span>
-          <h2>{item.name}</h2>
-          <span class="metrics">
-            {#if item.id === 'notes'}
-              <span>{count(data.counts.topics,['тема','темы','тем'])}</span>
-              <span>{count(data.counts.notes,['запись','записи','записей'])}</span>
-            {:else if item.id === 'tasks'}
-              <span>{count(data.counts.tasks,['задача','задачи','задач'])}</span><span>Сегодня</span>
-            {:else}<span>{count(data.counts.materials,['объект','объекта','объектов'])}</span><span>Архив</span>{/if}
+
+          {#if data.vector.thought}
+            <span class="vector-thought">
+              <span class="vector-kind">
+                {data.vector.thought.kind}{#if data.vector.thought.at} · {data.vector.thought.at}{/if}
+              </span>
+              <span class="vector-title">{data.vector.thought.title}</span>
+              {#if data.vector.thought.summary}<span class="vector-text">{data.vector.thought.summary}</span>{/if}
+            </span>
+          {:else}
+            <span class="vector-thought is-empty">
+              <span class="vector-text">
+                {data.vector.status === 'live'
+                  ? 'Читает записи и ищет закономерности. Первый вывод появится здесь.'
+                  : 'Когда наблюдение включится, здесь появятся выводы по вашим записям.'}
+              </span>
+            </span>
+          {/if}
+
+          <span class="vector-foot">
+            <span>{data.vector.total > 0 ? count(data.vector.total, ['мысль', 'мысли', 'мыслей']) : 'Пока пусто'}</span>
+            <span class="vector-open">Открыть →</span>
           </span>
         </a>
-      {/each}
+      {/if}
     </div>
-    {#if vector}
-      <a class="home-tile vector-banner" class:vector-attention={data.vectorAttention} href={vector.href} aria-label={vector.name}>
-        <span class="dna" aria-hidden="true">
-          <svg width="42" height="42" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <g transform="rotate(43 24 24)"><path d="M13 3C13 15 35 17 35 29S13 36 13 45M35 3C35 15 13 17 13 29S35 36 35 45"/><path d="M15 8h18M19 14h10M19 24h10M15 30h18M19 37h10M15 43h18" stroke-width="1.6"/></g>
-          </svg>
-        </span>
-        <span class="vector-copy"><strong>Вектор</strong><span class="vector-status"><span class="status-dot"></span>{data.vectorAttention ? 'Требует внимания' : 'Нет новых уведомлений'}</span></span>
-        <span class="vector-arrow" aria-hidden="true">→</span>
-      </a>
-    {/if}
-  </nav>
+
+    <!-- Разделы: крупные строки в зоне большого пальца, наполнение честное. -->
+    <nav class="dock" aria-label="Разделы">
+      {#each modules as item, i (item.id)}
+        <a class="dock-item" href={item.href} aria-label={item.name}>
+          <span class="dock-num">{String(i + 1).padStart(2, '0')}</span>
+          <span class="dock-icon"><Icon name={item.icon} size={20} /></span>
+          <span class="dock-name">{item.name}</span>
+          <span class="dock-meta">{metrics[item.id] ?? ''}</span>
+          <span class="dock-go" aria-hidden="true">→</span>
+        </a>
+      {/each}
+    </nav>
+  </div>
 </div>
+
 <style>
-  .intra-home {width:min(100%,520px); margin:auto; min-height:calc(100svh - 64px - 16px - env(safe-area-inset-bottom)); display:flex; flex-direction:column; justify-content:space-between; gap:24px; padding-bottom:16px; box-sizing:border-box;}
-  .home-identity {display:flex; flex-direction:column; align-items:center; justify-content:center; flex:1; min-height:250px; margin:0; padding-top:clamp(24px,8svh,78px); gap:clamp(36px,6svh,60px);}
-  .brand-title {font-size:clamp(3.1rem,18vw,5.7rem);font-weight:900;letter-spacing:-.035em;line-height:1;color:white;margin:0;}
-  .planet-window {position:relative;width:min(100vw,560px);height:clamp(100px,17svh,150px);overflow:hidden;flex:none;
-    mask-image:linear-gradient(to bottom,transparent 0%,#000 14%,#000 67%,transparent 100%),linear-gradient(to right,transparent 0%,#000 9%,#000 91%,transparent 100%);
-    mask-composite:intersect;
+  /* ds-root по умолчанию занимает весь экран; здесь он уже начинается под шапкой. */
+  .home-root { min-height: calc(100svh - 64px); background: transparent; }
+
+  .page {
+    width: min(100%, 600px);
+    margin-inline: auto;
+    min-height: calc(100svh - 64px - env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    padding: var(--space-2) 0 max(var(--space-3), env(safe-area-inset-bottom));
   }
-  .planet {position:absolute;width:135%;aspect-ratio:1;left:50%;top:20px;transform:translateX(-50%);border-radius:50%;background:#000;box-shadow:0 -6px 12px -4px #dce5ff,0 -17px 30px -8px #8493f2,0 -22px 48px -12px #454bb8,inset 0 8px 13px -4px #f4f6ff,inset 0 20px 24px -6px #6678c3,inset 0 35px 36px -12px #272e63;}
-  .modules-stack {display:flex;flex-direction:column;gap:16px;}
-  .top-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
-  .module-card {display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;min-width:0;min-height:clamp(126px,17svh,156px);padding:12px 10px;background:#15161b;border:1px solid #303139;border-radius:12px;text-decoration:none;color:#f5f5f7;box-sizing:border-box;}
-  .module-icon {color:#9295a4;display:flex;margin-bottom:3px;}
-  .module-card h2 {font-size:clamp(.79rem,3.7vw,1.05rem);font-weight:650;line-height:1.15;letter-spacing:-.025em;margin:0;white-space:nowrap;}
-  .metrics {display:flex;flex-direction:column;gap:3px;font-size:clamp(.69rem,3.1vw,.88rem);line-height:1.28;color:#9697a1;}
-  .vector-banner {display:flex;align-items:center;gap:14px;min-height:94px;padding:14px 18px;border:1.5px solid #7770ef;border-radius:16px;background:#111119;box-shadow:0 0 14px #5651d45c,inset 0 0 12px #544cb335;text-decoration:none;color:#fff;box-sizing:border-box;}
-  .vector-banner.vector-attention {border-color:#9c80ff;box-shadow:0 0 20px #6555f68c,inset 0 0 15px #7261f55c;}
-  .dna {display:flex;color:#9583ff;filter:drop-shadow(0 0 9px #7861ed80);flex:none;}
-  .vector-copy {display:flex;flex:1;flex-direction:column;gap:8px;min-width:0;}
-  .vector-copy strong {font-size:1.16rem;font-weight:700;}
-  .vector-status {display:flex;align-items:center;gap:7px;color:#a49af0;font-size:.73rem;line-height:1.25;}
-  .status-dot {width:7px;height:7px;border-radius:50%;background:#77728f;flex:none;}
-  .vector-attention .status-dot {background:#9c80ff;box-shadow:0 0 8px #8b5cf6;}
-  .vector-arrow {color:#b0a1ff;font-size:1.6rem;flex:none;}
-  @media(max-width:370px){.module-card{padding-inline:7px;}.top-row{gap:7px;}.module-card h2{font-size:.77rem;}}
-  @media(max-height:650px){.home-identity{padding-top:12px;gap:22px;min-height:190px;}.planet-window{height:95px;}.intra-home{gap:12px;}}
+
+  /* Знак: крупно, но не на весь экран — он не должен спорить с Вектором. */
+  .mark {
+    margin: 0;
+    padding-left: 0;
+    font-size: clamp(3rem, 17vw, 5.6rem);
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    line-height: 0.86;
+    color: var(--ink-1);
+  }
+
+  /* Середина: знак и Вектор одной группой, по центру свободного поля.
+     Воздух делится поровну сверху и снизу — дыры в одном месте не возникает. */
+  .middle {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: clamp(var(--space-5), 6svh, var(--space-7));
+    min-height: 0;
+    padding-block: clamp(var(--space-4), 3svh, var(--space-5));
+  }
+
+  .vector {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: 1px solid transparent;
+    border-radius: var(--radius-m);
+    background: var(--surface-1);
+    text-decoration: none;
+    transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  }
+  .vector.claim {
+    border-color: #6a6a6a;
+    background: #131313;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  }
+
+  .vector-head { display: grid; gap: var(--space-2); }
+  .vector-name {
+    font-size: clamp(1.6rem, 7.5vw, 2.1rem);
+    font-weight: 650;
+    letter-spacing: -0.035em;
+    line-height: 1;
+    color: var(--ink-1);
+  }
+  .vector-state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-small);
+    color: var(--ink-3);
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-4); flex: none; }
+  .dot.on { background: #e6e6e6; box-shadow: 0 0 0 3px rgb(255 255 255 / 0.1); }
+  .vector.claim .vector-state { color: var(--ink-1); }
+
+  /* Мысль Вектора: тип, заголовок, суть. Это и есть ценность блока. */
+  .vector-thought {
+    display: grid;
+    gap: var(--space-2);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line-hair);
+  }
+  .vector-kind {
+    font-size: var(--text-micro);
+    letter-spacing: var(--track-label);
+    text-transform: uppercase;
+    color: var(--ink-4);
+  }
+  .vector-title {
+    font-size: var(--text-body);
+    font-weight: 550;
+    line-height: 1.3;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .vector-text {
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--ink-3);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .vector-foot {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line-hair);
+    font-size: var(--text-micro);
+    color: var(--ink-4);
+  }
+  .vector-open { color: var(--ink-2); transition: color var(--dur-fast) var(--ease); }
+  .vector:hover .vector-open { color: var(--ink-1); }
+
+  /* Разделы: индекс крупными строками. Каждая строка — цель под палец. */
+  .dock { display: grid; border-top: 1px solid var(--line); }
+  .dock-item {
+    display: grid;
+    grid-template-columns: 26px 24px minmax(0, 1fr) auto 16px;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 60px;
+    padding-block: var(--space-3);
+    border-bottom: 1px solid var(--line-hair);
+    text-decoration: none;
+    transition: color var(--dur-fast) var(--ease);
+  }
+  .dock-item:last-child { border-bottom: 0; }
+  .dock-num { font-size: var(--text-micro); color: var(--ink-4); font-variant-numeric: tabular-nums; }
+  .dock-icon { color: var(--ink-4); display: grid; place-items: center; transition: color var(--dur-fast) var(--ease); }
+  .dock-name {
+    min-width: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+  }
+  .dock-meta { font-size: var(--text-micro); color: var(--ink-4); white-space: nowrap; }
+  .dock-go { color: var(--ink-4); transition: transform var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+  .dock-item:hover .dock-icon, .dock-item:hover .dock-go { color: var(--ink-1); }
+  .dock-item:hover .dock-go { transform: translateX(2px); }
+
+  /* Низкие экраны: ужимаем знак и строки, чтобы всё помещалось без прокрутки. */
+  @media (max-height: 780px) {
+    .mark { margin-top: var(--space-2); font-size: clamp(2.6rem, 14vw, 4.2rem); }
+    .middle { padding-block: var(--space-3); }
+    .vector { padding: var(--space-4); gap: var(--space-3); }
+    .vector-name { font-size: clamp(1.4rem, 6.5vw, 1.8rem); }
+    .vector-thought { padding-top: var(--space-3); }
+    .dock-item { min-height: 54px; padding-block: var(--space-2); }
+    .dock-icon { display: none; }
+    .dock-item { grid-template-columns: 26px minmax(0, 1fr) auto 16px; }
+  }
 </style>

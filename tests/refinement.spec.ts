@@ -259,7 +259,7 @@ test('главная скрывает личный текст, показыва�
   await login(page);
   await expect(page.getByRole('heading', { name: 'INTRA', exact: true })).toBeVisible();
   const tiles = page.getByRole('navigation', { name: 'Разделы', exact: true });
-  await expect(tiles.getByRole('link')).toHaveCount(4);
+  await expect(tiles.getByRole('link')).toHaveCount(3);
   await expect(page.getByText('Последние записи', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Архив', exact: true })).toHaveCount(0);
   const title = await page.getByRole('heading', { name: 'INTRA', exact: true }).boundingBox();
@@ -267,7 +267,7 @@ test('главная скрывает личный текст, показыва�
   await shot(page, 'approved-home');
   await expect(page.getByRole('button', { name: 'Создать', exact: true })).toHaveCount(0);
   await expect(tiles.getByRole('link', { name: 'Прочее' })).toHaveCount(0);
-  await tiles.getByRole('link', { name: 'Вектор' }).click();
+  await page.locator('.vector').click();
   await expect(page).toHaveURL('/vector');
   await expect(page.getByRole('heading', { name: 'Вектор' })).toBeVisible();
   await expect(page.getByText('Значимых открытий для публикации пока нет. Сохранённые результаты доступны в памяти и заданиях.')).toBeVisible();
@@ -328,7 +328,7 @@ test('глобальный поиск находит тему, дуга масш
       return proportion >= 1.5 && proportion <= 1.7;
     })).toBe(true);
   }
-  await expect(page.locator('.home-identity .planet')).toBeVisible();
+  await expect(page.locator('.mark')).toBeVisible();
   await shot(page, 'stage032-home');
   await page.getByRole('link', { name: 'Заметки', exact: true }).tap();
   await expect(page).toHaveURL('/notes');

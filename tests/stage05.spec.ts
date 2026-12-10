@@ -17,35 +17,36 @@ async function enter(request:APIRequestContext) {
   };
 }
 
-test('главная: три карточки и широкий Вектор со спиралью ДНК', async ({page}) => {
+test('главная: знак, Вектор в центре и три раздела под большой палец', async ({page}) => {
   await enter(page.request);
   for (const width of [360,393,412]) {
     await page.setViewportSize({width,height:820});
     await page.goto('/');
     const nav = page.getByRole('navigation',{name:'Разделы',exact:true});
-    const tile = nav.getByRole('link',{name:'Вектор',exact:true});
-    const svg = tile.locator('.dna svg');
-    await expect(svg).toHaveAttribute('viewBox','0 0 48 48');
-    await expect(svg).toHaveAttribute('width','42');
-    await expect(svg).toHaveAttribute('height','42');
-    await expect(svg.locator('path')).toHaveCount(2);
-    await expect(nav.getByRole('link')).toHaveCount(4);
-    await expect(nav.locator('.module-card')).toHaveCount(3);
-    const tiles = await nav.getByRole('link').evaluateAll(elements=>elements.map(element=>{const r=element.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}));
-    const [a,b,c,d] = tiles;
-    for(const box of [a,b,c]){
-      expect(Math.abs(box.w-a.w)).toBeLessThan(1);
-      expect(Math.abs(box.h-a.h)).toBeLessThan(1);
-      expect(Math.abs(box.y-a.y)).toBeLessThan(1);
+    const vector = page.locator('.vector');
+    await expect(nav.getByRole('link')).toHaveCount(3);
+    await expect(vector).toBeVisible();
+    await expect(page.getByRole('heading',{name:'INTRA',exact:true})).toBeVisible();
+    const mark = await page.getByRole('heading',{name:'INTRA',exact:true}).boundingBox();
+    const card = await vector.boundingBox();
+    const rows = await nav.getByRole('link').evaluateAll(elements=>elements.map(element=>{const r=element.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}));
+    expect(rows).toHaveLength(3);
+    // Знак и Вектор — в середине, карточка идёт после знака, разделы — под ней.
+    expect(card!.y).toBeGreaterThan(mark!.y+mark!.height);
+    const [first,second,third] = rows;
+    expect(second.y).toBeGreaterThan(first.y);
+    expect(third.y).toBeGreaterThan(second.y);
+    expect(first.y).toBeGreaterThan(card!.y+card!.height);
+    for(const row of rows){
+      expect(Math.abs(row.x-first.x)).toBeLessThan(1);
+      expect(Math.abs(row.w-first.w)).toBeLessThan(1);
+      // Цель под палец: строка не ниже 44px.
+      expect(row.h).toBeGreaterThanOrEqual(44);
     }
-    expect(a.x+a.w).toBeLessThan(b.x);
-    expect(b.x+b.w).toBeLessThan(c.x);
-    expect(Math.abs(d.x-a.x)).toBeLessThan(1);
-    expect(Math.abs(d.x+d.w-c.x-c.w)).toBeLessThan(1);
-    expect(d.y).toBeGreaterThan(a.y+a.h);
-    expect(d.y+d.h).toBeLessThanOrEqual(820);
+    // Ничего не вылезает за экран по горизонтали и вся композиция помещается по высоте.
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
-    if(width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'stage05-eclipse.png'),scale:'css'});
+    expect(third.y+third.h).toBeLessThanOrEqual(820);
+    if(width===393 && process.env.INTRA_SCREENSHOTS) await page.screenshot({path:join(process.env.INTRA_SCREENSHOTS,'home-centred.png'),scale:'css'});
   }
 });
 
