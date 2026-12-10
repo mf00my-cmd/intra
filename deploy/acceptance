@@ -100,7 +100,7 @@ main() {
   fi
 
   if [[ "$paid_rub" != 0 ]]; then
-    step 'синтетика GLM с подтверждённым лимитом'
+    step 'синтетика провайдера с подтверждённым лимитом'
     # Only the model configuration crosses the pipe. The test container has no production mounts.
     "${compose[@]}" exec -T app node --input-type=module -e '
       import {readFileSync} from "node:fs";
@@ -108,7 +108,7 @@ main() {
       const cfg=Object.fromEntries(Object.entries(e).filter(([k])=>/^INTRA_VECTOR_(ENDPOINT|MODEL(_(EXTRACT|ANALYSE|CRITIQUE|RESEARCH))?|INPUT_RUB_PER_MILLION|OUTPUT_RUB_PER_MILLION|REASONING_EFFORT|TIMEOUT_MS)$/.test(k)));
       cfg.INTRA_VECTOR_KEY=e.INTRA_VECTOR_KEY?.trim() || (e.INTRA_VECTOR_KEY_FILE ? readFileSync(e.INTRA_VECTOR_KEY_FILE,"utf8").trim() : "");
       const prices=[cfg.INTRA_VECTOR_INPUT_RUB_PER_MILLION,cfg.INTRA_VECTOR_OUTPUT_RUB_PER_MILLION];
-      if (!cfg.INTRA_VECTOR_KEY || !/glm/i.test(cfg.INTRA_VECTOR_MODEL ?? "") ||
+      if (!cfg.INTRA_VECTOR_KEY || !cfg.INTRA_VECTOR_ENDPOINT?.trim() || !cfg.INTRA_VECTOR_MODEL?.trim() ||
         prices.some(price=>!price?.trim() || !Number.isFinite(Number(price)) || Number(price)<0) ||
         !prices.some(price=>Number(price)>0)) process.exit(1);
       process.stdout.write(JSON.stringify(cfg));
@@ -120,19 +120,19 @@ main() {
           import {spawnSync} from "node:child_process";
           let cfg;
           try { cfg=JSON.parse(readFileSync(0,"utf8")); }
-          catch { console.error("Не получена конфигурация GLM."); process.exit(1); }
+          catch { console.error("Не получена конфигурация провайдера."); process.exit(1); }
           const result=spawnSync("npm",["test","--","tests/vector-synthesis.spec.ts"],{
             env:{...process.env,...cfg},stdio:["ignore",2,2]});
           try {
             const report=readFileSync(process.env.INTRA_LIVE_REPORT);
             process.stdout.write(report);
             const outcome=JSON.parse(report).outcome;
-            console.error("Итог GLM: "+outcome);
+            console.error("Итог провайдера: "+outcome);
             process.exitCode=outcome==="budget_incomplete" ? 75 : result.status ?? 1;
           } catch { process.exitCode=result.status || 1; }
-        ' >"$report/glm.json" 2>"$report/glm-tests.log" || {
+        ' >"$report/synthesis.json" 2>"$report/synthesis-tests.log" || {
       result=$?
-      if [[ $result == 75 ]]; then step 'прогон GLM остановлен бюджетом'; fi
+      if [[ $result == 75 ]]; then step 'прогон провайдера остановлен бюджетом'; fi
       exit "$result"
     }
   fi
